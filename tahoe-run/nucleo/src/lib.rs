@@ -48,6 +48,9 @@ mod mach_mig_ffi;
 mod mach_puerto_ffi;
 pub mod mach_semaforo;
 mod mach_semaforo_ffi;
+mod sem_ffi;
+pub mod psynch;
+mod psynch_ffi;
 
 /// Un pánico en el núcleo es un error de programación: se anota y se aborta el proceso, como haría un fallo en C, pero
 /// sin corromper memoria antes.

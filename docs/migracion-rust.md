@@ -241,6 +241,43 @@ desde un proceso hijo tras `fork()` (validando el servidor `SOCK_SEQPACKET` +
 suite de shell mantuvo 23/24 (`trap_cruzado`, código 139). Limitación: no se
 probó la entrega de sockets desde `launchd` a servicios en Colab.
 
+## Semáforos Mach/POSIX y sincronización `psynch` (`emu_sem.c` y `emu_psynch.c` retirados)
+
+Se completó la migración de ambos módulos sobre la lógica ya existente en
+[`mach_semaforo.rs`](../tahoe-run/nucleo/src/mach_semaforo.rs) y
+[`rwlock.rs`](../tahoe-run/nucleo/src/rwlock.rs):
+
+- [`sem_ffi.rs`](../tahoe-run/nucleo/src/sem_ffi.rs) exporta `sem_create`,
+  `machsem_destroy` y `emu_sem_init`, registra las 6 trampas Mach (`33..39`) y
+  las 8 syscalls BSD (`__semwait_signal` 334/423 y `sem_*` POSIX 268..273), y
+  reemplaza `pthread_mutex`/`pthread_cond` por las esperas futex de
+  [`candado.rs`](../tahoe-run/nucleo/src/candado.rs) (`CLOCK_MONOTONIC`,
+  inmunes a `fork` directo). La normalización del nombre POSIX (`/tahoe-*`) y
+  las banderas `O_CREAT`/`O_EXCL` viven en `mach_semaforo.rs` sin `unsafe`.
+- [`psynch.rs`](../tahoe-run/nucleo/src/psynch.rs) (`#![forbid(unsafe_code)]`)
+  implementa la tabla hash de 4.096 ranuras y la máquina de entregas/señales de
+  `psynch_mutex*` y `psynch_cv*`. [`psynch_ffi.rs`](../tahoe-run/nucleo/src/psynch_ffi.rs)
+  exporta `emu_psynch_init`, registra las 11 syscalls BSD (`297, 298, 301..308,
+  312`), despacha `psynch_rw_*` directamente sobre `rwlock::Tabla` y usa
+  esperas futex locales en pila.
+- Se eliminaron `tahoe-run/emu_sem.c` y `tahoe-run/emu_psynch.c` y se retiraron
+  de `tahoe-run/build.sh`.
+
+**Validación:** Colab x86_64 con RAM ampliada (commit base `af8b766`, paquete
+SHA-256 `1408cb43519a3d2f196389d022cc19e5bef220d335d03d11b116359dc4365c86`,
+binario SHA-256 `4d7c30562900c7150e8bb52aa1c10d1bd81d066281cfc3afae6d413f95c22fd3`):
+compilación completa sin avisos de Rust, 118 pruebas del núcleo aprobadas y
+verificación ABI de `SEM_FAILED`, `O_CREAT`/`O_EXCL` y relojes Linux. En
+Recovery 26.6.2 (25G83) sin `launchd`: `tools/macos/machprobe` compilado en
+Colab aprobó (`MACH_PUERTOS_SEMAFOROS_OK`), una sonda Mach-O probó
+`psynch_cvwait` de 8 argumentos con plazo de 10 ms devolviendo `-60`
+(`ETIMEDOUT`), y una prueba en Perl validó `sem_open`/`sem_trywait` (`EAGAIN`
+35)/`sem_post`/`sem_wait`/`sem_close`/`sem_unlink`, `EINVAL` (22) con handle
+inválido, `psynch_mutexdrop`/`mutexwait`, `psynch_cvclrprepost` y `ESRCH` (3).
+La suite de shell mantuvo 23/24 (`trap_cruzado`, código 139). Limitación: no se
+probó contención multihilo intensa de `psynch_rw_*` bajo `WindowServer`/`launchd`
+en Colab (bloqueado por montaje).
+
 ## Política de seguridad
 
 Rust seguro por defecto. `unsafe` se admite únicamente en componentes concretos

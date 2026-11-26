@@ -61,10 +61,28 @@ fn gettid() -> u32 {
     unsafe { syscall(SYS_GETTID) as u32 }
 }
 fn ahora() -> Timespec {
+    reloj(CLOCK_MONOTONIC)
+}
+
+/// Lee el reloj indicado (`CLOCK_MONOTONIC = 1`, `CLOCK_REALTIME = 0`).
+pub(crate) fn reloj(clk: c_int) -> Timespec {
     let mut t = Timespec { tv_sec: 0, tv_nsec: 0 };
-    // SAFETY: t es un Timespec válido.
-    unsafe { clock_gettime(CLOCK_MONOTONIC, &mut t) };
+    // SAFETY: `t` es un `Timespec` válido y escribible.
+    unsafe { clock_gettime(clk, &mut t) };
     t
+}
+
+/// Suma `ns` nanosegundos no negativos a un instante `Timespec` (saturando segundos).
+pub(crate) fn sumar_ns(t: Timespec, ns: u64) -> Timespec {
+    let seg = (ns / 1_000_000_000) as i64;
+    let rem = (ns % 1_000_000_000) as i64;
+    let mut tv_nsec = t.tv_nsec + rem;
+    let mut tv_sec = t.tv_sec.saturating_add(seg);
+    if tv_nsec >= 1_000_000_000 {
+        tv_sec = tv_sec.saturating_add(1);
+        tv_nsec -= 1_000_000_000;
+    }
+    Timespec { tv_sec, tv_nsec }
 }
 fn sumar(t: Timespec, ns: i64) -> Timespec {
     let n = t.tv_nsec + ns;
