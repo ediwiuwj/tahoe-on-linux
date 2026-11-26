@@ -15,6 +15,10 @@ static inline uint64_t round_up(uint64_t v) { return (v + PAGE - 1) & ~(PAGE - 1
 
 // Contexto de una syscall interceptada: número y hasta 6 argumentos (registros rdi, rsi, rdx, r10, r8, r9).
 struct ctx { uint64_t nr, a[6]; ucontext_t* uc; uint64_t ret2; int has_ret2; int raw_ret; int ind; int context_restored; };   // raw_ret: devolver r tal cual (sin CF), p. ej. ULF; ind: 1 si llegó por la syscall indirecta (0): los argumentos de pila van desplazados un lugar_NO_ERRNO   // ret2 -> rdx (fork, pipe)
+_Static_assert(sizeof(struct ctx) == 88 && _Alignof(struct ctx) == 8 &&
+	offsetof(struct ctx, a) == 8 && offsetof(struct ctx, uc) == 56 &&
+	offsetof(struct ctx, ret2) == 64 && offsetof(struct ctx, context_restored) == 84,
+	"ABI de struct ctx incompatible con nucleo/src/runtime_ffi.rs");
 typedef long (*emu_fn)(struct ctx*);
 
 uint64_t ctx_arg(struct ctx* c, int i);   // argumento i (0..7); a partir del 6.º va en la pila
@@ -117,7 +121,7 @@ void diag_dump_threads(void);
 void diag_breakpoints(void);
 uint32_t cred_euid(void);
 uint32_t cred_egid(void);
-uint32_t cred_auid(void);           // emu_cred.c: sesión de auditoría del proceso (auid, asid)
+uint32_t cred_auid(void);           // nucleo/src/cred_ffi.rs: sesión de auditoría del proceso (auid, asid)
 uint32_t cred_asid(void);
 void cred_env(char* out, size_t cap);
 void emu_cred_init(void);

@@ -7,9 +7,12 @@
 #![cfg_attr(not(test), no_std)]
 
 pub mod candado;
+pub mod cred;
+mod cred_ffi;
 pub mod desborde;
 pub mod mensaje;
 pub mod rwlock;
+mod runtime_ffi;
 pub mod red;
 mod red_ffi;
 mod errno;

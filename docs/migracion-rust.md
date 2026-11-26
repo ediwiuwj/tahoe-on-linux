@@ -188,6 +188,34 @@ suite de shell mantuvo 23/24 (`trap_cruzado`, código 139). Limitación: no se
 probó en Colab un binario de Apple cifrado real porque no se transfieren claves
 OSK ni binarios protegidos del equipo local.
 
+## Credenciales, auditoría e `identitysvc` (`emu_cred.c` retirado)
+
+[`cred.rs`](../tahoe-run/nucleo/src/cred.rs) implementa en Rust puro
+(`#![forbid(unsafe_code)]`) las reglas XNU de `setuid`/`seteuid`/`setgid`/`setegid`/
+`setreuid`/`setregid`, grupos suplementarios (`NGROUPS_MAX = 16`), codificación y
+actualización de `auditinfo_addr_t` (48 bytes), formato/lectura de `TAHOE_CRED` y
+despacho de `identitysvc`. [`cred_ffi.rs`](../tahoe-run/nucleo/src/cred_ffi.rs)
+exporta todos los símbolos de `tahoe.h`, registra las 21 syscalls BSD y gestiona
+el registro compartido `/dev/shm/tahoe.<owner>.sesiones` apoyándose en
+[`runtime_ffi.rs`](../tahoe-run/nucleo/src/runtime_ffi.rs) (espejo ABI de
+`struct ctx` comprobado en C y Rust, accesos seguros a memoria invitada y
+`Cerrojo` basado en `candado`). Se eliminó `tahoe-run/emu_cred.c` y se retiró
+de `tahoe-run/build.sh`.
+
+**Validación:** Colab x86_64 con RAM ampliada (commit base `adc93b5`, paquete
+SHA-256 `190849539f1278dffc54c343f24d970f20ac5693b942d253594003ab2d3c3ebf`,
+binario SHA-256 `1cab8335e96b5bfe970cd2123e87ef56558cae0a2c0e7b823e7e2845dfd3df83`):
+compilación completa sin avisos de Rust, 112 pruebas del núcleo aprobadas y
+comparación directa contra `emu_cred.c` sobre las 21 syscalls, `cred_env`,
+auditoría (`AU_ASSIGN_ASID`, `audit_session_join`), `identitysvc` y rechazos
+`EPERM`/`EINVAL`. En Recovery 26.6.2 (25G83) sin `launchd`, `id`, `whoami` y una
+prueba en Perl comprobaron `seteuid` reversible, `setuid(501)` irreversible con
+`EPERM` (1) al reintentar escalar a 0, `getaudit_addr` (`asid=100000`) y
+`audit_session_self`; la suite de shell mantuvo 23/24 (`trap_cruzado`, código
+139). Limitación: el intercambio de sesiones gráficas entre `launchd` y
+`securityd`/`opendirectoryd` no quedó validado en Colab porque el entorno
+bloquea el montaje necesario para `launchd`.
+
 ## Política de seguridad
 
 Rust seguro por defecto. `unsafe` se admite únicamente en componentes concretos
