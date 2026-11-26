@@ -208,7 +208,7 @@ no cambie. El código de bajo nivel en C sigue siendo parte de lo pendiente, no 
 | `tools/historico_darling/` | Herramientas antiguas de cuando se probó Darling (no se usan; ver su `NOTA.md`) |
 | `tools/narrow_int64.py` | Quita `Int64` de un SPIR-V cuando solo se usa para indexar (conservador) |
 | `test/add_arrays.vulkan1.2.spv` | SPIR-V generado por `metal2vulkan` (aún con `Int64`) |
-| `test/run_add_arrays.c` | Programa mínimo de Vulkan que ejecuta el kernel y comprueba `c = a + b` |
+| `test/run_add_arrays/` | Programa mínimo de Vulkan en Rust (`ash`) que ejecuta el kernel y comprueba `c = a + b` |
 | `tools/macos-shell.sh` | Shell de macOS sobre `tahoe-run`; con `--launchd`, unida a launchd |
 | `tools/shell_survey.sh` | Inventario: 79 órdenes típicas de macOS clasificadas en OK, ERR, COLGADA o SEÑAL |
 | `tools/mem_guard.sh` | Guardián de memoria de las pruebas (RAM disponible y crecimiento del swap) |
@@ -305,7 +305,7 @@ metal2vulkan out/module0.air add.spv     # imprime: spirv-val vulkan1.2: PASS
 
 # 4. (opcional) estrechar índices a 32 bits y ejecutar en la GPU
 python3 tools/narrow_int64.py add.spv add32.spv && spirv-val --target-env vulkan1.2 add32.spv
-clang -O1 -o run test/run_add_arrays.c -lvulkan && ./run add32.spv   # OK: 64/64 correctos
+cargo run --release --locked --manifest-path test/run_add_arrays/Cargo.toml -- add32.spv   # OK: 64/64 correctos
 ```
 El programa de prueba asume la interfaz de este kernel (3 buffers en `set 0` y 48 bytes de push constants).
 

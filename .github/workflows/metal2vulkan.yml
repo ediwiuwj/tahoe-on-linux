@@ -27,8 +27,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Instalar compilador cruzado
-        run: sudo apt-get update && sudo apt-get install -y clang lld
+      - name: Instalar toolchain Rust con destino macOS x86_64
+        run: |
+          rustup toolchain install 1.98.0 --profile minimal --target x86_64-apple-darwin
+          rustup default 1.98.0
       - name: Compilar pruebas Mach-O sin SDK de Apple
         run: bash tools/macos/build.sh
       - uses: actions/upload-artifact@v4

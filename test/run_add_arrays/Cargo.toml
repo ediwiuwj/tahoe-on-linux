@@ -1,0 +1,9 @@
+[package]
+name = "run-add-arrays"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Ejecuta el kernel SPIR-V add_arrays en Vulkan 1.2 y verifica c[i] == a[i] + b[i]"
+
+[dependencies]
+ash = "0.38"

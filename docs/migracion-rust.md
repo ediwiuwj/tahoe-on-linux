@@ -431,6 +431,45 @@ mientras estaba deshabilitado entregado al hacer `EV_ENABLE` (`fflags = 0x55`),
 23/24 (`trap_cruzado`, código 139). Limitación: no se ejercitó `EVFILT_FS` ni
 `EVFILT_WORKLOOP` bajo `launchd`/`WindowServer` en Colab.
 
+## Herramientas Mach-O invitadas (`tools/macos/*.c` retirados) y prueba Vulkan (`test/run_add_arrays.c` retirado)
+
+- Las 5 herramientas y sondas Mach-O invitadas de `tools/macos/` se reescribieron
+  en Rust `#![no_std]` `#![no_main]` ([`machprobe.rs`](../tools/macos/machprobe.rs),
+  [`signalprobe.rs`](../tools/macos/signalprobe.rs),
+  [`signaljumpprobe.rs`](../tools/macos/signaljumpprobe.rs),
+  [`spawnprobe.rs`](../tools/macos/spawnprobe.rs) y
+  [`decmpfs.rs`](../tools/macos/decmpfs.rs)). [`tools/macos/build.sh`](../tools/macos/build.sh)
+  y el trabajo `pruebas-invitadas` de [`.github/workflows/metal2vulkan.yml`](../.github/workflows/metal2vulkan.yml)
+  compilan ahora con `rustc --target x86_64-apple-darwin -O -C panic=abort` y el
+  enlazador `rust-lld` (`ld64.lld`) sobre los mismos stubs `.tbd` mínimos sin SDK
+  de Apple. En `signaljumpprobe.rs`, `_sigsetjmp` se invoca directamente desde el
+  marco de pila activo mediante ensamblador en línea con estado en atómicos
+  estáticos. Se eliminaron los 5 archivos `.c` de `tools/macos/`.
+- La prueba de cómputo Vulkan `test/run_add_arrays.c` se reemplazó por el paquete
+  Rust [`test/run_add_arrays/`](../test/run_add_arrays/src/main.rs) usando `ash`
+  (carga dinámica de `libvulkan.so.1`, sin cabeceras C de Vulkan) y se actualizó
+  [`README.md`](../README.md). Se eliminó `test/run_add_arrays.c`.
+
+**Validación:** Colab x86_64 con RAM ampliada (commit base `0765b96`, paquete
+SHA-256 `51cfd29ec3c80ace04392d5690bc33c4df5889a10b49f05f68b3af148057d94b`,
+binario `tahoe-run` SHA-256 `79c053ef2e9be61ab8ca632a5edcf467798a17300e0713ff848f230b00cd130a`):
+`bash tools/macos/build.sh` generó los 5 ejecutables `Mach-O 64-bit x86_64` y
+todos se ejecutaron en Recovery 26.6.2 (25G83) sin `launchd` con resultado exacto:
+`MACH_PUERTOS_SEMAFOROS_OK`, `SENALES_MASCARAS_SIGINFO_OK`,
+`SIGLONGJMP_REPETIDO_OK veces=24 internas=12`, `SPAWN_FD_ALTO_OK` /
+`SPAWN_SIN_TRUNCAR_OK`, y `decmpfs` (`descomprimidos 3, con error 0` cubriendo
+tipo 1 sin comprimir, tipo 3 zlib real vía `compression_decode_buffer` de
+`libcompression.dylib` y tipo 7 LZVN crudo `0x06`, más cabecera inválida con
+salida `1` y `con error 1`). En `test/run_add_arrays`: `cargo test` (1/1) y
+`cargo build --release` sin avisos, y ejecución real sobre `test/add_arrays.vulkan1.2.spv`
+con Mesa `llvmpipe` (Vulkan 1.4, `mesa-vulkan-drivers`):
+`pipeline de cómputo creado` y `OK: 64/64 correctos (c[0]=1000 c[1]=1003 c[63]=1189)`.
+También aprobó `test/sud` (`getpid Darwin: 4242; syscall desconocida: -38; intercepciones: 2`),
+134 pruebas de `nucleo` y 23/24 en la suite de shell (`trap_cruzado`, código 139).
+Limitación: `run-add-arrays` se validó sobre `llvmpipe` por software en Colab
+(sin GPU física Intel/AMD) y `signalprobe e` (SIGINT externa desde proceso padre)
+no se ejecutó en este lote.
+
 ## Política de seguridad
 
 Rust seguro por defecto. `unsafe` se admite únicamente en componentes concretos
