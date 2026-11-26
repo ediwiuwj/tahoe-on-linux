@@ -198,7 +198,7 @@ no cambie. El código de bajo nivel en C sigue siendo parte de lo pendiente, no 
 | Ruta | Contenido |
 |---|---|
 | `tahoe-run/` | Cargador Mach-O, despacho de syscalls y adaptadores C para puertos, kqueue/workloops, IOKit y otros servicios. |
-| `tahoe-run/nucleo/` | Biblioteca estática Rust: estados, colas, derechos y notificaciones Mach, codecs de mensajes, descifrado Apple Protect (`dsmos`), credenciales y auditoría (`cred`), `fileport`, semáforos Mach/POSIX (`sem`), sincronización `psynch`/`rwlock`, señales, planes de `spawn` y conversiones BSD. Pruebas: `cargo test --lib --locked --manifest-path tahoe-run/nucleo/Cargo.toml`. |
+| `tahoe-run/nucleo/` | Biblioteca estática Rust: estados, colas, derechos y notificaciones Mach, codecs de mensajes, descifrado Apple Protect (`dsmos`), credenciales y auditoría (`cred`), `fileport`, semáforos Mach/POSIX (`sem`), sincronización `psynch`/`rwlock`, firma de código (`cs`), señales, planes de `spawn` y conversiones BSD. Pruebas: `cargo test --lib --locked --manifest-path tahoe-run/nucleo/Cargo.toml`. |
 | `tools/inventario_total.sh` | Ejecuta todos los programas de la shell del macOS completo y los clasifica con `tools/diag/inventario.py` |
 | `patches/` | Parche para [`darlinghq/indium`](https://github.com/darlinghq/indium) (`git am`) |
 | `tools/extract_air.py` | Saca los módulos AIR de un `.metallib` |

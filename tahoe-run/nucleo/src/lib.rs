@@ -9,6 +9,8 @@
 pub mod candado;
 pub mod cred;
 mod cred_ffi;
+pub mod cs;
+mod cs_ffi;
 pub mod desborde;
 pub mod mensaje;
 pub mod rwlock;

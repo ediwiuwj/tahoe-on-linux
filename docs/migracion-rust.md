@@ -278,6 +278,33 @@ La suite de shell mantuvo 23/24 (`trap_cruzado`, código 139). Limitación: no s
 probó contención multihilo intensa de `psynch_rw_*` bajo `WindowServer`/`launchd`
 en Colab (bloqueado por montaje).
 
+## Firma de código Mach-O y utilidades `/proc` (`emu_cs.c` retirado)
+
+[`cs.rs`](../tahoe-run/nucleo/src/cs.rs) (`#![forbid(unsafe_code)]`) implementa
+los parsers con comprobación de límites para binarios universales (rebanada
+`x86_64`), cabeceras Mach-O 64 bits, `LC_CODE_SIGNATURE`, `LC_UUID`, `SuperBlob`,
+`CodeDirectory` (estado `CS_OPS_STATUS`, plataforma Apple, `identity`/`teamID`),
+`SHA-1`/`SHA-256` (FIPS 180-4) para `cdhash`, y análisis de `/proc/<pid>/stat` y
+`cmdline`. [`cs_ffi.rs`](../tahoe-run/nucleo/src/cs_ffi.rs) exporta `proc_dir`
+(recorriendo `/proc/<pid>/task` vía `SYS_getdents64` cuando el líder es zombi),
+`exe_host_path`, `cs_file_platform`, `exe_uuid` y `emu_cs_init`, registrando
+`csops` (169) y `csops_audittoken` (170). Se eliminó `tahoe-run/emu_cs.c` y se
+retiró de `tahoe-run/build.sh`.
+
+**Validación:** Colab x86_64 con RAM ampliada (commit base `38941a8`, paquete
+SHA-256 `e6b3f755abbddb9940fb5fa7e83430ed8c17bebccd9ab800b9fddff4ff9ac8ed`,
+binario SHA-256 `24764308d330f178a771979ddcd7d0b0061499ce91e8afc7e9a11059461186a7`):
+compilación completa sin avisos de Rust, 122 pruebas del núcleo aprobadas y
+comparación directa frente a `emu_cs.c` para `proc_dir` y `cs_file_platform`
+sobre 5 archivos reales de Recovery (`/bin/bash`, `/bin/ls`, `/usr/bin/sw_vers`,
+`/usr/bin/perl`, `/etc/hosts`). En Recovery 26.6.2 (25G83) sin `launchd`,
+`codesign -dv /bin/ls` devolvió la firma y una prueba en Perl comprobó `csops`
+para `STATUS` (`0x26000001`), `CDHASH`, `IDENTITY` (`com.apple.perl`), `BLOB`
+(`ERANGE` 34 con búfer corto y lectura íntegra de 4.970 bytes), `PIDOFFSET` y
+`EINVAL` (22) con operación desconocida. La suite de shell mantuvo 23/24
+(`trap_cruzado`, código 139). Limitación: no se probó `csops_audittoken` desde
+`securityd` bajo `launchd` en Colab.
+
 ## Política de seguridad
 
 Rust seguro por defecto. `unsafe` se admite únicamente en componentes concretos
