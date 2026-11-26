@@ -305,6 +305,36 @@ para `STATUS` (`0x26000001`), `CDHASH`, `IDENTITY` (`com.apple.perl`), `BLOB`
 (`trap_cruzado`, código 139). Limitación: no se probó `csops_audittoken` desde
 `securityd` bajo `launchd` en Colab.
 
+## Modificación de archivos, `setattrlist`, `select` y E/S (`emu_fs2.c` retirado)
+
+[`fs2.rs`](../tahoe-run/nucleo/src/fs2.rs) (`#![forbid(unsafe_code)]`) implementa
+el parser completo de `setattrlist` (los 16 bits comunes en orden Darwin,
+rechazando atributos no modificables o búferes cortos con `EINVAL`), la
+decodificación de `utimes`/`select`/`pselect`, la traducción de `flock`, el
+recorte de prefijos `/.resolve/<n>/` y el formato UUIDv4 de `gethostuuid`.
+[`fs2_ffi.rs`](../tahoe-run/nucleo/src/fs2_ffi.rs) exporta `emu_fs2_init` y
+registra las 35 syscalls BSD del módulo (`poll`, variantes `*at`, `setattrlist*`,
+`mkdir`/`rmdir`/`unlink`/`rename`/`link`/`symlink`/`chmod`/`chown`, `chflags`,
+`truncate`, `mkfifo`, `fsync`, `flock`, `readv`/`writev` con lectura segura de
+`iovec` para diagnóstico, `utimes`, `select`/`pselect`, `gethostuuid`,
+`getdtablesize`). Se eliminó `tahoe-run/emu_fs2.c` y se retiró de
+`tahoe-run/build.sh`.
+
+**Validación:** Colab x86_64 con RAM ampliada (commit base `005e987`, paquete
+SHA-256 `0a5fc8ab88e6a89947bedadfb719144ff317e482e29680acf7b442dc5c5e690d`,
+binario SHA-256 `87b16fb2c7a44022987258ae4df8581281e557e81794684ce99986e3e96aa064`):
+compilación completa, 125 pruebas del núcleo aprobadas y verificación
+`_Static_assert` de las constantes y layouts Linux (`stat`, `UTIME_OMIT`,
+`LOCK_*`, `AT_*`, `SYS_newfstatat`, `SYS_renameat2`). En Recovery 26.6.2 (25G83)
+sin `launchd`, una prueba integral en Perl validó `mkdir`, `chmod`, `utimes`,
+`symlink`/`readlink`, `flock`, `renameatx_np` (`RENAME_EXCL` -> `EEXIST` 17 y
+`RENAME_SWAP` intercambiando contenidos), `setattrlist` (cambio de modo y
+rechazo `EINVAL` 22 con atributo no modificable), `gethostuuid` (bits UUIDv4),
+`getdtablesize` (`10240`), `poll` y `select` sobre tubería y `unlinkat` con
+`AT_REMOVEDIR`. La suite de shell mantuvo 23/24 (`trap_cruzado`, código 139).
+Limitación: no se probó `setattrlist` sobre volúmenes APFS/FinderInfo bajo
+servicios de `launchd` en Colab.
+
 ## Política de seguridad
 
 Rust seguro por defecto. `unsafe` se admite únicamente en componentes concretos
