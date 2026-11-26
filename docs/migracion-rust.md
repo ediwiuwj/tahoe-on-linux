@@ -164,6 +164,30 @@ cambio no modifica la espera ni añade soporte para la máscara de señales.
 aprobadas y 23/24 casos de shell en Recovery. El único fallo siguió siendo
 `trap_cruzado` (código 139).
 
+## Descifrado Apple Protect (`emu_dsmos.c` retirado)
+
+[`dsmos.rs`](../tahoe-run/nucleo/src/dsmos.rs) implementa en Rust puro
+(`#![forbid(unsafe_code)]`) Blowfish-CBC por página de 4 KiB con IV cero, las
+1.042 constantes iniciales de pi y la inspección del desplazamiento protegido
+(`0x3000`) y de la marca `0x2e69cf40`. [`dsmos_ffi.rs`](../tahoe-run/nucleo/src/dsmos_ffi.rs)
+exporta `dsmos_unprotect` con el mismo símbolo y prototipo de `tahoe.h`, lee
+`TAHOE_OSK_FILE`, borra la clave y el estado expandido con escrituras volátiles
+y mantiene los mismos mensajes de registro. Se eliminó `tahoe-run/emu_dsmos.c`
+y se retiró de `tahoe-run/build.sh` (`gen_bf.py` se conserva porque lo lee
+`tools/diag/dsmos.py`).
+
+**Validación:** Colab x86_64 con RAM ampliada (commit base `3754d8e`, paquete
+SHA-256 `fcd91a31e25e0ee585a4c573a2b931edc4379f52852c09470e9f2defeffc3ba2`,
+binario SHA-256 `f44c27039741028876d30a5c133fd742f92cf3517969b49812c4be1b1dbc3d40`):
+compilación completa sin avisos de Rust, 107 pruebas del núcleo aprobadas y
+comparación directa contra el `emu_dsmos.c` original en 20 combinaciones de
+`fileoff`/tamaño (incluidas varias páginas y restos `< 8` bytes), más marca
+desconocida y clave OSK truncada, con coincidencia exacta de bytes y registros.
+En Recovery 26.6.2 (25G83) sin `launchd`, `sw_vers` e `id` respondieron y la
+suite de shell mantuvo 23/24 (`trap_cruzado`, código 139). Limitación: no se
+probó en Colab un binario de Apple cifrado real porque no se transfieren claves
+OSK ni binarios protegidos del equipo local.
+
 ## Política de seguridad
 
 Rust seguro por defecto. `unsafe` se admite únicamente en componentes concretos
