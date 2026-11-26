@@ -335,6 +335,37 @@ rechazo `EINVAL` 22 con atributo no modificable), `gethostuuid` (bits UUIDv4),
 Limitación: no se probó `setattrlist` sobre volúmenes APFS/FinderInfo bajo
 servicios de `launchd` en Colab.
 
+## Red, sockets, terminales (`termios`/`ioctl`), FSEvents y `coalition` (`emu_net.c` retirado)
+
+[`net.rs`](../tahoe-run/nucleo/src/net.rs) (`#![forbid(unsafe_code)]`) implementa
+la traducción de direcciones `sockaddr` (`AF_UNIX` con prefijo/recorte de
+`TAHOE_ROOT`, `AF_INET`, `AF_INET6`), los mapas bidireccionales `DarwinTermios`
+(72 bytes) ↔ `LinuxTermios` (60 bytes), la suma de comprobación y cabecera IPv4
+de ICMP sin privilegios, la tabla `kev_vendor`, `pathconf` y las banderas de
+retorno de `recvmsg`. [`net_ffi.rs`](../tahoe-run/nucleo/src/net_ffi.rs) exporta
+`fsevents_open` y `emu_net_init`, registra las 27 syscalls BSD del módulo,
+gestiona `SO_NOSIGPIPE` por descriptor de forma atómica y reserva búferes ICMP
+de 64 KiB solo cuando el descriptor es un socket ICMP emulado (evitando TLS de
+131 KiB por hilo). Se eliminó `tahoe-run/emu_net.c` y se retiró de
+`tahoe-run/build.sh`.
+
+**Validación:** Colab x86_64 con RAM ampliada (commit base `95b6c59`, paquete
+SHA-256 `e48f018a82de7059c1cac30ce5010b4abc813a48c5813d8aa02c8a227d103ff3`,
+binario SHA-256 `534050f2134a4391b0060d842ae52836fd97fccd88fc6e6c25210683a4e87d8f`):
+compilación completa sin avisos de Rust, 128 pruebas del núcleo aprobadas y
+verificación `_Static_assert` de todas las constantes y layouts Linux (`termios`,
+banderas `iflag`/`oflag`/`cflag`/`lflag`, índices `c_cc`, `ioctl` TTY/red y
+constantes de sockets). En Recovery 26.6.2 (25G83) sin `launchd`: una prueba en
+Perl validó `AF_INET6` + `SO_REUSEADDR` + `SO_NOSIGPIPE` + `ENOPROTOOPT` (42),
+`AF_UNIX` (`bind`/`listen`/`connect`/`accept`/`getsockname` con flujo de datos),
+`AF_INET` UDP loopback (`sendto`/`recvfrom`), `PF_SYSTEM`/`SYSPROTO_EVENT` +
+`SIOCGKEVVENDOR`, `FIONREAD` sobre tubería, `pathconf` (`32767` y `EINVAL` 22) y
+`coalition` CREATE; una segunda prueba sobre PTY real validó `TIOCGETA`
+(`38400 baud`), `FIODTYPE` (`3`) y `TIOCSWINSZ`/`TIOCGWINSZ` (`30x100`). La
+suite de shell mantuvo 23/24 (`trap_cruzado`, código 139). Limitación: no se
+probó `ping` ICMP real (requiere red/permisos ICMP) ni FSEvents/`configd` bajo
+`launchd` en Colab.
+
 ## Política de seguridad
 
 Rust seguro por defecto. `unsafe` se admite únicamente en componentes concretos

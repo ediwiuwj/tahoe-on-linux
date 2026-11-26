@@ -93,14 +93,14 @@ extern "C" {
     fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
     fn close(fd: c_int) -> c_int;
     fn socket(domain: c_int, kind: c_int, protocol: c_int) -> c_int;
-    fn bind(fd: c_int, addr: *const SockaddrUn, len: u32) -> c_int;
+    fn bind(fd: c_int, addr: *const c_void, len: u32) -> c_int;
     fn listen(fd: c_int, backlog: c_int) -> c_int;
     fn accept4(fd: c_int, addr: *mut c_void, len: *mut u32, flags: c_int) -> c_int;
-    fn connect(fd: c_int, addr: *const SockaddrUn, len: u32) -> c_int;
+    fn connect(fd: c_int, addr: *const c_void, len: u32) -> c_int;
     fn send(fd: c_int, buf: *const c_void, len: usize, flags: c_int) -> isize;
     fn recv(fd: c_int, buf: *mut c_void, len: usize, flags: c_int) -> isize;
-    fn sendmsg(fd: c_int, msg: *const Msghdr, flags: c_int) -> isize;
-    fn recvmsg(fd: c_int, msg: *mut Msghdr, flags: c_int) -> isize;
+    fn sendmsg(fd: c_int, msg: *const c_void, flags: c_int) -> isize;
+    fn recvmsg(fd: c_int, msg: *mut c_void, flags: c_int) -> isize;
     fn strerror(errnum: c_int) -> *const c_char;
     fn pthread_attr_init(attr: *mut PthreadAttr) -> c_int;
     fn pthread_attr_destroy(attr: *mut PthreadAttr) -> c_int;
@@ -166,7 +166,7 @@ fn enviar_fd(s: c_int, fd: c_int) -> bool {
         _pad1: 0,
     };
     // SAFETY: `msg`, `io` y `cm` permanecen válidos durante la llamada síncrona `sendmsg`.
-    unsafe { sendmsg(s, &msg, MSG_NOSIGNAL) == 1 }
+    unsafe { sendmsg(s, (&msg as *const Msghdr).cast(), MSG_NOSIGNAL) == 1 }
 }
 
 unsafe extern "C" fn fp_server(arg: *mut c_void) -> *mut c_void {
@@ -207,7 +207,9 @@ fn asegurar_servidor() {
     let pid = unsafe { getpid() };
     let (addr, alen) = construir_sockaddr(pid);
     // SAFETY: `addr` es un `SockaddrUn` inicializado de longitud `alen`.
-    let ok = ls >= 0 && unsafe { bind(ls, &addr, alen) } == 0 && unsafe { listen(ls, 16) } == 0;
+    let ok = ls >= 0
+        && unsafe { bind(ls, (&addr as *const SockaddrUn).cast(), alen) } == 0
+        && unsafe { listen(ls, 16) } == 0;
     if !ok {
         // SAFETY: `errno` y `strerror` devuelven una descripción válida; `logf_` recibe tipos coincidentes.
         unsafe {
@@ -320,7 +322,7 @@ unsafe extern "C" fn bsd_fileport_makefd(c: *mut Ctx) -> c_long {
             let (addr, alen) = construir_sockaddr(owner);
             // SAFETY: `addr` y `name` son locales válidos durante `connect` y `send`.
             let enviado = unsafe {
-                connect(s, &addr, alen) == 0
+                connect(s, (&addr as *const SockaddrUn).cast(), alen) == 0
                     && send(
                         s,
                         (&name as *const u32).cast(),
@@ -355,7 +357,7 @@ unsafe extern "C" fn bsd_fileport_makefd(c: *mut Ctx) -> c_long {
                     _pad1: 0,
                 };
                 // SAFETY: `msg`, `io` y `cm` son locales válidos durante `recvmsg`.
-                if unsafe { recvmsg(s, &mut msg, MSG_CMSG_CLOEXEC) } == 1
+                if unsafe { recvmsg(s, (&mut msg as *mut Msghdr).cast(), MSG_CMSG_CLOEXEC) } == 1
                     && ok != 0
                     && msg.msg_controllen >= mem::size_of::<Cmsghdr>() + mem::size_of::<c_int>()
                     && cm.hdr.cmsg_level == SOL_SOCKET

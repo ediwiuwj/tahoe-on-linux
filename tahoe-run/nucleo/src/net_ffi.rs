@@ -1,0 +1,1127 @@
+//! Frontera FFI de red, sockets, terminales (`ioctl`), `/dev/fsevents`, `PF_SYSTEM`,
+//! ICMP sin privilegios, `pathconf` y `coalition` (reemplazo completo de `emu_net.c`).
+//!
+//! Exporta `fsevents_open` y `emu_net_init`, y registra las 27 syscalls BSD del módulo.
+#![deny(unsafe_op_in_unsafe_fn)]
+
+use core::ffi::{CStr, c_char, c_int, c_long, c_ulong, c_void};
+use core::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use core::{mem, ptr, slice};
+
+use super::errno::a_darwin as errno_a_darwin;
+use super::net::{
+    AF_INET6_LINUX, AF_INET_LINUX, AF_UNIX_LINUX, DarwinTermios, LinuxTermios, TablaKevVendor,
+    icmp_fix, pathconf_valor, recvmsg_flags_a_darwin, sa_in, sa_out, term_to_darwin, term_to_linux,
+};
+use super::red::{familia_linux, nucleo_red_msg_flags, opcion_linux};
+use super::runtime_ffi::{
+    Cerrojo, Ctx, D_EAFNOSUPPORT, D_EFAULT, D_EINVAL, D_EMFILE, D_ENOENT, D_ENOPROTOOPT, D_ENOTTY,
+    FD_INTERNAL_LIMIT, __errno_location, err_darwin, escribir_invitado, escribir_u32,
+    escribir_u64, fd_hi, leer_invitado, leer_u32, logf_, reg_bsd, trace_all,
+};
+
+// Constantes Linux x86_64 (verificadas con `_Static_assert` en pruebas ABI).
+const SOCK_DGRAM: c_int = 2;
+const SOCK_RAW: c_int = 3;
+const IPPROTO_ICMP: c_int = 1;
+const SOL_SOCKET: c_int = 1;
+const SO_ERROR_LINUX: c_int = 4;
+const SCM_RIGHTS: c_int = 1;
+const MSG_NOSIGNAL: c_int = 0x4000;
+const O_RDONLY_CLOEXEC: c_int = 0x80000;
+const O_NONBLOCK_LINUX: c_int = 0o4000;
+const F_GETFL: c_int = 3;
+const F_SETFL: c_int = 4;
+const F_SETFD: c_int = 2;
+const FD_CLOEXEC: c_int = 1;
+const EPERM_LINUX: c_int = 1;
+const EINPROGRESS_LINUX: c_int = 115;
+const SYS_SOCKET: c_long = 41;
+const SYS_FSTAT: c_long = 5;
+const S_IFMT: u32 = 0o170000;
+const S_IFSOCK: u32 = 0o140000;
+const TCSANOW: c_int = 0;
+const TCSADRAIN: c_int = 1;
+const TCSAFLUSH: c_int = 2;
+const FIONREAD_LINUX: c_ulong = 0x541b;
+const TIOCGWINSZ_LINUX: c_ulong = 0x5413;
+const TIOCSWINSZ_LINUX: c_ulong = 0x5414;
+const TIOCSCTTY_LINUX: c_ulong = 0x540e;
+const TIOCNOTTY_LINUX: c_ulong = 0x5422;
+const TIOCOUTQ_LINUX: c_ulong = 0x5411;
+const TIOCSTI_LINUX: c_ulong = 0x5412;
+
+const KEV_MAX_FD: usize = 4096;
+const FSEV_MAX_FD: usize = 4096;
+const ICMP_MAX_FD: usize = 4096;
+
+#[repr(C)]
+struct Timeval {
+    tv_sec: i64,
+    tv_usec: i64,
+}
+
+#[repr(C)]
+struct Iovec {
+    iov_base: *mut c_void,
+    iov_len: usize,
+}
+
+#[repr(C)]
+struct Msghdr {
+    msg_name: *mut c_void,
+    msg_namelen: u32,
+    _pad0: u32,
+    msg_iov: *mut Iovec,
+    msg_iovlen: usize,
+    msg_control: *mut c_void,
+    msg_controllen: usize,
+    msg_flags: c_int,
+    _pad1: c_int,
+}
+
+#[repr(C)]
+struct Cmsghdr {
+    cmsg_len: usize,
+    cmsg_level: c_int,
+    cmsg_type: c_int,
+}
+
+#[repr(C)]
+struct Dmsghdr {
+    name: u64,
+    namelen: u32,
+    pad0: u32,
+    iov: u64,
+    iovlen: i32,
+    pad1: i32,
+    control: u64,
+    controllen: u32,
+    flags: i32,
+}
+
+const _: () = {
+    assert!(mem::size_of::<Dmsghdr>() == 48);
+    assert!(mem::size_of::<Cmsghdr>() == 16);
+    assert!(mem::size_of::<Msghdr>() == 56);
+};
+
+extern "C" {
+    static tahoe_root: *const c_char;
+    fn tahoe_host_passthrough(p: *const c_char) -> c_int;
+    fn open(path: *const c_char, oflag: c_int, ...) -> c_int;
+    fn close(fd: c_int) -> c_int;
+    fn pipe(fds: *mut c_int) -> c_int;
+    fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
+    fn ioctl(fd: c_int, req: c_ulong, ...) -> c_int;
+    fn isatty(fd: c_int) -> c_int;
+    fn tcgetattr(fd: c_int, t: *mut LinuxTermios) -> c_int;
+    fn tcsetattr(fd: c_int, when: c_int, t: *const LinuxTermios) -> c_int;
+    fn tcgetpgrp(fd: c_int) -> c_int;
+    fn tcsetpgrp(fd: c_int, pgrp: c_int) -> c_int;
+    fn socketpair(domain: c_int, kind: c_int, proto: c_int, sv: *mut c_int) -> c_int;
+    fn bind(fd: c_int, addr: *const c_void, len: u32) -> c_int;
+    fn connect(fd: c_int, addr: *const c_void, len: u32) -> c_int;
+    fn listen(fd: c_int, backlog: c_int) -> c_int;
+    fn accept(fd: c_int, addr: *mut c_void, len: *mut u32) -> c_int;
+    fn getsockname(fd: c_int, addr: *mut c_void, len: *mut u32) -> c_int;
+    fn getpeername(fd: c_int, addr: *mut c_void, len: *mut u32) -> c_int;
+    fn shutdown(fd: c_int, how: c_int) -> c_int;
+    fn setsockopt(fd: c_int, level: c_int, opt: c_int, val: *const c_void, len: u32) -> c_int;
+    fn getsockopt(fd: c_int, level: c_int, opt: c_int, val: *mut c_void, len: *mut u32) -> c_int;
+    fn sendto(
+        fd: c_int,
+        buf: *const c_void,
+        len: usize,
+        flags: c_int,
+        addr: *const c_void,
+        addrlen: u32,
+    ) -> isize;
+    fn recvfrom(
+        fd: c_int,
+        buf: *mut c_void,
+        len: usize,
+        flags: c_int,
+        addr: *mut c_void,
+        addrlen: *mut u32,
+    ) -> isize;
+    fn sendmsg(fd: c_int, msg: *const c_void, flags: c_int) -> isize;
+    fn recvmsg(fd: c_int, msg: *mut c_void, flags: c_int) -> isize;
+    fn strerror(errnum: c_int) -> *const c_char;
+    fn malloc(size: usize) -> *mut c_void;
+    fn free(p: *mut c_void);
+    fn syscall(n: c_long, ...) -> c_long;
+}
+
+static SOCK_NOSIGPIPE: [AtomicU8; FD_INTERNAL_LIMIT as usize] =
+    [const { AtomicU8::new(0) }; FD_INTERNAL_LIMIT as usize];
+static COALITION_NEXT: AtomicU64 = AtomicU64::new(100);
+
+struct KevState {
+    ino: [u64; KEV_MAX_FD],
+    peer: [c_int; KEV_MAX_FD],
+    vendors: TablaKevVendor,
+}
+
+static KEV: Cerrojo<KevState> = Cerrojo::nuevo(KevState {
+    ino: [0; KEV_MAX_FD],
+    peer: [0; KEV_MAX_FD],
+    vendors: TablaKevVendor::nueva(),
+});
+
+struct FsevState {
+    fd: [u8; FSEV_MAX_FD],
+    keep: [c_int; FSEV_MAX_FD],
+}
+
+static FSEV: Cerrojo<FsevState> = Cerrojo::nuevo(FsevState {
+    fd: [0; FSEV_MAX_FD],
+    keep: [0; FSEV_MAX_FD],
+});
+
+struct IcmpState {
+    emul: [u8; ICMP_MAX_FD],
+    id: [u16; ICMP_MAX_FD],
+}
+
+static ICMP: Cerrojo<IcmpState> = Cerrojo::nuevo(IcmpState {
+    emul: [0; ICMP_MAX_FD],
+    id: [0; ICMP_MAX_FD],
+});
+
+struct BufTemp(*mut u8, usize);
+impl BufTemp {
+    fn nuevo(len: usize) -> Option<Self> {
+        // SAFETY: `malloc` devuelve memoria propia o NULL.
+        let p = unsafe { malloc(len) }.cast::<u8>();
+        if p.is_null() { None } else { Some(Self(p, len)) }
+    }
+    fn as_mut_slice(&mut self) -> &mut [u8] {
+        // SAFETY: `self.0` es válido para `self.1` bytes durante la vida de `self`.
+        unsafe { slice::from_raw_parts_mut(self.0, self.1) }
+    }
+}
+impl Drop for BufTemp {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` fue asignado con `malloc`.
+        unsafe { free(self.0.cast()) };
+    }
+}
+
+fn root_bytes() -> &'static [u8] {
+    // SAFETY: `tahoe_root` es inmutable tras el arranque del emulador.
+    let p = unsafe { tahoe_root };
+    if p.is_null() {
+        b""
+    } else {
+        // SAFETY: `p` es una cadena C válida.
+        unsafe { CStr::from_ptr(p) }.to_bytes()
+    }
+}
+
+fn fstat_raw(fd: c_int) -> Option<(u64, u32)> {
+    // `struct stat` de Linux x86_64: 144 bytes, `st_ino` en +8 (u64), `st_mode` en +24 (u32).
+    let mut st = [0u8; 144];
+    // SAFETY: `SYS_fstat` escribe 144 bytes en `st`.
+    if unsafe { syscall(SYS_FSTAT, fd, st.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    let ino = u64::from_ne_bytes([st[8], st[9], st[10], st[11], st[12], st[13], st[14], st[15]]);
+    let mode = u32::from_ne_bytes([st[24], st[25], st[26], st[27]]);
+    Some((ino, mode))
+}
+
+fn sock_state_new(fd: c_int) {
+    if fd >= 0 && (fd as usize) < FD_INTERNAL_LIMIT as usize {
+        SOCK_NOSIGPIPE[fd as usize].store(0, Ordering::Relaxed);
+    }
+}
+
+fn sock_nosigpipe_get(fd: c_int) -> c_int {
+    if fd >= 0 && (fd as usize) < FD_INTERNAL_LIMIT as usize {
+        c_int::from(SOCK_NOSIGPIPE[fd as usize].load(Ordering::Relaxed))
+    } else {
+        0
+    }
+}
+
+fn sa_in_con_root(d: &[u8]) -> Result<([u8; 128], u32), c_long> {
+    let passthrough = if d.len() >= 2 && d[1] == 1 {
+        let mut g = [0u8; 128];
+        let pl = (d.len() - 2).min(107);
+        g[..pl].copy_from_slice(&d[2..2 + pl]);
+        // SAFETY: `g` termina en NUL.
+        unsafe { tahoe_host_passthrough(g.as_ptr().cast()) != 0 }
+    } else {
+        false
+    };
+    sa_in(d, root_bytes(), passthrough).map_err(|e| -c_long::from(e))
+}
+
+fn is_kev(fd: c_int) -> bool {
+    if fd < 0 || (fd as usize) >= KEV_MAX_FD {
+        return false;
+    }
+    let esperado = KEV.bloquear().ino[fd as usize];
+    if esperado == 0 {
+        return false;
+    }
+    fstat_raw(fd).is_some_and(|(ino, _)| ino == esperado)
+}
+
+fn kev_socket() -> c_long {
+    let mut sv = [0 as c_int; 2];
+    if unsafe { socketpair(c_int::from(AF_UNIX_LINUX), SOCK_DGRAM, 0, sv.as_mut_ptr()) } < 0 {
+        return err_darwin();
+    }
+    if sv[0] < 0 || (sv[0] as usize) >= KEV_MAX_FD {
+        unsafe {
+            close(sv[0]);
+            close(sv[1]);
+        }
+        return -D_EMFILE;
+    }
+    unsafe {
+        let _ = fcntl(sv[1], F_SETFD, FD_CLOEXEC);
+        sv[1] = fd_hi(sv[1]);
+    }
+    let ino = fstat_raw(sv[0]).map_or(0, |(i, _)| i);
+    let mut old_peer = -1;
+    {
+        let mut k = KEV.bloquear();
+        let idx = sv[0] as usize;
+        if k.ino[idx] != 0 && k.peer[idx] > 0 {
+            old_peer = k.peer[idx];
+        }
+        k.ino[idx] = ino;
+        k.peer[idx] = sv[1];
+    }
+    if old_peer > 0 {
+        unsafe { close(old_peer) };
+    }
+    sock_state_new(sv[0]);
+    c_long::from(sv[0])
+}
+
+fn is_icmp(fd: c_int) -> bool {
+    fd >= 0 && (fd as usize) < ICMP_MAX_FD && ICMP.bloquear().emul[fd as usize] != 0
+}
+
+fn icmp_note_send_guest(fd: c_int, addr: u64, len: usize) {
+    if len >= 8 && is_icmp(fd) {
+        let mut h = [0u8; 8];
+        if leer_invitado(addr, &mut h).is_ok() {
+            let id = u16::from_ne_bytes([h[4], h[5]]);
+            ICMP.bloquear().id[fd as usize] = id;
+        }
+    }
+}
+
+fn icmp_id_get(fd: c_int) -> u16 {
+    if fd >= 0 && (fd as usize) < ICMP_MAX_FD {
+        ICMP.bloquear().id[fd as usize]
+    } else {
+        0
+    }
+}
+
+/// Abre un descriptor emulado para `/dev/fsevents`.
+// SAFETY: símbolo único que coincide con `int fsevents_open(void)` en `tahoe.h`.
+#[unsafe(no_mangle)]
+pub extern "C" fn fsevents_open() -> c_int {
+    // SAFETY: ruta literal terminada en NUL.
+    let fd = unsafe { open(c"/dev/null".as_ptr(), O_RDONLY_CLOEXEC) };
+    if fd >= 0 && (fd as usize) < FSEV_MAX_FD {
+        FSEV.bloquear().fd[fd as usize] = 1;
+    }
+    fd
+}
+
+fn fsev_ioctl(fd: c_int, req: u32, arg: u64) -> Option<c_long> {
+    if fd < 0 || (fd as usize) >= FSEV_MAX_FD || ((req >> 8) & 0xff) != u32::from(b's') {
+        return None;
+    }
+    if FSEV.bloquear().fd[fd as usize] == 0 {
+        return None;
+    }
+    match req & 0xff {
+        1 => {
+            // FSEVENTS_CLONE
+            let mut a = [0u8; 24];
+            if let Err(e) = leer_invitado(arg, &mut a) {
+                return Some(e);
+            }
+            let fd_out_addr = u64::from_ne_bytes([
+                a[16], a[17], a[18], a[19], a[20], a[21], a[22], a[23],
+            ]);
+            let mut p = [0 as c_int; 2];
+            if unsafe { pipe(p.as_mut_ptr()) } < 0 {
+                return Some(err_darwin());
+            }
+            // SAFETY: movemos el extremo de escritura al rango interno del emulador.
+            p[1] = unsafe { fd_hi(p[1]) };
+            if p[0] >= 0 && (p[0] as usize) < FSEV_MAX_FD {
+                let mut st = FSEV.bloquear();
+                st.fd[p[0] as usize] = 2;
+                st.keep[p[0] as usize] = p[1];
+            }
+            unsafe {
+                let _ = fcntl(p[1], F_SETFD, FD_CLOEXEC);
+            }
+            Some(escribir_u32(fd_out_addr, p[0] as u32).map_or_else(|e| e, |()| 0))
+        }
+        103 => Some(escribir_u64(arg, 0).map_or_else(|e| e, |()| 0)),
+        _ => Some(0),
+    }
+}
+
+fn tty_ioctl(fd: c_int, req: u32, arg: u64) -> Option<c_long> {
+    match req {
+        0x4048_7413 => {
+            // TIOCGETA
+            let mut t = LinuxTermios {
+                c_iflag: 0, c_oflag: 0, c_cflag: 0, c_lflag: 0, c_line: 0,
+                c_cc: [0; 32], _pad: [0; 3], c_ispeed: 0, c_ospeed: 0,
+            };
+            if unsafe { tcgetattr(fd, &mut t) } < 0 {
+                return Some(err_darwin());
+            }
+            let d = term_to_darwin(&t);
+            // SAFETY: `DarwinTermios` es `#[repr(C)]` de 72 bytes sin relleno sin inicializar.
+            let bytes = unsafe {
+                slice::from_raw_parts((&d as *const DarwinTermios).cast::<u8>(), mem::size_of::<DarwinTermios>())
+            };
+            Some(escribir_invitado(arg, bytes).map_or_else(|e| e, |()| 0))
+        }
+        0x8048_7414 | 0x8048_7415 | 0x8048_7416 => {
+            // TIOCSETA / TIOCSETAW / TIOCSETAF
+            let mut raw = [0u8; mem::size_of::<DarwinTermios>()];
+            if let Err(e) = leer_invitado(arg, &mut raw) {
+                return Some(e);
+            }
+            // SAFETY: todos los patrones de bits son válidos para `DarwinTermios`.
+            let d: DarwinTermios = unsafe { ptr::read_unaligned(raw.as_ptr().cast()) };
+            let mut t = LinuxTermios {
+                c_iflag: 0, c_oflag: 0, c_cflag: 0, c_lflag: 0, c_line: 0,
+                c_cc: [0; 32], _pad: [0; 3], c_ispeed: 0, c_ospeed: 0,
+            };
+            if unsafe { tcgetattr(fd, &mut t) } < 0 {
+                return Some(err_darwin());
+            }
+            term_to_linux(&d, &mut t);
+            let when = match req {
+                0x8048_7414 => TCSANOW,
+                0x8048_7415 => TCSADRAIN,
+                _ => TCSAFLUSH,
+            };
+            Some(if unsafe { tcsetattr(fd, when, &t) } < 0 { err_darwin() } else { 0 })
+        }
+        0x4008_7468 => {
+            // TIOCGWINSZ (8 bytes)
+            let mut w = [0u8; 8];
+            if unsafe { ioctl(fd, TIOCGWINSZ_LINUX, w.as_mut_ptr()) } < 0 {
+                return Some(err_darwin());
+            }
+            Some(escribir_invitado(arg, &w).map_or_else(|e| e, |()| 0))
+        }
+        0x8008_7467 => {
+            // TIOCSWINSZ (8 bytes)
+            let mut w = [0u8; 8];
+            if let Err(e) = leer_invitado(arg, &mut w) {
+                return Some(e);
+            }
+            Some(if unsafe { ioctl(fd, TIOCSWINSZ_LINUX, w.as_ptr()) } < 0 { err_darwin() } else { 0 })
+        }
+        0x4004_7477 => {
+            // TIOCGPGRP
+            let g = unsafe { tcgetpgrp(fd) };
+            if g < 0 {
+                return Some(err_darwin());
+            }
+            Some(escribir_u32(arg, g as u32).map_or_else(|e| e, |()| 0))
+        }
+        0x8004_7476 => {
+            // TIOCSPGRP
+            let g = match leer_u32(arg) {
+                Ok(v) => v as c_int,
+                Err(e) => return Some(e),
+            };
+            Some(if unsafe { tcsetpgrp(fd, g) } < 0 { err_darwin() } else { 0 })
+        }
+        0x2000_7461 => Some(if unsafe { ioctl(fd, TIOCSCTTY_LINUX, 0 as c_int) } < 0 { err_darwin() } else { 0 }),
+        0x2000_7471 => Some(if unsafe { ioctl(fd, TIOCNOTTY_LINUX) } < 0 { err_darwin() } else { 0 }),
+        0x4004_7473 => {
+            let mut n: c_int = 0;
+            if unsafe { ioctl(fd, TIOCOUTQ_LINUX, &mut n) } < 0 {
+                return Some(err_darwin());
+            }
+            Some(escribir_u32(arg, n as u32).map_or_else(|e| e, |()| 0))
+        }
+        0x8001_7472 => {
+            let mut ch = [0u8; 1];
+            if let Err(e) = leer_invitado(arg, &mut ch) {
+                return Some(e);
+            }
+            Some(if unsafe { ioctl(fd, TIOCSTI_LINUX, ch.as_ptr()) } < 0 { err_darwin() } else { 0 })
+        }
+        0x4004_667a => {
+            // FIODTYPE
+            if unsafe { isatty(fd) } == 0 {
+                return Some(-D_ENOTTY);
+            }
+            Some(escribir_u32(arg, 3).map_or_else(|e| e, |()| 0))
+        }
+        _ => None,
+    }
+}
+
+unsafe extern "C" fn net_ioctl(c: *mut Ctx) -> c_long {
+    let (fd, req, arg) = unsafe { ((*c).a[0] as c_int, (*c).a[1] as u32, (*c).a[2]) };
+    match req {
+        0x8004_667e => {
+            // FIONBIO
+            let on = match leer_u32(arg) {
+                Ok(v) => v as c_int,
+                Err(e) => return e,
+            };
+            let fl = unsafe { fcntl(fd, F_GETFL) };
+            if fl < 0 {
+                return err_darwin();
+            }
+            let nfl = if on != 0 { fl | O_NONBLOCK_LINUX } else { fl & !O_NONBLOCK_LINUX };
+            return if unsafe { fcntl(fd, F_SETFL, nfl) } < 0 { err_darwin() } else { 0 };
+        }
+        0x4004_667f => {
+            // FIONREAD
+            let mut v: c_int = 0;
+            if unsafe { ioctl(fd, FIONREAD_LINUX, &mut v) } < 0 {
+                return err_darwin();
+            }
+            return escribir_u32(arg, v as u32).map_or_else(|e| e, |()| 0);
+        }
+        0x2000_6601 => return if unsafe { fcntl(fd, F_SETFD, FD_CLOEXEC) } < 0 { err_darwin() } else { 0 },
+        0x2000_6602 => return if unsafe { fcntl(fd, F_SETFD, 0 as c_int) } < 0 { err_darwin() } else { 0 },
+        _ => {}
+    }
+    if let Some(r) = fsev_ioctl(fd, req, arg) {
+        return r;
+    }
+    if let Some(r) = tty_ioctl(fd, req, arg) {
+        return r;
+    }
+    if is_kev(fd) {
+        match req {
+            0x4004_6501 => return escribir_u32(arg, 0).map_or_else(|e| e, |()| 0),
+            0x800c_6502 => return 0,
+            0x400c_6503 => return escribir_invitado(arg, &[0u8; 12]).map_or_else(|e| e, |()| 0),
+            0xc0cc_6504 => {
+                let mut v = [0u8; 204];
+                if let Err(e) = leer_invitado(arg, &mut v) {
+                    return e;
+                }
+                v[203] = 0;
+                let nlen = v[4..].iter().position(|&b| b == 0).unwrap_or(199);
+                let code = KEV.bloquear().vendors.resolver(&v[4..4 + nlen]);
+                if code == 0 {
+                    return -D_ENOENT;
+                }
+                return escribir_u32(arg, code).map_or_else(|e| e, |()| 0);
+            }
+            _ => {}
+        }
+    }
+    if ((req >> 8) & 0xff) == u32::from(b'i') {
+        if fstat_raw(fd).is_some_and(|(_, mode)| (mode & S_IFMT) == S_IFSOCK) {
+            let nr = req & 0xff;
+            let len = ((req >> 16) & 0x1fff) as usize;
+            if matches!(nr, 73 | 76 | 81) && len > 16 && len <= 512 {
+                let z = [0u8; 512];
+                return escribir_invitado(arg.wrapping_add(16), &z[..len - 16])
+                    .map_or_else(|e| e, |()| 0);
+            }
+            return -D_ENOENT;
+        }
+    }
+    if unsafe { trace_all != 0 } {
+        unsafe { logf_(c"    ioctl(fd=%d, 0x%x) sin traducir\n".as_ptr(), fd, req) };
+    }
+    -D_ENOTTY
+}
+
+unsafe extern "C" fn net_socket(c: *mut Ctx) -> c_long {
+    let (a0, a1, a2) = unsafe { ((*c).a[0] as c_int, (*c).a[1] as c_int, (*c).a[2] as c_int) };
+    if a0 == 32 && a2 == 1 {
+        return kev_socket();
+    }
+    let dom = familia_linux(a0);
+    if dom != c_int::from(AF_UNIX_LINUX)
+        && dom != c_int::from(AF_INET_LINUX)
+        && dom != c_int::from(AF_INET6_LINUX)
+    {
+        return -D_EAFNOSUPPORT;
+    }
+    let kind = a1 & 0xff;
+    let mut r = unsafe { syscall(SYS_SOCKET, dom, kind, a2) };
+    if r < 0
+        && unsafe { *__errno_location() } == EPERM_LINUX
+        && dom == c_int::from(AF_INET_LINUX)
+        && kind == SOCK_RAW
+        && a2 == IPPROTO_ICMP
+    {
+        r = unsafe { syscall(SYS_SOCKET, c_int::from(AF_INET_LINUX), SOCK_DGRAM, IPPROTO_ICMP) };
+        if r >= 0 && (r as usize) < ICMP_MAX_FD {
+            let mut ic = ICMP.bloquear();
+            ic.emul[r as usize] = 1;
+            ic.id[r as usize] = 0;
+        }
+    } else if r >= 0 && (r as usize) < ICMP_MAX_FD {
+        ICMP.bloquear().emul[r as usize] = 0;
+    }
+    if r >= 0 {
+        sock_state_new(r as c_int);
+        r
+    } else {
+        err_darwin()
+    }
+}
+
+unsafe extern "C" fn net_socketpair(c: *mut Ctx) -> c_long {
+    let (a0, a1, a2, dst) = unsafe { ((*c).a[0] as c_int, (*c).a[1] as c_int, (*c).a[2] as c_int, (*c).a[3]) };
+    let mut fds = [0 as c_int; 2];
+    if unsafe { socketpair(familia_linux(a0), a1, a2, fds.as_mut_ptr()) } < 0 {
+        return err_darwin();
+    }
+    sock_state_new(fds[0]);
+    sock_state_new(fds[1]);
+    let mut b = [0u8; 8];
+    b[0..4].copy_from_slice(&(fds[0] as i32).to_ne_bytes());
+    b[4..8].copy_from_slice(&(fds[1] as i32).to_ne_bytes());
+    escribir_invitado(dst, &b).map_or_else(|e| e, |()| 0)
+}
+
+fn log_sock_op(op: *const c_char, ls: &[u8; 128], r: c_int) {
+    let fam = u16::from_ne_bytes([ls[0], ls[1]]);
+    let desc: *const c_char = if fam == AF_UNIX_LINUX {
+        ls[2..].as_ptr().cast()
+    } else {
+        c"inet".as_ptr()
+    };
+    let res_str = if r < 0 {
+        unsafe { strerror(*__errno_location()) }
+    } else {
+        c"ok".as_ptr()
+    };
+    unsafe { logf_(c"    %s(%s) -> %s\n".as_ptr(), op, desc, res_str) };
+}
+
+unsafe extern "C" fn net_bind(c: *mut Ctx) -> c_long {
+    let (fd, addr, len) = unsafe { ((*c).a[0] as c_int, (*c).a[1], (*c).a[2] as u32) };
+    let mut sa = [0u8; 128];
+    if (len as usize) > sa.len() || leer_invitado(addr, &mut sa[..len as usize]).is_err() {
+        return -D_EFAULT;
+    }
+    let (ls, ll) = match sa_in_con_root(&sa[..len as usize]) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let r = unsafe { bind(fd, ls.as_ptr().cast(), ll) };
+    if unsafe { trace_all != 0 } || r < 0 {
+        log_sock_op(c"bind".as_ptr(), &ls, r);
+    }
+    if r < 0 { err_darwin() } else { 0 }
+}
+
+unsafe extern "C" fn net_connect(c: *mut Ctx) -> c_long {
+    let (fd, addr, len) = unsafe { ((*c).a[0] as c_int, (*c).a[1], (*c).a[2] as u32) };
+    let mut sa = [0u8; 128];
+    if (len as usize) > sa.len() || leer_invitado(addr, &mut sa[..len as usize]).is_err() {
+        return -D_EFAULT;
+    }
+    let (ls, ll) = match sa_in_con_root(&sa[..len as usize]) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let r = unsafe { connect(fd, ls.as_ptr().cast(), ll) };
+    if unsafe { trace_all != 0 } || (r < 0 && unsafe { *__errno_location() } != EINPROGRESS_LINUX) {
+        log_sock_op(c"connect".as_ptr(), &ls, r);
+    }
+    if r < 0 { err_darwin() } else { 0 }
+}
+
+unsafe extern "C" fn net_listen(c: *mut Ctx) -> c_long {
+    let r = unsafe { listen((*c).a[0] as c_int, (*c).a[1] as c_int) };
+    if r < 0 { err_darwin() } else { 0 }
+}
+
+fn write_name(nameaddr: u64, lenaddr: u64, l: &[u8; 128], ll: u32) -> c_long {
+    if nameaddr == 0 || lenaddr == 0 {
+        return 0;
+    }
+    let llen = (ll as usize).min(l.len());
+    let (d, dl) = sa_out(&l[..llen], root_bytes());
+    let cap = leer_u32(lenaddr).unwrap_or(0);
+    if dl != 0 {
+        let n = (dl.min(cap) as usize).min(d.len());
+        if escribir_invitado(nameaddr, &d[..n]).is_err() {
+            return -D_EFAULT;
+        }
+    }
+    let _ = escribir_u32(lenaddr, dl);
+    0
+}
+
+unsafe extern "C" fn net_accept(c: *mut Ctx) -> c_long {
+    let (fd, a1, a2) = unsafe { ((*c).a[0] as c_int, (*c).a[1], (*c).a[2]) };
+    let mut l = [0u8; 128];
+    let mut ll = l.len() as u32;
+    let r = unsafe { accept(fd, l.as_mut_ptr().cast(), &mut ll) };
+    if r < 0 {
+        return err_darwin();
+    }
+    sock_state_new(r);
+    let _ = write_name(a1, a2, &l, ll);
+    c_long::from(r)
+}
+
+unsafe extern "C" fn net_getsockname(c: *mut Ctx) -> c_long {
+    let (fd, a1, a2) = unsafe { ((*c).a[0] as c_int, (*c).a[1], (*c).a[2]) };
+    let mut l = [0u8; 128];
+    let mut ll = l.len() as u32;
+    if unsafe { getsockname(fd, l.as_mut_ptr().cast(), &mut ll) } < 0 {
+        return err_darwin();
+    }
+    write_name(a1, a2, &l, ll)
+}
+
+unsafe extern "C" fn net_getpeername(c: *mut Ctx) -> c_long {
+    let (fd, a1, a2) = unsafe { ((*c).a[0] as c_int, (*c).a[1], (*c).a[2]) };
+    let mut l = [0u8; 128];
+    let mut ll = l.len() as u32;
+    if unsafe { getpeername(fd, l.as_mut_ptr().cast(), &mut ll) } < 0 {
+        return err_darwin();
+    }
+    write_name(a1, a2, &l, ll)
+}
+
+unsafe extern "C" fn net_shutdown(c: *mut Ctx) -> c_long {
+    let r = unsafe { shutdown((*c).a[0] as c_int, (*c).a[1] as c_int) };
+    if r < 0 { err_darwin() } else { 0 }
+}
+
+unsafe extern "C" fn net_setsockopt(c: *mut Ctx) -> c_long {
+    let (fd, level, opt, addr, len) = unsafe {
+        (
+            (*c).a[0] as c_int,
+            (*c).a[1] as c_int,
+            (*c).a[2] as c_int,
+            (*c).a[3],
+            (*c).a[4] as u32,
+        )
+    };
+    let mut v = [0u8; 64];
+    if (len as usize) > v.len() || (len > 0 && leer_invitado(addr, &mut v[..len as usize]).is_err()) {
+        return -D_EFAULT;
+    }
+    if level == 0xffff {
+        if opt == 0x1022 {
+            // SO_NOSIGPIPE
+            let on = if len >= 4 {
+                i32::from_ne_bytes([v[0], v[1], v[2], v[3]])
+            } else {
+                0
+            };
+            if fd >= 0 && (fd as usize) < FD_INTERNAL_LIMIT as usize {
+                SOCK_NOSIGPIPE[fd as usize].store(u8::from(on != 0), Ordering::Relaxed);
+            }
+            return 0;
+        }
+        let lo = opcion_linux(opt);
+        if lo < 0 {
+            return 0;
+        }
+        if (opt == 0x1005 || opt == 0x1006) && len >= 16 {
+            let s = i64::from_ne_bytes([v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]]);
+            let us = i32::from_ne_bytes([v[8], v[9], v[10], v[11]]);
+            let tv = Timeval { tv_sec: s, tv_usec: i64::from(us) };
+            let r = unsafe {
+                setsockopt(fd, SOL_SOCKET, lo, (&tv as *const Timeval).cast(), mem::size_of::<Timeval>() as u32)
+            };
+            return if r < 0 { err_darwin() } else { 0 };
+        }
+        let r = unsafe { setsockopt(fd, SOL_SOCKET, lo, v.as_ptr().cast(), len) };
+        return if r < 0 { err_darwin() } else { 0 };
+    }
+    if matches!(level, 0 | 6 | 41) {
+        return 0;
+    }
+    -D_ENOPROTOOPT
+}
+
+unsafe extern "C" fn net_getsockopt(c: *mut Ctx) -> c_long {
+    let (fd, level, opt, dst, len_addr) = unsafe {
+        (
+            (*c).a[0] as c_int,
+            (*c).a[1] as c_int,
+            (*c).a[2] as c_int,
+            (*c).a[3],
+            (*c).a[4],
+        )
+    };
+    let cap = match leer_u32(len_addr) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let mut v = [0u8; 64];
+    let mut l: u32 = v.len() as u32;
+    if level == 0xffff {
+        let lo = opcion_linux(opt);
+        if opt == 0x1007 {
+            let mut e: c_int = 0;
+            let mut el = mem::size_of::<c_int>() as u32;
+            if unsafe { getsockopt(fd, SOL_SOCKET, SO_ERROR_LINUX, (&mut e as *mut c_int).cast(), &mut el) } < 0 {
+                return err_darwin();
+            }
+            let de = if e != 0 { errno_a_darwin(e) } else { 0 };
+            v[0..4].copy_from_slice(&de.to_ne_bytes());
+            l = 4;
+        } else if opt == 0x1022 {
+            let on = sock_nosigpipe_get(fd);
+            v[0..4].copy_from_slice(&on.to_ne_bytes());
+            l = 4;
+        } else if lo < 0 {
+            v[0..4].fill(0);
+            l = 4;
+        } else if unsafe { getsockopt(fd, SOL_SOCKET, lo, v.as_mut_ptr().cast(), &mut l) } < 0 {
+            return err_darwin();
+        }
+    } else {
+        return -D_ENOPROTOOPT;
+    }
+    let n = l.min(cap).min(v.len() as u32);
+    if n > 0 && escribir_invitado(dst, &v[..n as usize]).is_err() {
+        return -D_EFAULT;
+    }
+    let _ = escribir_u32(len_addr, n);
+    0
+}
+
+unsafe extern "C" fn net_sendto(c: *mut Ctx) -> c_long {
+    let (fd, buf, len, flags, to_addr, to_len) = unsafe {
+        (
+            (*c).a[0] as c_int,
+            (*c).a[1],
+            (*c).a[2] as usize,
+            (*c).a[3] as u32,
+            (*c).a[4],
+            (*c).a[5] as u32,
+        )
+    };
+    let ls;
+    let mut ll = 0u32;
+    let mut tp: *const c_void = ptr::null();
+    if to_addr != 0 && to_len != 0 {
+        let mut sa = [0u8; 128];
+        if (to_len as usize) > sa.len() || leer_invitado(to_addr, &mut sa[..to_len as usize]).is_err() {
+            return -D_EFAULT;
+        }
+        match sa_in_con_root(&sa[..to_len as usize]) {
+            Ok((out_ls, out_ll)) => {
+                ls = out_ls;
+                ll = out_ll;
+                tp = ls.as_ptr().cast();
+            }
+            Err(e) => return e,
+        }
+    }
+    icmp_note_send_guest(fd, buf, len);
+    let r = unsafe { sendto(fd, buf as usize as *const c_void, len, nucleo_red_msg_flags(flags) as c_int, tp, ll) };
+    if r < 0 { err_darwin() } else { r as c_long }
+}
+
+unsafe extern "C" fn net_recvfrom(c: *mut Ctx) -> c_long {
+    let (fd, buf, len, flags, from_addr, from_len_addr) = unsafe {
+        (
+            (*c).a[0] as c_int,
+            (*c).a[1],
+            (*c).a[2] as usize,
+            (*c).a[3] as u32,
+            (*c).a[4],
+            (*c).a[5],
+        )
+    };
+    let mut l = [0u8; 128];
+    let mut ll = l.len() as u32;
+    let lflags = (nucleo_red_msg_flags(flags) as c_int) & !MSG_NOSIGNAL;
+    if is_icmp(fd) {
+        let (Some(mut b_in), Some(mut b_out)) = (BufTemp::nuevo(65536), BufTemp::nuevo(65536 + 20)) else {
+            return -12; // ENOMEM
+        };
+        let r = unsafe { recvfrom(fd, b_in.0.cast(), 65536, lflags, l.as_mut_ptr().cast(), &mut ll) };
+        if r < 0 {
+            return err_darwin();
+        }
+        let src_ip = if ll >= 8 { Some([l[4], l[5], l[6], l[7]]) } else { None };
+        let n = icmp_fix(&b_in.as_mut_slice()[..r as usize], src_ip, icmp_id_get(fd), b_out.as_mut_slice()).min(len);
+        if escribir_invitado(buf, &b_out.as_mut_slice()[..n]).is_err() {
+            return -D_EFAULT;
+        }
+        if from_addr != 0 {
+            let _ = write_name(from_addr, from_len_addr, &l, ll);
+        }
+        return n as c_long;
+    }
+    let (lp, llp) = if from_addr != 0 {
+        (l.as_mut_ptr().cast(), &mut ll as *mut u32)
+    } else {
+        (ptr::null_mut(), ptr::null_mut())
+    };
+    let r = unsafe { recvfrom(fd, buf as usize as *mut c_void, len, lflags, lp, llp) };
+    if r < 0 {
+        return err_darwin();
+    }
+    if from_addr != 0 {
+        let _ = write_name(from_addr, from_len_addr, &l, ll);
+    }
+    r as c_long
+}
+
+unsafe extern "C" fn net_sendmsg(c: *mut Ctx) -> c_long {
+    let (fd, msg_addr, flags) = unsafe { ((*c).a[0] as c_int, (*c).a[1], (*c).a[2] as u32) };
+    let mut raw_d = [0u8; mem::size_of::<Dmsghdr>()];
+    if let Err(e) = leer_invitado(msg_addr, &mut raw_d) {
+        return e;
+    }
+    // SAFETY: todos los patrones de bits son válidos para `Dmsghdr`.
+    let d: Dmsghdr = unsafe { ptr::read_unaligned(raw_d.as_ptr().cast()) };
+    let mut m = Msghdr {
+        msg_name: ptr::null_mut(), msg_namelen: 0, _pad0: 0,
+        msg_iov: d.iov as usize as *mut Iovec, msg_iovlen: d.iovlen as usize,
+        msg_control: ptr::null_mut(), msg_controllen: 0,
+        msg_flags: 0, _pad1: 0,
+    };
+    let mut ls;
+    if d.name != 0 && d.namelen != 0 {
+        let mut sa = [0u8; 128];
+        if (d.namelen as usize) > sa.len() || leer_invitado(d.name, &mut sa[..d.namelen as usize]).is_err() {
+            return -D_EFAULT;
+        }
+        match sa_in_con_root(&sa[..d.namelen as usize]) {
+            Ok((out_ls, out_ll)) => {
+                ls = out_ls;
+                m.msg_name = ls.as_mut_ptr().cast();
+                m.msg_namelen = out_ll;
+            }
+            Err(e) => return e,
+        }
+    }
+    #[repr(C, align(8))]
+    struct Cbuf([u8; 256]);
+    let mut cbuf = Cbuf([0u8; 256]);
+    if d.control != 0 && d.controllen >= 12 {
+        let mut dc = [0u8; 256];
+        let cl = (d.controllen as usize).min(dc.len());
+        if let Err(e) = leer_invitado(d.control, &mut dc[..cl]) {
+            return e;
+        }
+        let clen = u32::from_ne_bytes([dc[0], dc[1], dc[2], dc[3]]) as usize;
+        let lvl = i32::from_ne_bytes([dc[4], dc[5], dc[6], dc[7]]);
+        let typ = i32::from_ne_bytes([dc[8], dc[9], dc[10], dc[11]]);
+        if lvl == 0xffff && typ == 1 && clen >= 12 && clen <= cl {
+            let dl = clen - 12;
+            let space = (16 + dl + 7) & !7;
+            if space <= cbuf.0.len() {
+                let ch = Cmsghdr {
+                    cmsg_len: 16 + dl,
+                    cmsg_level: SOL_SOCKET,
+                    cmsg_type: SCM_RIGHTS,
+                };
+                // SAFETY: `cbuf` está alineado a 8 bytes y tiene tamaño suficiente.
+                unsafe { ptr::write(cbuf.0.as_mut_ptr().cast::<Cmsghdr>(), ch) };
+                cbuf.0[16..16 + dl].copy_from_slice(&dc[12..12 + dl]);
+                m.msg_control = cbuf.0.as_mut_ptr().cast();
+                m.msg_controllen = space;
+            }
+        }
+    }
+    if is_icmp(fd) && d.iovlen >= 1 {
+        let mut io = [0u8; 16];
+        if leer_invitado(d.iov, &mut io).is_ok() {
+            let base = u64::from_ne_bytes([io[0], io[1], io[2], io[3], io[4], io[5], io[6], io[7]]);
+            let ilen = usize::from_ne_bytes([io[8], io[9], io[10], io[11], io[12], io[13], io[14], io[15]]);
+            icmp_note_send_guest(fd, base, ilen);
+        }
+    }
+    let r = unsafe { sendmsg(fd, (&m as *const Msghdr).cast(), nucleo_red_msg_flags(flags) as c_int) };
+    if r < 0 { err_darwin() } else { r as c_long }
+}
+
+unsafe extern "C" fn net_recvmsg(c: *mut Ctx) -> c_long {
+    let (fd, msg_addr, flags) = unsafe { ((*c).a[0] as c_int, (*c).a[1], (*c).a[2] as u32) };
+    let mut raw_d = [0u8; mem::size_of::<Dmsghdr>()];
+    if let Err(e) = leer_invitado(msg_addr, &mut raw_d) {
+        return e;
+    }
+    let mut d: Dmsghdr = unsafe { ptr::read_unaligned(raw_d.as_ptr().cast()) };
+    let mut l = [0u8; 128];
+    #[repr(C, align(8))]
+    struct Cbuf([u8; 256]);
+    let mut cbuf = Cbuf([0u8; 256]);
+
+    let icmp = is_icmp(fd);
+    let mut b_in = None;
+    let mut b_out = None;
+    let mut iv1 = Iovec { iov_base: ptr::null_mut(), iov_len: 0 };
+    if icmp {
+        let (Some(bi), Some(bo)) = (BufTemp::nuevo(65536), BufTemp::nuevo(65536 + 20)) else {
+            return -12;
+        };
+        iv1 = Iovec { iov_base: bi.0.cast(), iov_len: 65536 };
+        b_in = Some(bi);
+        b_out = Some(bo);
+    }
+
+    let mut m = Msghdr {
+        msg_name: if d.name != 0 { l.as_mut_ptr().cast() } else { ptr::null_mut() },
+        msg_namelen: if d.name != 0 { l.len() as u32 } else { 0 },
+        _pad0: 0,
+        msg_iov: if icmp { &mut iv1 } else { d.iov as usize as *mut Iovec },
+        msg_iovlen: if icmp { 1 } else { d.iovlen as usize },
+        msg_control: if d.control != 0 { cbuf.0.as_mut_ptr().cast() } else { ptr::null_mut() },
+        msg_controllen: if d.control != 0 { cbuf.0.len() } else { 0 },
+        msg_flags: 0,
+        _pad1: 0,
+    };
+    let lflags = (nucleo_red_msg_flags(flags) as c_int) & !MSG_NOSIGNAL;
+    let mut r = unsafe { recvmsg(fd, (&mut m as *mut Msghdr).cast(), lflags) };
+    if r < 0 {
+        return err_darwin();
+    }
+    if icmp {
+        let (Some(mut bi), Some(mut bo)) = (b_in, b_out) else {
+            return -12;
+        };
+        let src_ip = if m.msg_namelen >= 8 { Some([l[4], l[5], l[6], l[7]]) } else { None };
+        let n = icmp_fix(&bi.as_mut_slice()[..r as usize], src_ip, icmp_id_get(fd), bo.as_mut_slice());
+        let mut done = 0usize;
+        let out_slice = bo.as_mut_slice();
+        for i in 0..d.iovlen.max(0) as usize {
+            if done >= n {
+                break;
+            }
+            let mut io = [0u8; 16];
+            if leer_invitado(d.iov.wrapping_add((i * 16) as u64), &mut io).is_err() {
+                break;
+            }
+            let base = u64::from_ne_bytes([io[0], io[1], io[2], io[3], io[4], io[5], io[6], io[7]]);
+            let ilen = usize::from_ne_bytes([io[8], io[9], io[10], io[11], io[12], io[13], io[14], io[15]]);
+            let k = (n - done).min(ilen);
+            if escribir_invitado(base, &out_slice[done..done + k]).is_err() {
+                break;
+            }
+            done += k;
+        }
+        r = done as isize;
+    }
+    if d.name != 0 {
+        let llen = (m.msg_namelen as usize).min(l.len());
+        let (dd, dl) = sa_out(&l[..llen], root_bytes());
+        if dl != 0 {
+            let k = (dl.min(d.namelen) as usize).min(dd.len());
+            let _ = escribir_invitado(d.name, &dd[..k]);
+        }
+        d.namelen = dl;
+    }
+    let mut used = 0u32;
+    if d.control != 0 {
+        let mut off = 0usize;
+        let total = m.msg_controllen.min(cbuf.0.len());
+        while off + 16 <= total {
+            // SAFETY: `off` está alineado a 8 bytes y `off + 16 <= total`.
+            let ch: Cmsghdr = unsafe { ptr::read(cbuf.0.as_ptr().add(off).cast()) };
+            if ch.cmsg_len < 16 || off + ch.cmsg_len > total {
+                break;
+            }
+            if ch.cmsg_level == SOL_SOCKET && ch.cmsg_type == SCM_RIGHTS {
+                let dl = ch.cmsg_len - 16;
+                let clen = (12 + dl) as u32;
+                let step = (clen + 3) & !3;
+                if used + step > d.controllen || 12 + dl > 256 {
+                    break;
+                }
+                let mut o = [0u8; 256];
+                o[0..4].copy_from_slice(&clen.to_ne_bytes());
+                o[4..8].copy_from_slice(&0xffffi32.to_ne_bytes());
+                o[8..12].copy_from_slice(&1i32.to_ne_bytes());
+                o[12..12 + dl].copy_from_slice(&cbuf.0[off + 16..off + 16 + dl]);
+                let _ = escribir_invitado(d.control.wrapping_add(u64::from(used)), &o[..clen as usize]);
+                used += step;
+            }
+            let adv = (ch.cmsg_len + 7) & !7;
+            if adv == 0 {
+                break;
+            }
+            off += adv;
+        }
+    }
+    d.controllen = used;
+    d.flags = recvmsg_flags_a_darwin(m.msg_flags);
+    // SAFETY: `Dmsghdr` es `#[repr(C)]` de 48 bytes sin relleno sin inicializar.
+    let out_d = unsafe { slice::from_raw_parts((&d as *const Dmsghdr).cast::<u8>(), mem::size_of::<Dmsghdr>()) };
+    let _ = escribir_invitado(msg_addr, out_d);
+    r as c_long
+}
+
+unsafe extern "C" fn net_pathconf(c: *mut Ctx) -> c_long {
+    let name = unsafe { (*c).a[1] as i32 };
+    match pathconf_valor(name) {
+        Some(v) => v as c_long,
+        None => -D_EINVAL,
+    }
+}
+
+unsafe extern "C" fn net_coalition(c: *mut Ctx) -> c_long {
+    let (op, dst) = unsafe { ((*c).a[0] as c_int, (*c).a[1]) };
+    if op == 1 {
+        let id = COALITION_NEXT.fetch_add(1, Ordering::Relaxed) + 1;
+        if dst != 0 {
+            let _ = escribir_u64(dst, id);
+        }
+    }
+    0
+}
+
+/// Registra las 27 syscalls BSD de red, terminales, `pathconf` y `coalition`.
+// SAFETY: símbolo único que coincide con `void emu_net_init(void)` en `tahoe.h`.
+#[unsafe(no_mangle)]
+pub extern "C" fn emu_net_init() {
+    // SAFETY: registro de manejadores `EmuFn` durante la inicialización.
+    unsafe {
+        reg_bsd(97, net_socket);
+        reg_bsd(54, net_ioctl);
+        reg_bsd(98, net_connect);
+        reg_bsd(409, net_connect);
+        reg_bsd(104, net_bind);
+        reg_bsd(106, net_listen);
+        reg_bsd(30, net_accept);
+        reg_bsd(404, net_accept);
+        reg_bsd(32, net_getsockname);
+        reg_bsd(31, net_getpeername);
+        reg_bsd(134, net_shutdown);
+        reg_bsd(135, net_socketpair);
+        reg_bsd(105, net_setsockopt);
+        reg_bsd(118, net_getsockopt);
+        reg_bsd(133, net_sendto);
+        reg_bsd(413, net_sendto);
+        reg_bsd(29, net_recvfrom);
+        reg_bsd(403, net_recvfrom);
+        reg_bsd(28, net_sendmsg);
+        reg_bsd(402, net_sendmsg);
+        reg_bsd(27, net_recvmsg);
+        reg_bsd(401, net_recvmsg);
+        reg_bsd(191, net_pathconf);
+        reg_bsd(192, net_pathconf);
+        reg_bsd(458, net_coalition);
+        reg_bsd(459, net_coalition);
+        reg_bsd(532, net_coalition);
+    }
+}

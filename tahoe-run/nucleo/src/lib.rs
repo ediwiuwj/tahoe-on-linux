@@ -17,6 +17,8 @@ pub mod rwlock;
 mod runtime_ffi;
 pub mod red;
 mod red_ffi;
+pub mod net;
+mod net_ffi;
 mod errno;
 mod errno_ffi;
 pub mod archivos;
