@@ -46,7 +46,8 @@ Los atributos de exportación de símbolos se aíslan y justifican por ABI.
   en C, o excepciones de frontera enumeradas y justificadas.
 - Pruebas Rust de estados, límites, derechos, errores, concurrencia y mensajes
   malformados; comparación de layouts C/Rust durante la transición.
-- Compilación exclusivamente GitHub Actions/Codespaces.
+- Compilación y pruebas del núcleo en CI; para los cambios locales, validación en
+  [Colab x86_64](../CLAUDE.md#compilación-y-pruebas-del-emulador).
 - Regresión real shell, spawn, señales, launchctl y servicios con Recovery.
 - No sustituir funciones por stubs de éxito ni presentar un refactor parcial
   como implementación completa.

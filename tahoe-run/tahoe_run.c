@@ -73,26 +73,7 @@ void logf_(const char* fmt, ...) {
 #define DIE(...) do { LOG(__VA_ARGS__); logf_("\n"); _exit(111); } while (0)
 
 
-// ---------------------------------------------------------------- errno de Linux -> Darwin
-int darwin_errno(int e) {
-	if (e >= 1 && e <= 34 && e != EAGAIN) return e;  // coinciden hasta ERANGE, salvo EAGAIN
-	switch (e) {
-	case EAGAIN: return 35;        case EINPROGRESS: return 36;   case EALREADY: return 37;
-	case ENOTSOCK: return 38;      case EDESTADDRREQ: return 39;  case EMSGSIZE: return 40;
-	case EPROTOTYPE: return 41;    case ENOPROTOOPT: return 42;   case EPROTONOSUPPORT: return 43;
-	case EOPNOTSUPP: return 102;   case EAFNOSUPPORT: return 47;  case EADDRINUSE: return 48;
-	case EADDRNOTAVAIL: return 49; case ENETDOWN: return 50;      case ENETUNREACH: return 51;
-	case ECONNABORTED: return 53;  case ECONNRESET: return 54;    case ENOBUFS: return 55;
-	case EISCONN: return 56;       case ENOTCONN: return 57;      case ETIMEDOUT: return 60;
-	case ECONNREFUSED: return 61;  case ELOOP: return 62;         case ENAMETOOLONG: return 63;
-	case EHOSTUNREACH: return 65;  case ENOTEMPTY: return 66;     case EDQUOT: return 69;
-	case ESTALE: return 70;        case ENOLCK: return 77;        case ENOSYS: return 78;
-	case EOVERFLOW: return 84;     case ECANCELED: return 89;     case EIDRM: return 90;
-	case ENOMSG: return 91;        case EILSEQ: return 92;        case EBADMSG: return 94;
-	case EDEADLK: return 11;
-	default: return e;
-	}
-}
+// ---------------------------------------------------------------- errno de Darwin (darwin_errno se implementa en Rust)
 enum { DARWIN_ENOSYS = 78, DARWIN_EINVAL = 22, DARWIN_EBADF = 9, DARWIN_ENOENT = 2 };
 
 
@@ -572,23 +553,6 @@ static long bsd_close(struct ctx* c) {
 	return r < 0 ? -darwin_errno(errno) : r;
 }
 // flags de open de Darwin -> Linux
-int darwin_open_flags(int f) {
-	int o = f & 3;                                   // O_RDONLY/O_WRONLY/O_RDWR coinciden
-	if (f & 0x0004) o |= O_NONBLOCK;
-	if (f & 0x0008) o |= O_APPEND;
-	if (f & 0x0040) o |= O_ASYNC;
-	if (f & 0x0080) o |= O_SYNC;
-	if (f & 0x0100) o |= O_NOFOLLOW;
-	if (f & 0x0200) o |= O_CREAT;
-	if (f & 0x0400) o |= O_TRUNC;
-	if (f & 0x0800) o |= O_EXCL;
-	if (f & 0x20000) o |= O_NOCTTY;
-	if (f & 0x100000) o |= O_DIRECTORY;
-	if (f & 0x400000) o |= O_DSYNC;
-	if (f & 0x1000000) o |= O_CLOEXEC;
-	if (f & 0x200000) o |= O_NOFOLLOW;               // O_SYMLINK: ver open_symlink
-	return o;
-}
 // O_SYMLINK (0x200000) de Darwin: si la ruta es un enlace simbólico, se abre el propio enlace (ditto lo usa para copiar
 // enlaces que no apuntan a nada). Con O_NOFOLLOW Linux da ELOOP; entonces se abre el enlace con O_PATH (vale para fstat,
 // readlinkat y fchown, que es lo que se hace con él).

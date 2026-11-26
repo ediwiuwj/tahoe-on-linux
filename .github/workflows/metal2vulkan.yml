@@ -6,13 +6,15 @@ on:
     paths:
       - 'tahoe-gpu/**'
       - 'tahoe-run/**'
+      - 'test/sud/**'
       - 'tools/macos/**'
       - '.github/workflows/metal2vulkan.yml'
   push:
-    branches: [main, deployment, work/integrate-metal2vulkan]
+    branches: [main, deployment, work/integrate-metal2vulkan, work/migracion-rust]
     paths:
       - 'tahoe-gpu/**'
       - 'tahoe-run/**'
+      - 'test/sud/**'
       - 'tools/macos/**'
       - '.github/workflows/metal2vulkan.yml'
 
@@ -49,6 +51,8 @@ jobs:
         run: |
           rustup toolchain install 1.98.0 --profile minimal
           rustup default 1.98.0
+      - name: Probar despacho de syscalls en Linux
+        run: cargo run --release --locked --manifest-path test/sud/Cargo.toml
       - name: Compilar emulador y núcleo
         run: bash tahoe-run/build.sh "$GITHUB_WORKSPACE/fuentes-xnu"
       - name: Probar núcleo Rust

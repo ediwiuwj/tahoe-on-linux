@@ -25,6 +25,19 @@
 #
 # --pantalla: abre el visor tools/tahoe-view (Rust; compílalo con `cargo build --release` en esa carpeta), que muestra en una ventana la
 # memoria de vídeo emulada en la que dibuja WindowServer (/dev/shm/tahoe-fb-<id>). Implica --launchd.
+# La ayuda funciona incluso sin emulador compilado ni Recovery extraída.
+case "${1:-}" in
+		-h|--help)
+			printf '%s\n' \
+				'Uso: tools/macos-shell.sh [--launchd] [--depurar] [--pantalla] [argumentos de Bash]' \
+				'  --launchd   Arranca o reutiliza los servicios de macOS.' \
+				'  --depurar   Evita el reinicio automático de Recovery ante ciertos fallos.' \
+				'  --pantalla  Abre el visor; implica --launchd.' \
+				'  -h, --help  Muestra esta ayuda.' \
+				'Variables: TAHOE_ROOT (Recovery extraída), TAHOE_RUN (ejecutable del emulador).' \
+				"Ejemplo: tools/macos-shell.sh -c 'sw_vers; id'"
+			exit 0 ;;
+esac
 ROOT="${TAHOE_ROOT:-$HOME/macos26/base/macOS Base System}"
 TOOLS="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 RUN="${TAHOE_RUN:-$(cd "$TOOLS/../tahoe-run" && pwd)/tahoe-run}"   # TAHOE_RUN: otro binario (comparar versiones)
@@ -79,6 +92,11 @@ MACOS_ENV=(PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME=/var/root USER=root LOGNAME=r
 SHELL_ARGS=("$DYLD_CACHE" "$ROOT/usr/lib/dyld" "$ROOT/bin/bash" "$@")
 
 if [ -z "$WITH_LAUNCHD" ]; then
+	# La imagen recién extraída puede tener enlaces a un volumen Data vacío.
+	if [ -d "$ROOT/System/Library/Templates/Data/private" ] &&
+	   { [ ! -d "$ROOT/tmp" ] || [ ! -f "$ROOT/etc/hosts" ]; }; then
+		printf '%s\n' 'Aviso: faltan /tmp o /etc/hosts en el invitado. Si la Recovery está recién extraída, prepara el volumen Data según el README (sección «Probarlo»).' >&2
+	fi
 	exec env -i "${MACOS_ENV[@]}" "$RUN" "${SHELL_ARGS[@]}"
 fi
 

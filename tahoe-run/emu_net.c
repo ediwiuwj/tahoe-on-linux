@@ -20,7 +20,12 @@
 #define D_ENOPROTOOPT 42
 
 static long err(void) { return -darwin_errno(errno); }
-static int dom_to_linux(int d) { return d == 30 ? AF_INET6 : d; }
+// Verificar las constantes que comparte la traducción Rust con la libc anfitriona.
+_Static_assert(AF_INET6 == 10 && SO_REUSEADDR == 2 && SO_KEEPALIVE == 9 &&
+    SO_DONTROUTE == 5 && SO_BROADCAST == 6 && SO_LINGER == 13 &&
+    SO_OOBINLINE == 10 && SO_REUSEPORT == 15 && SO_SNDBUF == 7 &&
+    SO_RCVBUF == 8 && SO_SNDTIMEO == 21 && SO_RCVTIMEO == 20 &&
+    SO_ERROR == 4 && SO_TYPE == 3, "ABI de sockets Linux x86_64");
 
 // sockaddr de Darwin (len, familia u8) -> Linux. Los sockets Unix se ubican bajo TAHOE_ROOT.
 static int sa_in(const uint8_t* d, uint32_t len, uint8_t* out, socklen_t* outlen) {
@@ -291,7 +296,7 @@ static size_t icmp_fix(int fd, const uint8_t* in, size_t n, const struct sockadd
 
 static long net_socket(struct ctx* c) {
 	if ((int)c->a[0] == 32 && (int)c->a[2] == 1) return kev_socket();   // PF_SYSTEM, SYSPROTO_EVENT
-	int dom = dom_to_linux((int)c->a[0]);
+	int dom = nucleo_red_familia_linux((int)c->a[0]);
 	if (dom != AF_UNIX && dom != AF_INET && dom != AF_INET6) return -D_EAFNOSUPPORT;
 	int type = (int)c->a[1] & 0xff;
 	long r = syscall(SYS_socket, dom, type | SOCK_CLOEXEC * 0, (int)c->a[2]);
@@ -304,7 +309,7 @@ static long net_socket(struct ctx* c) {
 }
 static long net_socketpair(struct ctx* c) {
 	int fds[2];
-	if (socketpair(dom_to_linux((int)c->a[0]), (int)c->a[1], (int)c->a[2], fds) < 0) return err();
+	if (socketpair(nucleo_red_familia_linux((int)c->a[0]), (int)c->a[1], (int)c->a[2], fds) < 0) return err();
 	sock_state_new(fds[0]); sock_state_new(fds[1]);
 	return safe_write(c->a[3], fds, 8) == 8 ? 0 : -D_EFAULT;
 }
@@ -358,15 +363,6 @@ static long net_getpeername(struct ctx* c) {
 static long net_shutdown(struct ctx* c) { long r = shutdown((int)c->a[0], (int)c->a[1]); return r < 0 ? err() : 0; }
 
 // setsockopt/getsockopt: SOL_SOCKET de Darwin es 0xffff; las opciones usan otros números.
-static int opt_to_linux(int o) {
-	switch (o) {
-	case 0x4: return SO_REUSEADDR; case 0x8: return SO_KEEPALIVE; case 0x10: return SO_DONTROUTE; case 0x20: return SO_BROADCAST;
-	case 0x80: return SO_LINGER; case 0x100: return SO_OOBINLINE; case 0x200: return SO_REUSEPORT;
-	case 0x1001: return SO_SNDBUF; case 0x1002: return SO_RCVBUF; case 0x1005: return SO_SNDTIMEO; case 0x1006: return SO_RCVTIMEO;
-	case 0x1007: return SO_ERROR; case 0x1008: return SO_TYPE; case 0x1009: return SO_PEERCRED * 0 - 1;
-	default: return -1;
-	}
-}
 static long net_setsockopt(struct ctx* c) {
 	int fd = (int)c->a[0], level = (int)c->a[1], opt = (int)c->a[2];
 	uint8_t v[64]; uint32_t len = (uint32_t)c->a[4];
@@ -377,7 +373,7 @@ static long net_setsockopt(struct ctx* c) {
 			if (fd >= 0 && fd < FD_INTERNAL_LIMIT) sock_nosigpipe[fd] = on != 0;
 			return 0;
 		}
-		int lo = opt_to_linux(opt);
+		int lo = nucleo_red_opcion_linux(opt);
 		if (lo < 0) return 0;                                         // opción sin equivalente: se acepta
 		if ((opt == 0x1005 || opt == 0x1006) && len >= 16) {          // timeval de Darwin {i64, i32, pad}
 			struct timeval tv; int64_t s; int32_t us; memcpy(&s, v, 8); memcpy(&us, v + 8, 4); tv.tv_sec = s; tv.tv_usec = us;
@@ -395,7 +391,7 @@ static long net_getsockopt(struct ctx* c) {
 	uint8_t v[64] = { 0 };
 	socklen_t l = sizeof v;
 	if (level == 0xffff) {
-		int lo = opt_to_linux(opt);
+		int lo = nucleo_red_opcion_linux(opt);
 		if (opt == 0x1007) {                                          // SO_ERROR: errno traducido a Darwin
 			int e = 0; socklen_t el = sizeof e;
 			if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &e, &el) < 0) return err();

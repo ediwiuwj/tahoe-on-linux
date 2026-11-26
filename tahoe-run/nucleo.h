@@ -25,8 +25,54 @@ struct nucleo_mach_tiempo nucleo_mach_ticks(int64_t t, int64_t hz);
 int32_t nucleo_mach_prioridad(int64_t nice);
 int32_t nucleo_mach_estado(uint8_t st);
 
+// Metadatos normalizados por C; Rust devuelve el formato Darwin por valor.
+struct nucleo_stat_datos {
+    int32_t dev;
+    uint16_t modo, enlaces;
+    uint64_t inodo;
+    uint32_t uid, gid;
+    int32_t rdev;
+    int64_t tiempos[6], tamano, bloques;
+    int32_t tamano_bloque;
+    uint32_t flags;
+};
+struct nucleo_stat_darwin { uint8_t bytes[144]; };
+_Static_assert(sizeof(struct nucleo_stat_datos) == 104 &&
+    offsetof(struct nucleo_stat_datos, tiempos) == 32 &&
+    offsetof(struct nucleo_stat_datos, flags) == 100, "stat datos ABI");
+_Static_assert(sizeof(struct nucleo_stat_darwin) == 144, "stat Darwin ABI");
+struct nucleo_stat_darwin nucleo_stat_codificar(struct nucleo_stat_datos datos);
+
+// C prepara nombres acotados; Rust serializa sin leer punteros de cadena.
+struct nucleo_statfs_datos {
+    uint32_t bloque;
+    int32_t iosize;
+    uint64_t contadores[5];
+    uint32_t id[2], tipo, flags;
+    uint8_t nombre_tipo[16], donde[1024], desde[1024];
+};
+struct nucleo_statfs_darwin { uint8_t bytes[2168]; };
+_Static_assert(sizeof(struct nucleo_statfs_datos) == 2128 &&
+    offsetof(struct nucleo_statfs_datos, nombre_tipo) == 64 &&
+    offsetof(struct nucleo_statfs_datos, desde) == 1104, "statfs datos ABI");
+_Static_assert(sizeof(struct nucleo_statfs_darwin) == 2168, "statfs Darwin ABI");
+struct nucleo_statfs_darwin nucleo_statfs_codificar(struct nucleo_statfs_datos datos);
+
 // Traducción pura de MSG_* Darwin a Linux x86_64; conserva la supresión de SIGPIPE.
+int nucleo_estado_fd_a_linux(int flags);
+int nucleo_estado_fd_a_darwin(int flags);
+uint32_t nucleo_renombrar_a_linux(uint32_t flags);
+int32_t nucleo_dirfd_a_linux(int32_t fd);
+int32_t nucleo_unlinkat_a_linux(uint32_t flags);
+int32_t nucleo_nofollow_a_linux(uint32_t flags);
+int32_t nucleo_acceso_a_linux(uint32_t flags);
+int64_t nucleo_pselect_microsegundos(int64_t nanosegundos);
+int16_t nucleo_poll_a_linux(int16_t eventos);
+int16_t nucleo_poll_a_darwin(int16_t eventos);
+long nucleo_poll(uint64_t addr, uint32_t n, int ms);
 uint32_t nucleo_red_msg_flags(uint32_t darwin);
+int nucleo_red_familia_linux(int darwin);
+int nucleo_red_opcion_linux(int darwin);
 int32_t nucleo_senal_linux(int32_t darwin);
 int32_t nucleo_wait_estado(int32_t linux_estado);
 

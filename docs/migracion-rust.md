@@ -15,7 +15,154 @@ pendiente: esta refactorización no la implementa.
 Las constantes Linux se comprueban mediante `_Static_assert` en C contra las
 cabeceras reales. Dos pruebas Rust cubren las 256 combinaciones conocidas y
 cada bit restante. El workflow compila el emulador y ejecuta las pruebas de
-biblioteca exclusivamente en GitHub; no se compila en la máquina local.
+biblioteca en GitHub Actions. Para el trabajo de esta rama, el procedimiento de
+[compilación y pruebas en Colab](../CLAUDE.md#compilación-y-pruebas-del-emulador)
+indica cómo validar la revisión local exacta sin incluir binarios de Apple.
+
+## Conversiones BSD migradas en `work/migracion-rust`
+
+| Entrada que conserva C | Implementación Rust | Qué sigue en C |
+|---|---|---|
+| `darwin_errno(int)` | [`errno.rs`](../tahoe-run/nucleo/src/errno.rs): traduce los valores conocidos de Linux x86_64 y deja intactos los demás. | Los llamadores obtienen `errno` y aplican la convención de retorno de cada syscall. |
+| `darwin_open_flags(int)` | [`archivos.rs`](../tahoe-run/nucleo/src/archivos.rs): conserva el modo de acceso, traduce las banderas conocidas y descarta los bits no reconocidos. | Abrir archivos y reintentar con `O_PATH` cuando corresponde a `O_SYMLINK`. |
+
+Los adaptadores `errno_ffi.rs` y `archivos_ffi.rs` conservan los símbolos y
+prototipos de `tahoe.h`. Reciben y devuelven valores, sin punteros. Esto no migra
+las operaciones de archivos completas ni el despachador de syscalls.
+
+**Validación del lote:** 93 pruebas del núcleo en Colab x86_64, 8.195 comparaciones
+contra C para `errno` y 65.536 para las banderas de apertura. La shell de Recovery
+obtuvo 23/24 tanto antes como después; `trap_cruzado` sigue fallando con código 139.
+El arranque básico pasó, pero los servicios no quedaron validados en Colab.
+Véase el [informe de Recovery](inventario-recovery-colab.md).
+
+## Familias y opciones de sockets en `work/migracion-rust`
+
+`red.rs` traduce `AF_INET6` de Darwin a Linux y las 13 opciones de
+`SOL_SOCKET` que ya reconocía `emu_net.c`. Las familias restantes pasan sin
+cambios y las opciones desconocidas conservan el valor de rechazo `-1`.
+`red_ffi.rs` expone ambas conversiones por valor; C conserva las syscalls,
+la copia de memoria invitada y la política de errores. Las constantes Linux
+se comprueban contra las cabeceras del anfitrión durante la compilación.
+
+**Validación:** Colab x86_64 con RAM ampliada compiló el emulador completo y
+aprobó 95 pruebas del núcleo. En Recovery 26.6.2 sin `launchd`, una prueba con
+los operadores integrados de Perl abrió un socket IPv6, escribió
+`SO_REUSEADDR` y comprobó el valor leído. La variante inicial con `Socket.pm`
+no pudo ejecutarse porque ese módulo no estaba disponible en la imagen.
+El lote parte de `f83ce2d`; SHA-256 del paquete probado:
+`a9800fa761cec02319f33374fac0709e855b13d6aae1fc0b9b0b2062ad131cbf`.
+Esta prueba no cubre toda la red ni los servicios de `launchd`.
+
+## Máscaras de eventos de `poll`
+
+`archivos.rs` traduce los eventos solicitados de Darwin a Linux y los eventos
+recibidos en el sentido inverso. Conserva la diferencia entre `POLLWRNORM` y
+`POLLWRBAND`. Los valores de Linux se verifican al compilar.
+
+`poll_ffi.rs` ya realiza la espera y gestiona el búfer de descriptores en Rust.
+`emu_fs2.c` aún registra las syscalls `poll` y `poll_nocancel` y pasa sus
+argumentos por valor. La lectura y escritura de memoria invitada se siguen
+haciendo mediante `safe_read` y `safe_write` de C. Con esta revisión, Colab
+compiló el emulador, pasó 103 pruebas del núcleo y confirmó `POLLIN` en una
+prueba de tubería. Recovery mantuvo 23/24 (`trap_cruzado`, código 139).
+
+**Validación:** el emulador compiló en Colab x86_64 con RAM ampliada y pasaron
+96 pruebas del núcleo. La comparación ABI con el C anterior coincidió para
+las 65.536 máscaras posibles en cada sentido (131.072 conversiones). La suite
+con Recovery 26.6.2 dio 23/24: `trap_cruzado` sigue siendo el único fallo
+(código 139). Una prueba adicional en Recovery comprobó que `poll` con plazo
+cero no notificaba una tubería vacía y devolvía `POLLIN` al escribir un byte.
+No quedaron cubiertos todos los escenarios de espera ni los servicios con `launchd`.
+
+## Estado de descriptores con `fcntl`
+
+`archivos.rs` convierte `O_NONBLOCK` y `O_APPEND` para `F_GETFL` y `F_SETFL`.
+El modo de acceso se devuelve en `F_GETFL` y no se envía a `F_SETFL`.
+`emu_fs.c` sigue ejecutando `fcntl` y procesando sus errores.
+
+**Validación:** Colab x86_64 compiló el emulador; pasaron 97 pruebas del
+núcleo. La comparación contra C coincidió en 262.144 conversiones, y la suite
+con Recovery mantuvo 23/24 (el fallo conocido, `trap_cruzado`). Una prueba
+adicional dentro de Recovery activó `O_NONBLOCK` con `F_SETFL`, confirmó el
+valor con `F_GETFL` y recibió `EAGAIN` (35 en Darwin) al leer de una tubería
+vacía. Esto no cubre todas las operaciones de `fcntl`.
+
+## Formato de salida de `stat`
+
+`stat_darwin.rs` codifica los 144 bytes del ABI Darwin x86_64. C sigue
+obteniendo los metadatos, traduciendo usuarios y dispositivos y copiando la
+respuesta al invitado. Se conservan los bytes reservados a cero y el uso de
+`ctime` como sustituto de `birthtime`; no es una fecha de creación real.
+
+**Validación:** Colab compiló el emulador y pasaron 98 pruebas del núcleo.
+Las 8.192 estructuras comparadas coincidieron byte a byte con el formato
+anterior. En Recovery, `stat` y `fstat` devolvieron el mismo inodo y tamaño
+para un archivo temporal, `stat` confirmó el modo `0600` y `lstat` identificó
+el enlace simbólico sin seguirlo. La suite de Recovery mantuvo 23/24
+(`trap_cruzado`, código 139).
+
+## Formato de salida de `statfs`
+
+`stat_darwin.rs` serializa los 2.168 bytes de Darwin x86_64. El adaptador C
+sigue resolviendo el volumen, consultando Linux, calculando el `fsid` y
+acotando los nombres. Rust recibe esos valores sin punteros, conserva los
+terminadores NUL y deja en cero los campos que no se emulan.
+
+**Validación:** Colab x86_64 compiló el emulador y pasaron 99 pruebas del núcleo.
+Las 8.192 estructuras comparadas coincidieron byte a byte con el formato anterior.
+En Recovery sin `launchd`, `df -h /` y `mount` mostraron `/dev/disk1s1` como
+volumen raíz APFS emulado. La suite de shell con el mismo binario mantuvo
+23/24; solo falló `trap_cruzado`, con código 139. Esto no valida Disk
+Arbitration ni `diskutil`.
+
+## Opciones de `renameatx_np`
+
+`archivos.rs` traduce `RENAME_SWAP` a `RENAME_EXCHANGE` y `RENAME_EXCL` a
+`RENAME_NOREPLACE`. C sigue resolviendo las rutas, ejecutando `renameat2` y
+traduciendo el resultado. Los bits no emulados se ignoran igual que antes.
+
+**Validación:** Colab x86_64 compiló el emulador y pasaron 100 pruebas del
+núcleo. En Recovery, `RENAME_EXCL` rechazó un destino existente con `EEXIST`
+sin alterar los dos archivos, y `RENAME_SWAP` intercambió sus contenidos.
+La suite de shell con el binario del lote acumulado quedó en 23/24; el único
+fallo fue `trap_cruzado` (código 139), igual que en la revisión base. Los dos
+primeros intentos de ejecutar la suite se interrumpieron por desconexión de
+Colab CLI; el tercer intento completó los 24 casos.
+
+## Descriptor de directorio y opciones de `unlinkat`
+
+Rust traduce `AT_FDCWD` de Darwin (`-2`) a Linux (`-100`) y convierte
+`AT_REMOVEDIR` y `AT_REMOVEDIR_DATALESS` en `AT_REMOVEDIR` de Linux. C conserva
+la resolución de rutas y ejecuta las syscalls. Las constantes de Linux se
+comprueban al compilar.
+
+**Validación:** el emulador compiló en Colab y pasaron 101 pruebas del núcleo.
+La suite de Recovery obtuvo 23/24; el único fallo fue el conocido
+`trap_cruzado` (código 139).
+
+## Opciones de acceso y enlaces simbólicos
+
+`archivos.rs` traduce `AT_EACCESS` para `faccessat` y aproxima las dos variantes
+Darwin de `NOFOLLOW` al mismo bit de Linux para `faccessat`, `fstatat64` y
+`fchownat`, igual que el código anterior. La resolución de rutas y el
+tratamiento especial de los firmlinks siguen en C.
+
+**Validación:** compilación completa en Colab x86_64, 102 pruebas del núcleo
+aprobadas (incluida la comparación de las 4.096 máscaras de 12 bits) y 23/24
+regresiones de shell de Recovery. El único fallo siguió siendo `trap_cruzado`
+(código 139). La validación no cubre los servicios con `launchd`.
+
+## Conversión del plazo de `pselect`
+
+Rust convierte los nanosegundos de Darwin a microsegundos para `timeval`,
+conservando el redondeo anterior, incluso para entradas fuera de rango.
+C sigue leyendo los argumentos del invitado y ejecutando `select`; este
+cambio no modifica la espera ni añade soporte para la máscara de señales.
+
+**Validación:** compilación completa en Colab x86_64, 103 pruebas del núcleo
+aprobadas y 23/24 casos de shell en Recovery. El único fallo siguió siendo
+`trap_cruzado` (código 139).
 
 ## Política de seguridad
 

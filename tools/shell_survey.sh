@@ -14,6 +14,17 @@
 # que launchd responda antes de empezar (180).
 # ANTES: órdenes de macOS que se ejecutan antes de la lista, sin contarlas (p. ej. quitar un servicio que estorba:
 #   ANTES='launchctl bootout system/com.apple.WindowServer' tools/shell_survey.sh).
+# Mostrar ayuda sin iniciar launchd ni tocar la imagen de Recovery.
+case "${1:-}" in
+	-h|--help)
+		printf '%s\n' \
+			'Uso: tools/shell_survey.sh [orden ...]' \
+			'Sin argumentos, prueba las 79 órdenes del inventario con launchd.' \
+			'  -h, --help  Muestra esta ayuda.' \
+			'Variables: PLAZO (6 s por orden), LISTO (180 s para launchd), DEPURAR y ANTES.' \
+			"Ejemplo: tools/shell_survey.sh 'sw_vers' 'id'"
+		exit 0 ;;
+esac
 TOOLS="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 PLAZO="${PLAZO:-6}"
 if [ $# -eq 0 ]; then

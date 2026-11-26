@@ -21,6 +21,10 @@
 #include "tahoe.h"
 #include "nucleo.h"
 
+_Static_assert(O_ACCMODE == 3 && O_NONBLOCK == 04000 && O_APPEND == 02000, "ABI de F_GETFL y F_SETFL en Linux");
+
+_Static_assert(AT_EACCESS == 0x200 && AT_SYMLINK_NOFOLLOW == 0x100, "ABI de faccessat y fstatat en Linux");
+
 static long err(void) { return -darwin_errno(errno); }
 #define RET(r) do { long r_ = (r); return r_ < 0 ? err() : r_; } while (0)
 
@@ -320,9 +324,8 @@ static long bsd_faccessat(struct ctx* c) {
 	char p[4096], b[4200];
 	if (safe_string(c->a[1], p, sizeof p) != 0) return -D_EFAULT;
 	int raw; if (emu_disk_node(p, &raw) >= 0) return ((int)c->a[2] & 1) ? -13 /* EACCES */ : 0;
-	int dir = (int)c->a[0], f = (int)c->a[3], lf = 0, mode = (int)c->a[2] & 7;
-	if (f & 0x10) lf |= AT_EACCESS;
-	if (f & (0x20 | 0x800)) lf |= AT_SYMLINK_NOFOLLOW;
+	int dir = (int)c->a[0], mode = (int)c->a[2] & 7;
+	int lf = nucleo_acceso_a_linux((uint32_t)c->a[3]);
 	const char* hp = (p[0] == '/' || dir == -2) ? resolve(p, b, sizeof b) : p;
 	int hd = (p[0] == '/' || dir == -2) ? AT_FDCWD : dir;
 	long r = syscall(SYS_faccessat2, hd, hp, mode, lf);
@@ -356,7 +359,7 @@ static long bsd_readlinkat(struct ctx* c) {
 	char p[4096], b[4200], out[4096], h[4400];
 	if (safe_string(c->a[1], p, sizeof p) != 0) return -D_EFAULT;
 	const char* host;
-	int dfd = (int)c->a[0] == -2 ? AT_FDCWD : (int)c->a[0];
+	int dfd = nucleo_dirfd_a_linux((int32_t)c->a[0]);
 	if (p[0] == '/' || dfd == AT_FDCWD) host = resolve(p, b, sizeof b);
 	else { char lp[64]; snprintf(lp, sizeof lp, "/proc/self/fd/%d", dfd); char d[4096]; ssize_t dl = readlink(lp, d, sizeof d - 1);
 		if (dl < 0) return err(); d[dl] = 0; snprintf(h, sizeof h, "%s/%s", d, p); host = h; }
@@ -374,26 +377,18 @@ uint32_t tahoe_flags_path(const char* p) { uint32_t v = 0; if (lgetxattr(p, "use
 
 // struct stat de Darwin con inodos de 64 bits (144 bytes)
 static void put_stat(uint64_t out, const struct stat* s, uint32_t flags) {
-	uint8_t d[144];
-	memset(d, 0, sizeof d);
-#define W(type, off, v) do { type t_ = (type)(v); memcpy(d + (off), &t_, sizeof t_); } while (0)
-	W(int32_t, 0, guest_dev(s->st_dev));
-	W(uint16_t, 4, s->st_mode);
-	W(uint16_t, 6, s->st_nlink);
-	W(uint64_t, 8, s->st_ino);
-	W(uint32_t, 16, guest_uid(s->st_uid));
-	W(uint32_t, 20, guest_gid(s->st_gid));
-	W(int32_t, 24, darwin_dev(major(s->st_rdev), minor(s->st_rdev)));
-	W(int64_t, 32, s->st_atim.tv_sec);  W(int64_t, 40, s->st_atim.tv_nsec);
-	W(int64_t, 48, s->st_mtim.tv_sec);  W(int64_t, 56, s->st_mtim.tv_nsec);
-	W(int64_t, 64, s->st_ctim.tv_sec);  W(int64_t, 72, s->st_ctim.tv_nsec);
-	W(int64_t, 80, s->st_ctim.tv_sec);  W(int64_t, 88, s->st_ctim.tv_nsec);   // birthtime: se usa ctime
-	W(int64_t, 96, s->st_size);
-	W(int64_t, 104, s->st_blocks);
-	W(int32_t, 112, s->st_blksize);
-	W(uint32_t, 116, flags);
-#undef W
-	safe_write(out, d, sizeof d);
+	// La identidad y los dispositivos se traducen antes de serializar.
+	struct nucleo_stat_datos datos = {
+		.dev = guest_dev(s->st_dev), .modo = s->st_mode, .enlaces = s->st_nlink,
+		.inodo = s->st_ino, .uid = guest_uid(s->st_uid), .gid = guest_gid(s->st_gid),
+		.rdev = darwin_dev(major(s->st_rdev), minor(s->st_rdev)),
+		.tiempos = {s->st_atim.tv_sec, s->st_atim.tv_nsec, s->st_mtim.tv_sec,
+		            s->st_mtim.tv_nsec, s->st_ctim.tv_sec, s->st_ctim.tv_nsec},
+		.tamano = s->st_size, .bloques = s->st_blocks, .tamano_bloque = s->st_blksize,
+		.flags = flags,
+	};
+	struct nucleo_stat_darwin d = nucleo_stat_codificar(datos);
+	safe_write(out, d.bytes, sizeof d.bytes);
 }
 // Rutas por identificador de archivo, para fsgetpath: macOS resuelve así las URL de referencia de archivo
 // (/.file/id=...), que CoreFoundation y AppKit usan para volver a abrir lo que ya consultaron (p. ej. el nib de Language
@@ -561,9 +556,8 @@ static long bsd_fstatat64(struct ctx* c) {
 	char p[4096], b[4200];
 	struct stat s;
 	if (safe_string(c->a[1], p, sizeof p) != 0) return -D_EFAULT;
-	int dfd = (int)c->a[0];
-	if (dfd == -2) dfd = AT_FDCWD;
-	int flags = ((int)c->a[3] & (0x20 | 0x800)) ? AT_SYMLINK_NOFOLLOW : 0;
+	int dfd = nucleo_dirfd_a_linux((int32_t)c->a[0]);
+	int flags = nucleo_nofollow_a_linux((uint32_t)c->a[3]);
 	if (p[0] == '\0') flags |= AT_EMPTY_PATH;
 	if ((flags & AT_SYMLINK_NOFOLLOW) && p[0] == '/' && host_is_firmlink(resolve(p, b, sizeof b))) flags &= ~AT_SYMLINK_NOFOLLOW;
 	{                                                                // discos emulados: por ruta absoluta o relativa a /dev
@@ -600,8 +594,8 @@ static long bsd_fcntl(struct ctx* c) {
 	case 1:  RET(fcntl(fd, F_GETFD));
 	case 2:  RET(fcntl(fd, F_SETFD, (int)c->a[2]));
 	case 67: if ((int)c->a[2] >= FD_INTERNAL_BASE) return -22; RET(fcntl(fd, F_DUPFD_CLOEXEC, (int)c->a[2]));
-	case 3: { int f = fcntl(fd, F_GETFL); if (f < 0) return err(); return (f & 3) | ((f & O_NONBLOCK) ? 4 : 0) | ((f & O_APPEND) ? 8 : 0); }
-	case 4: { int f = (int)c->a[2], lf = 0; if (f & 4) lf |= O_NONBLOCK; if (f & 8) lf |= O_APPEND; RET(fcntl(fd, F_SETFL, lf)); }
+	case 3: { int f = fcntl(fd, F_GETFL); if (f < 0) return err(); return nucleo_estado_fd_a_darwin(f); }
+	case 4: RET(fcntl(fd, F_SETFL, nucleo_estado_fd_a_linux((int)c->a[2])));
 	case 45: case 48: case 51: return 0;                  // F_RDAHEAD, F_NOCACHE, F_FULLFSYNC: sin efecto
 	case 50: case 102: {                                  // F_GETPATH / F_GETPATH_NOFIRMLINK: ruta del descriptor
 		char link[64], path[4096];
@@ -704,24 +698,18 @@ static void fsid_of(const struct statfs* s, const struct gmount* m, uint32_t id[
 	else { id[0] = (uint32_t)s->f_fsid.__val[0]; id[1] = (uint32_t)s->f_fsid.__val[1]; }
 }
 static void put_statfs(uint64_t out, const struct statfs* s, const struct gmount* m) {
-	uint8_t d[2168];
-	memset(d, 0, sizeof d);
-#define W(type, off, v) do { type t_ = (type)(v); memcpy(d + (off), &t_, sizeof t_); } while (0)
-	W(uint32_t, 0, s->f_bsize);
-	W(int32_t, 4, m->iosize);
-	W(uint64_t, 8, s->f_blocks);
-	W(uint64_t, 16, s->f_bfree);
-	W(uint64_t, 24, s->f_bavail);
-	W(uint64_t, 32, s->f_files);
-	W(uint64_t, 40, s->f_ffree);
-	{ uint32_t id[2]; fsid_of(s, m, id); W(uint32_t, 48, id[0]); W(uint32_t, 52, id[1]); }
-	W(uint32_t, 60, m->ftype);
-	W(uint32_t, 64, m->flags);
-	strncpy((char*)d + 72, m->type, 15);
-	strncpy((char*)d + 88, m->on, 1023);
-	strncpy((char*)d + 1112, m->from, 1023);
-#undef W
-	safe_write(out, d, sizeof d);
+	struct nucleo_statfs_datos datos = {
+		.bloque = s->f_bsize, .iosize = (int32_t)m->iosize,
+		.contadores = {s->f_blocks, s->f_bfree, s->f_bavail, s->f_files, s->f_ffree},
+		.tipo = m->ftype, .flags = m->flags,
+	};
+	fsid_of(s, m, datos.id);
+	// Acotar los nombres igual que antes y reservar el último byte para NUL.
+	strncpy((char*)datos.nombre_tipo, m->type, sizeof datos.nombre_tipo - 1);
+	strncpy((char*)datos.donde, m->on, sizeof datos.donde - 1);
+	strncpy((char*)datos.desde, m->from, sizeof datos.desde - 1);
+	struct nucleo_statfs_darwin d = nucleo_statfs_codificar(datos);
+	safe_write(out, d.bytes, sizeof d.bytes);
 }
 // tmpfs montados por macOS (mount_tmpfs: la Recovery pone uno en /System/Volumes/Data, su /private, que empieza vacío en cada
 // arranque). Son tmpfs de Linux de verdad en el espacio de montajes del arranque (unshare --mount), así que todos sus procesos
@@ -1442,8 +1430,7 @@ static long bsd_openat(struct ctx* c) {
 	char path[4096], full[4200];
 	if (safe_string(c->a[1], path, sizeof path) != 0) return -D_EFAULT;
 	tahoe_resolve_strip(path);
-	int dfd = (int)c->a[0];
-	if (dfd == -2) dfd = AT_FDCWD;
+	int dfd = nucleo_dirfd_a_linux((int32_t)c->a[0]);
 	int flags = darwin_open_flags((int)c->a[2]);
 	long fd = -1;
 	if (!strcmp(path, "/dev/fsevents")) { int f = fsevents_open(); return f < 0 ? -2 : f; }

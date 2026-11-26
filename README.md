@@ -1,7 +1,7 @@
 # tahoe-on-linux — macOS 26 (Tahoe) sobre el kernel de Linux, sin XNU
 
 
-El propósito no es crear un sistema operativo propio ni una reimplementación de macOS: es ejecutar los binarios originales del userland de **macOS 26** sobre Linux. Linux conserva su kernel; `tahoe-run`, en C, implementa en espacio de usuario parte de las interfaces BSD/Mach que esos binarios esperan y arranca el `launchd` original de Apple. El kernel XNU no se ejecuta.
+El propósito no es crear un sistema operativo propio ni una reimplementación de macOS: es ejecutar los binarios originales del userland de **macOS 26** sobre Linux. Linux conserva su kernel; `tahoe-run`, escrito en C y Rust, implementa en espacio de usuario parte de las interfaces BSD/Mach que esos binarios esperan y arranca el `launchd` original de Apple. El kernel XNU no se ejecuta.
 
 Para compilar, `tahoe-run/build.sh` consulta un árbol fuente de XNU para generar `sysnames.h` con nombres de syscalls BSD y trampas Mach; no requiere el código fuente completo de macOS. Para ejecutar los componentes Apple se necesitan binarios aportados por el usuario desde una Recovery o instalador que pueda utilizar. Este repositorio no los distribuye.
 
@@ -35,16 +35,94 @@ Los binarios de Apple **no** se incluyen (hay que extraerlos de una Recovery pro
 
 ## Probarlo
 
+### 1. Descargar la Recovery oficial
+
+Desde Linux x86_64, usa `macrecovery.py` de [OpenCorePkg](https://github.com/acidanthera/OpenCorePkg/tree/master/Utilities/macrecovery). Necesitas `curl`, Python 3 y varios GiB libres fuera del repositorio para la descarga y la extracción.
+
 ```sh
-tahoe-run/build.sh <ruta al árbol fuente de XNU>  # consulta syscalls.master/syscall_sw.c y genera sysnames.h
-tools/macos-shell.sh                                 # bash de macOS, sin launchd
-tools/macos-shell.sh --launchd                       # bash de macOS unido a launchd (lo arranca y lo detiene al salir)
-tools/macos-shell.sh --launchd -c 'launchctl list'   # una orden
-tools/macos-shell.sh --launchd --depurar             # modo depuración (ver abajo)
-tools/shell_survey.sh                                # inventario de órdenes
+trabajo=$(mktemp -d "$HOME/tahoe-recovery.XXXXXXXX")
+mkdir "$trabajo/descargador" "$trabajo/imagen"
+curl -fL https://raw.githubusercontent.com/acidanthera/OpenCorePkg/master/Utilities/macrecovery/macrecovery.py \
+    -o "$trabajo/descargador/macrecovery.py"
+python3 -I "$trabajo/descargador/macrecovery.py" \
+    -b Mac-27AD2F918AE68F61 -m 00000000000000000 -os latest \
+    -o "$trabajo/imagen" -n BaseSystem download
 ```
-`TAHOE_ROOT` indica dónde está el sistema de la Recovery extraído (por omisión `~/macos26/base/macOS Base System`). Las pruebas
-de arranque usan un guardián de memoria (`tools/mem_guard.sh`): con poca RAM, cerrar programas grandes antes.
+
+El script descarga `BaseSystem.dmg` y `BaseSystem.chunklist` desde Apple. Continúa solo si la descarga termina con `Image verification complete!`. Con esta consulta se probó Recovery **macOS 26.6.2 (25G83)**; `latest` puede devolver otra versión. La Recovery no es el instalador completo.
+
+### 2. Extraer la imagen y preparar Data
+
+Desde la raíz del repositorio y en la misma terminal, convierte el DMG e inspecciona su tabla de particiones (con `fdisk` de util-linux):
+
+```sh
+python3 -I tools/dmg2raw.py "$trabajo/imagen/BaseSystem.dmg" "$trabajo/imagen/disco.raw"
+fdisk -l "$trabajo/imagen/disco.raw"
+```
+
+En la salida, anota el sector inicial y el número de sectores de la partición **Apple HFS/HFS+**, además del tamaño de sector lógico en bytes. Usa los valores de **tu** imagen; no uses los de otra versión. Define `inicio`, `sectores` y `bytes_sector` con esos valores antes de ejecutar el bloque. Para obtener `hfstar`, consulta la revisión y las dependencias del [flujo de herramientas HFS](.github/workflows/hfs-tools.yml).
+
+```sh
+dd if="$trabajo/imagen/disco.raw" of="$trabajo/imagen/hfs.raw" \
+    bs="${bytes_sector:?falta el tamaño de sector}" skip="${inicio:?falta el sector inicial}" \
+    count="${sectores:?falta el número de sectores}" status=progress
+hfstar --force "$trabajo/imagen/hfs.raw" "$trabajo/imagen/Recovery.tar"
+mkdir "$trabajo/Recovery-extraida"
+python3 -I tools/extraer-hfs-tar.py --preparar-recovery \
+    "$trabajo/imagen/Recovery.tar" "$trabajo/Recovery-extraida"
+export TAHOE_ROOT="$trabajo/Recovery-extraida"
+```
+
+### 3. Compilar y abrir la shell
+
+Para compilar necesitas Clang, Rust con Cargo y las fuentes abiertas de XNU. El [flujo de CI](.github/workflows/metal2vulkan.yml) indica la revisión de XNU y el toolchain Rust usados por el proyecto. Si ya tienes un binario compilado para Linux x86_64, puedes omitir la compilación y definir `TAHOE_RUN` con su ruta.
+
+```sh
+tahoe-run/build.sh /ruta/al/arbol-fuente-de-xnu
+tools/macos-shell.sh -c 'sw_vers && id'  # primera comprobación, sin servicios
+tools/macos-shell.sh                     # Bash interactivo; escribe «exit» para salir
+```
+
+Cuando funcione la prueba básica, usa `tools/macos-shell.sh --launchd -c 'launchctl list'` para probar los servicios y `tools/shell_survey.sh` para el inventario. Este modo requiere espacios de nombres y permisos de montaje en Linux; en el Colab probado, el anfitrión bloqueó el montaje de `tmpfs`. Consulta la [guía de Recovery](docs/guia-recovery.md) para diagnosticar fallos. Si no defines `TAHOE_ROOT`, el lanzador busca la imagen extraída en `~/macos26/base/macOS Base System`.
+
+### Preparar Data en una Recovery recién extraída
+
+Si todavía no has extraído el tar producido por `hfstar`, puedes extraerlo y preparar Data en un solo paso:
+
+```sh
+mkdir '/ruta/a/Recovery-extraida'
+python3 -I tools/extraer-hfs-tar.py --preparar-recovery '/ruta/a/Recovery.tar' '/ruta/a/Recovery-extraida'
+```
+
+Si ya lo extrajiste sin esa opción, antes de usar la shell **sin `--launchd`**, revisa que existan `tmp` y `etc/hosts`
+dentro de `TAHOE_ROOT`. En una imagen recién extraída, `/private`, `/etc` y `/tmp` pueden apuntar a un volumen Data
+vacío. Para inicializarlo con la plantilla de Apple, ejecuta esto **desde Linux y solo sobre tu copia extraída de
+Recovery**, no sobre el sistema anfitrión:
+
+```sh
+export TAHOE_ROOT='/ruta/a/Recovery-extraida'
+(
+    set -e
+    raiz=$(realpath -e -- "${TAHOE_ROOT:?indica la ruta de Recovery}")
+    plantilla="$raiz/System/Library/Templates/Data"
+    datos="$raiz/System/Volumes/Data"
+    test "$raiz" != / && test -f "$raiz/usr/lib/dyld" &&
+        test -d "$plantilla/private" && test -d "$datos" &&
+        test "$(realpath -e -- "$datos")" = "$datos" &&
+        entrada=$(find "$datos" -mindepth 1 -maxdepth 1 -print -quit) &&
+        test -z "$entrada" || {
+            printf '%s\n' 'Recovery no reconocida o Data no está vacío; no se copiará nada.' >&2
+            exit 1
+        }
+    cp -a -- "$plantilla/." "$datos/"
+    test -d "$TAHOE_ROOT/tmp" && test -f "$TAHOE_ROOT/etc/hosts"
+)
+```
+
+Si Data ya contiene archivos, no lo sobrescribas con la plantilla: usa una extracción nueva si necesitas reproducir la
+prueba. Este paso **no sustituye** el montaje de `tmpfs` que necesita el arranque con `--launchd` en Colab. Consulta el
+[inventario de Recovery en Colab](docs/inventario-recovery-colab.md) para distinguir fallos de preparación y de servicios.
+
 
 **Modo normal y modo depuración.** Sin opciones, el arranque es el de una Recovery real. Con `--depurar` se pone en la NVRAM
 emulada `ROS_SLEEP_ON_FAILURE`, el ajuste de `RecoveryOS.framework` por el que recoveryosd, si algo le obliga a reiniciar, se
@@ -90,9 +168,11 @@ la memoria de WindowServer (`memoria.sh`) y `cargo test --lib` en `tahoe-run/nuc
 
 Objetivo: macOS 26 completo, configurado y usable, con aceleración gráfica. La Recovery queda como prueba de regresiones.
 
-Criterio de lenguaje: todo lo que toca la parte gráfica de Linux y la capa Metal↔Vulkan va en **Rust**. `tahoe-run` sigue en
-C, pero la parte que falle una y otra vez se reescribe en Rust (biblioteca estática enlazada en `tahoe-run`) en vez de
-seguir parcheándola; lo de muy bajo nivel (señales, cambios de pila) se queda en C.
+**Estado del código:** la capa gráfica y Metal↔Vulkan ya están en Rust. `tahoe-run` es mixto: el cargador y el despacho
+siguen en C; `tahoe-run/nucleo` es una biblioteca Rust enlazada estáticamente con lógica de Mach, señales y conversiones
+BSD. El objetivo es migrar por subsistemas, conservar las herramientas Python en su lenguaje y verificar que el comportamiento
+no cambie. El código de bajo nivel en C sigue siendo parte de lo pendiente, no de lo ya migrado. Véanse las notas de
+[migración incremental](docs/migracion-rust.md) y [migración Mach](docs/migracion-mach-rust.md).
 
 1. **Escritorio en pantalla (en curso)**: WindowServer ya dibuja el cursor y se mantiene estable; loginwindow lanza
    Language Chooser, que a veces no carga su nib. Falta que Language Chooser y luego el Asistente se dibujen, y que la
@@ -106,7 +186,7 @@ seguir parcheándola; lo de muy bajo nivel (señales, cambios de pila) se queda 
    refracción, brillos), después Metal 2 completo y Metal 3 de cara a macOS, emulando lo que el hardware no tenga y
    añadiendo a `hasvk` (Mesa) las extensiones que falten. Todo lo de Metal y Vulkan se escribe en **Rust** (driver
    Metal, traducción de órdenes a Vulkan con `ash`, shaders AIR→SPIR-V como `metal2vulkan`): es código complejo de
-   alto nivel donde la seguridad de memoria importa. `tahoe-run` (el «núcleo», muy de bajo nivel) sigue en C.
+   alto nivel donde la seguridad de memoria importa. La migración del runtime C/Rust se sigue por separado.
 5. **Bluetooth, audio y red** sobre los servicios de Linux (BlueZ, PipeWire/ALSA, la red del anfitrión).
 6. **Estabilidad del arranque**: la fuga de memoria de 1-3 GB del macOS completo, caídas sueltas de servicios
    (locationd en una excepción de C++, kmutil «failed to get platform node»), señales reales (`sigreturn`) y perfil de
@@ -117,13 +197,13 @@ seguir parcheándola; lo de muy bajo nivel (señales, cambios de pila) se queda 
 
 | Ruta | Contenido |
 |---|---|
-| `tahoe-run/` | La capa de compatibilidad (C): syscalls BSD, trampas Mach, puertos entre procesos, kqueue/workloops, IOKit, XPC... |
-| `tahoe-run/nucleo/` | Las partes del núcleo reescritas en Rust (biblioteca estática): descriptores de mensajes Mach, desbordamiento de mensajes grandes, `pthread_rwlock` (traducción de `kern_synch.c`) y el candado de la región de puertos entre procesos; con pruebas (`cargo test --lib`) |
+| `tahoe-run/` | Cargador Mach-O, despacho de syscalls y adaptadores C para puertos, kqueue/workloops, IOKit y otros servicios. |
+| `tahoe-run/nucleo/` | Biblioteca estática Rust: estados, colas, derechos y notificaciones Mach, codecs de mensajes, sincronización, señales, planes de `spawn` y conversiones BSD. Pruebas: `cargo test --lib --locked --manifest-path tahoe-run/nucleo/Cargo.toml`. |
 | `tools/inventario_total.sh` | Ejecuta todos los programas de la shell del macOS completo y los clasifica con `tools/diag/inventario.py` |
 | `patches/` | Parche para [`darlinghq/indium`](https://github.com/darlinghq/indium) (`git am`) |
 | `tools/extract_air.py` | Saca los módulos AIR de un `.metallib` |
 | `tools/map_dyld_cache.py` | Mapea la `dyld_shared_cache` en sus direcciones fijas y lo verifica |
-| `test/sud_syscall_dispatch.c` | Prueba de interceptación de syscalls de macOS con syscall user dispatch |
+| `test/sud/` | Sonda Rust de Syscall User Dispatch en Linux x86_64, sin Recovery: `cargo run --release --locked --manifest-path test/sud/Cargo.toml`. |
 | `tools/used_syscalls.py` | Lista las syscalls BSD y trampas Mach que invoca un Mach-O x86_64 |
 | `tools/historico_darling/` | Herramientas antiguas de cuando se probó Darling (no se usan; ver su `NOTA.md`) |
 | `tools/narrow_int64.py` | Quita `Int64` de un SPIR-V cuando solo se usa para indexar (conservador) |
@@ -305,7 +385,7 @@ que da 456 syscalls BSD frente a las 455 reales de XNU 26.
 1. **Interceptar `syscall` en crudo.** El `dyld` y la `libSystem` de Tahoe llaman al kernel con
    `mov eax, 0x2000000|N; syscall`, y Darling no tiene `seccomp` ni `SIGSYS` en su cargador (funciona porque
    las bibliotecas que carga son las suyas). `PR_SET_SYSCALL_USER_DISPATCH` redirige esas llamadas a un
-   manejador de `SIGSYS`, como hace Wine con las de Windows. `test/sud_syscall_dispatch.c` lo comprueba: una
+   manejador de `SIGSYS`, como hace Wine con las de Windows. `test/sud/` lo comprueba: una
    syscall BSD `0x2000014` y un número inexistente llegan al manejador con `si_syscall` completo y se
    emulan (`rax = 4242` y `-ENOSYS`). Detalle que cuesta encontrar: `rt_sigreturn` debe ejecutarse desde la
    región exenta; con el restaurador de `libc` el proceso muere por recursión (violación de segmento).

@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include "tahoe.h"
+#include "nucleo.h"
 
 static long err(void) { return -darwin_errno(errno); }
 #define RET(r) do { long r_ = (r); return r_ < 0 ? err() : r_; } while (0)
@@ -150,8 +151,8 @@ static long do_select(struct ctx* c, int ts) {
 		if (safe_read(c->a[4], t, 16) != 16) return -D_EFAULT;
 		int64_t s; int32_t us; int64_t ns;
 		memcpy(&s, t, 8); memcpy(&us, t + 8, 4); memcpy(&ns, t + 8, 8);
-		tv.tv_sec = s; tv.tv_usec = ts ? (suseconds_t)(ns / 1000) : us; tp = &tv;   // timespec: {i64 s, i64 ns}
-		if (ts && ns % 1000 && tv.tv_usec < 999999) tv.tv_usec++;                  // no esperar menos de lo pedido
+		// Darwin usa nanosegundos en pselect y microsegundos en select.
+		tv.tv_sec = s; tv.tv_usec = ts ? nucleo_pselect_microsegundos(ns) : us; tp = &tv;
 	}
 	int r = select(n, have[0] ? &sets[0] : NULL, have[1] ? &sets[1] : NULL, have[2] ? &sets[2] : NULL, tp);
 	if (r < 0) return err();
@@ -161,7 +162,8 @@ static long do_select(struct ctx* c, int ts) {
 }
 
 // ---- variantes *at: el descriptor de directorio AT_FDCWD de Darwin es -2
-static int dfd(uint64_t v) { return (int)v == -2 ? AT_FDCWD : (int)v; }
+_Static_assert(AT_FDCWD == -100 && AT_REMOVEDIR == 0x200, "ABI de opciones AT en Linux");
+static int dfd(uint64_t v) { return nucleo_dirfd_a_linux((int32_t)v); }
 static long apath(uint64_t addr, char* out, size_t cap);
 
 // setattrlist(ruta, attrlist*, búfer, tamaño, opciones) / fsetattrlist(fd, ...) / setattrlistat(dirfd, ruta, ..., opciones):
@@ -245,11 +247,10 @@ static long bsd_renameat(struct ctx* c) { char a[4400], b[4400]; long e; if ((e 
 static long bsd_renameatx(struct ctx* c) {      // flags de Darwin: RENAME_SWAP 2, RENAME_EXCL 4
 	char a[4400], b[4400]; long e;
 	if ((e = apath(c->a[1], a, sizeof a)) || (e = apath(c->a[3], b, sizeof b))) return e;
-	unsigned lf = 0, f = (unsigned)c->a[4];
-	if (f & 2) lf |= 2; if (f & 4) lf |= 1;
+	unsigned lf = nucleo_renombrar_a_linux((uint32_t)c->a[4]);
 	RET(renameat2(dfd(c->a[0]), a, dfd(c->a[2]), b, lf));
 }
-static long bsd_unlinkat(struct ctx* c) { char p[4400]; long e = apath(c->a[1], p, sizeof p); if (e) return e; RET(unlinkat(dfd(c->a[0]), p, (c->a[2] & 0x180) ? AT_REMOVEDIR : 0)); }   // AT_REMOVEDIR = 0x80, AT_REMOVEDIR_DATALESS = 0x100 (rm -r)
+static long bsd_unlinkat(struct ctx* c) { char p[4400]; long e = apath(c->a[1], p, sizeof p); if (e) return e; RET(unlinkat(dfd(c->a[0]), p, nucleo_unlinkat_a_linux((uint32_t)c->a[2]))); }   // AT_REMOVEDIR = 0x80, AT_REMOVEDIR_DATALESS = 0x100 (rm -r)
 static long bsd_mkdirat(struct ctx* c) { char p[4400]; long e = apath(c->a[1], p, sizeof p); if (e) return e; RET(mkdirat(dfd(c->a[0]), p, (mode_t)c->a[2])); }
 static long bsd_symlinkat(struct ctx* c) {
 	char tgt[4096], ht[4400], l[4400];
@@ -259,31 +260,20 @@ static long bsd_symlinkat(struct ctx* c) {
 	RET(symlinkat(ht, dfd(c->a[1]), l));
 }
 static long bsd_fchmodat(struct ctx* c) { char p[4400]; long e = apath(c->a[1], p, sizeof p); if (e) return e; RET(fchmodat(dfd(c->a[0]), p, (mode_t)c->a[2], 0)); }
-static long bsd_fchownat(struct ctx* c) { char p[4400]; long e = apath(c->a[1], p, sizeof p); if (e) return e; return chown_result(fchownat(dfd(c->a[0]), p, (uid_t)c->a[2], (gid_t)c->a[3], (c->a[4] & (0x20 | 0x800)) ? AT_SYMLINK_NOFOLLOW : 0)); }
+static long bsd_fchownat(struct ctx* c) { char p[4400]; long e = apath(c->a[1], p, sizeof p); if (e) return e; return chown_result(fchownat(dfd(c->a[0]), p, (uid_t)c->a[2], (gid_t)c->a[3], nucleo_nofollow_a_linux((uint32_t)c->a[4]))); }
 static long bsd_linkat(struct ctx* c) { char a[4400], b[4400]; long e; if ((e = apath(c->a[1], a, sizeof a)) || (e = apath(c->a[3], b, sizeof b))) return e; RET(linkat(dfd(c->a[0]), a, dfd(c->a[2]), b, 0)); }
 
 // poll(fds, n, ms): struct pollfd igual que en Linux; cambian POLLWRNORM (Darwin 0x4 = POLLOUT, Linux 0x100) y POLLWRBAND
 // (Darwin 0x100, Linux 0x200). Los bits de Darwin sin equivalente (EXTEND, ATTRIB...) no se piden.
 #include <poll.h>
-static short ev_to_linux(short d) { short l = d & (POLLIN | POLLPRI | POLLOUT | POLLRDNORM | POLLRDBAND); if (d & 0x100) l |= POLLWRBAND; return l; }
-static short ev_to_darwin(short l) {
-	short d = l & (POLLIN | POLLPRI | POLLOUT | POLLERR | POLLHUP | POLLNVAL | POLLRDNORM | POLLRDBAND);
-	if (l & POLLWRNORM) d |= 0x4; if (l & POLLWRBAND) d |= 0x100;
-	return d;
-}
+_Static_assert(POLLIN == 0x1 && POLLPRI == 0x2 && POLLOUT == 0x4 &&
+    POLLERR == 0x8 && POLLHUP == 0x10 && POLLNVAL == 0x20 &&
+    POLLRDNORM == 0x40 && POLLRDBAND == 0x80 && POLLWRNORM == 0x100 &&
+    POLLWRBAND == 0x200, "ABI de poll Linux");
+_Static_assert(sizeof(struct pollfd) == 8 && offsetof(struct pollfd, revents) == 6,
+    "ABI de struct pollfd en Linux");
 static long bsd_poll(struct ctx* c) {
-	uint32_t n = (uint32_t)c->a[1];
-	if (n > 4096) return -D_EINVAL;
-	struct pollfd* p = calloc(n ? n : 1, sizeof *p);
-	if (n && !p) return -D_ENOMEM;                               // sin memoria: se avisa, sin escribir en NULL
-	if (n && safe_read(c->a[0], p, n * sizeof *p) != (ssize_t)(n * sizeof *p)) { free(p); return -D_EFAULT; }
-	for (uint32_t i = 0; i < n; i++) p[i].events = ev_to_linux(p[i].events);
-	int r = poll(p, n, (int)c->a[2]);
-	if (r < 0) { int e = errno; free(p); return -darwin_errno(e); }
-	for (uint32_t i = 0; i < n; i++) p[i].revents = ev_to_darwin(p[i].revents);
-	long rc = (n && safe_write(c->a[0], p, n * sizeof *p) != (ssize_t)(n * sizeof *p)) ? -D_EFAULT : r;
-	free(p);
-	return rc;
+	return nucleo_poll(c->a[0], (uint32_t)c->a[1], (int)c->a[2]);
 }
 
 void emu_fs2_init(void) {
