@@ -508,6 +508,46 @@ mantuvo 23/24 (`trap_cruzado`, código 139). Limitación: `sys_volumes_mount`,
 `mount(tmpfs)` y `populate_data_volume` con montajes reales bajo `launchd` no
 pudieron ejercitarse en Colab por bloqueo de montajes.
 
+## Puertos Mach compartidos, colas, notificaciones, `kobj`, `rmap` y `mk_timer` (`emu_port.c` retirado)
+
+[`port.rs`](../tahoe-run/nucleo/src/port.rs) (`#![forbid(unsafe_code)]`) completa
+la lógica pura de `emu_port.c` junto a `mach_puerto.rs`, `mach_cola.rs`,
+`mach_derechos.rs`, `mach_notificacion.rs` y `mensaje.rs`: constantes del diseño
+de la región compartida, dispersión por cubetas, bits `MACH_PORT_TYPE_*`, cálculo
+de referencias (`port_get_refs`), empaquetado de atributos (`port_get_attributes`),
+análisis de `/proc/<pid>/stat` y `/proc/<pid>/status`, filtrado imprimible de
+`/var/run/syslog`, herencia `TAHOE_SP*`/`TAHOE_REG`, reserva alineada `rmap`,
+recorrido de descriptores OOL (conservando la compatibilidad documentada de
+`PuertoConGuarda`), mensajes `mk_timer`/`vfs_event_signal` y nombres abstractos
+de sockets. [`port_ffi.rs`](../tahoe-run/nucleo/src/port_ffi.rs) exporta los 50
+símbolos de frontera y registra las 27 trampas Mach y la syscall BSD
+`task_read_for_pid` (539). Conserva la invariante de
+[`migracion-mach-rust.md`](migracion-mach-rust.md): nunca forma referencias Rust
+`&`/`&mut` sobre la región `MAP_SHARED` `Shm` (solo punteros crudos bajo
+`candado::tomar`/`soltar` y snapshots por valor), elimina el TLS `__thread` de
+notificaciones y reemplaza `glob` por `SYS_getdents64`. Se eliminó
+`tahoe-run/emu_port.c` (1.743 líneas) y se retiró de `tahoe-run/build.sh`.
+
+**Validación:** Colab x86_64 con RAM ampliada (commit base `9eb21f0`, paquete
+SHA-256 `6ba2c7b0baf91a3c8880197b5f289d6af1f873cb8753fe58eabd767021034e48`,
+binario SHA-256 `bde9eda32659553a53cec8d7cde5a916848868f1dddb966cff0d263e9c16461f`):
+compilación completa sin avisos de Rust, 142 pruebas del núcleo aprobadas y
+verificación `_Static_assert` de `sockaddr_un`, `itimerspec`, `pthread_t`,
+`pthread_key_t` y constantes/syscalls Linux. En Recovery 26.6.2 (25G83) sin
+`launchd`: `machprobe` (`MACH_PUERTOS_SEMAFOROS_OK`), `spawnprobe`
+(`SPAWN_FD_ALTO_OK`/`SPAWN_SIN_TRUNCAR_OK`), `ps ax`, `sw_vers` y una sonda
+Mach-O adicional (`RECOVERY_PORT_EXTRA_OK`) validando `mach_port_construct`,
+`mach_port_get_attributes` (`LIMITS_INFO` y `GUARD_INFO`), `mach_port_unguard`
+(guarda errónea -> `4` y válida -> `0`), `mach_port_type` (`0x30000` y nombre
+inválido -> `KERN_INVALID_NAME` `15`), conjuntos (`allocate`/`insert_member`/
+duplicado `KERN_INVALID_RIGHT` `17`/`extract_member`), `task_for_pid` (propio
+`0x103` y PID inválido -> `5`), `pid_for_task`, `thread_get_special_reply_port`,
+`mach_generate_activity_id`, `mk_timer_create`/`cancel`/`destroy` y
+`mach_port_destruct`. La suite de shell mantuvo 23/24 (`trap_cruzado`, código
+139). Limitación: el recolector entre procesos en carga prolongada,
+`PORT_DESTROYED` con `launchd` PID 1 y `EVFILT_FS` bajo servicios de `launchd`
+no pudieron ejercitarse en Colab por bloqueo de montajes.
+
 ## Política de seguridad
 
 Rust seguro por defecto. `unsafe` se admite únicamente en componentes concretos

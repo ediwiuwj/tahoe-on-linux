@@ -106,5 +106,17 @@ Ctrl-Z/jobs/bg/fg aprobados.
 
 La inicialización/reutilización de `Sport` también se decide en Rust: elimina
 el estado anterior y conserva exclusivamente la secuencia `cv`, para que un
-waiter antiguo vuelva a comprobar el puerto. Lookup, reserva de ranura, índice
-y creación del socket aún siguen en C; no se declara migrada toda la creación.
+waiter antiguo vuelva a comprobar el puerto.
+
+### Retiro completo de `emu_port.c`
+
+El subsistema de puertos compartidos (`emu_port.c`, 1.743 líneas) quedó
+completamente migrado a [`port.rs`](../tahoe-run/nucleo/src/port.rs)
+(`#![forbid(unsafe_code)]`) y [`port_ffi.rs`](../tahoe-run/nucleo/src/port_ffi.rs),
+conservando el formato de la región `Shm`, los accesos por puntero crudo sin
+referencias Rust aliasadas sobre `MAP_SHARED` y la serialización mediante
+`candado::tomar`/`soltar`. `emu_port.c` fue eliminado del repositorio tras
+validarse en Colab con 142 pruebas del núcleo, `machprobe`, sonda Mach-O de
+trampas de puertos (`RECOVERY_PORT_EXTRA_OK`) y 23/24 en la suite de shell.
+Queda pendiente migrar `emu_mach.c` (+ `emu_iokit.inc`) para cerrar el resto
+del subsistema Mach/IOKit.
