@@ -29,7 +29,7 @@ void reg_mach(unsigned num, emu_fn fn);
 
 // Utilidades
 void logf_(const char* fmt, ...);
-int tahoe_metal_path(const char* guest, char* out, size_t cap);   // driver Metal (TAHOE_METAL): emu_fs.c
+int tahoe_metal_path(const char* guest, char* out, size_t cap);   // driver Metal (TAHOE_METAL): nucleo/src/fs_ffi.rs
 int tahoe_metal_guest(const char* host, char* out, size_t cap);
 int darwin_errno(int linux_errno);
 int darwin_open_flags(int darwin_flags);
@@ -44,9 +44,9 @@ extern const char* tahoe_root;
 extern char cache_guest_path[1024];   // ruta de la caché vista desde macOS (sin la raíz del host)
 extern uint64_t cache_ino;
 void dsmos_unprotect(uint8_t* seg, uint64_t fileoff, uint64_t filesize, const char* path);   // nucleo/src/dsmos_ffi.rs
-int sys_volume_present(int k);   // emu_fs.c: 1 si el volumen k (0 Data, 1 Preboot) del macOS completo está montado
+int sys_volume_present(int k);   // nucleo/src/fs_ffi.rs: 1 si el volumen k (0 Data, 1 Preboot) del macOS completo está montado
 int cs_file_platform(int fd);     // nucleo/src/cs_ffi.rs: 1 si el archivo lleva firma de plataforma de Apple, 0 si no, -1 sin firma
-void sys_volumes_mount(void);       // emu_fs.c: volúmenes Data y Preboot de un macOS completo (en el PID 1)
+void sys_volumes_mount(void);       // nucleo/src/fs_ffi.rs: volúmenes Data y Preboot de un macOS completo (en el PID 1)
 extern const char *g_cache_path, *g_dyld_path, *g_self_exe;   // para relanzar tahoe-run en execve   // raíz del sistema de archivos de macOS 26 (TAHOE_ROOT)
 extern int trace_all;
 // Búferes grandes por hilo: un __thread de tamaño fijo va al TLS estático, que glibc reserva y pone a cero en CADA hilo
@@ -67,7 +67,7 @@ void fd_limit_raise(void);
 void emu_sysctl_init(void);
 void emu_fileport_init(void);
 int exe_host_path(int pid, char* out, size_t cap);
-void data_log_storage(const char* data_root);   // almacén de logd en un volumen de datos (emu_fs.c)
+void data_log_storage(const char* data_root);   // almacén de logd en un volumen de datos (nucleo/src/fs_ffi.rs)
 int proc_dir(int pid, char* out, size_t cap);
 int exe_uuid(int pid, uint8_t out[16]);          // LC_UUID del ejecutable de macOS del proceso   // /proc/<pid>, o el de un hilo vivo si el líder es zombi
 int darwin_sig_to_linux(int s);                         // número de señal de Darwin -> Linux (0 si no hay)   // ruta en el anfitrión del ejecutable de macOS de un proceso

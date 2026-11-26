@@ -470,6 +470,44 @@ Limitación: `run-add-arrays` se validó sobre `llvmpipe` por software en Colab
 (sin GPU física Intel/AMD) y `signalprobe e` (SIGINT externa desde proceso padre)
 no se ejecutó en este lote.
 
+## Sistema de archivos, memoria, `xattr`, `getattrlist` y volúmenes (`emu_fs.c` retirado)
+
+[`fs.rs`](../tahoe-run/nucleo/src/fs.rs) (`#![forbid(unsafe_code)]`) implementa
+la conversión de números de dispositivo (`darwin_dev`), alias `/dev/ttysNNN` y
+discos emulados `/dev/[r]diskN[sM]`, rutas del driver Metal (`TAHOE_METAL`),
+resolución canónica de *firmlinks*, traducción de banderas `mmap`/`lseek`
+(`SEEK_HOLE` ↔ `SEEK_DATA`), `access_extended`, `flock` (`fcntl`) y `xattr`,
+parser de `/proc/self/mountinfo` con escapes octales, codificador de entradas
+`getdirentries64`, empaquetado de atributos de objeto y volumen para
+`getattrlist`/`fgetattrlist`/`getattrlistbulk`, decodificación de fixups de
+`map_with_linking_np` y dispersión `fid_hash`.
+[`fs_ffi.rs`](../tahoe-run/nucleo/src/fs_ffi.rs) exporta los 16 símbolos de
+frontera (`emu_fs_init`, `emu_fs_xattr_init`, `darwin_dev`, `guest_uid`/`gid`,
+`tahoe_host_passthrough`, `tahoe_dev_alias`, `sys_volume_present`,
+`sys_volumes_mount`, `tahoe_metal_path`/`guest`, `tahoe_flags_fd`/`path`,
+`vfs_fsids`, `populate_data_volume`, `data_log_storage`), registra las 43
+syscalls BSD del módulo y reemplaza los arreglos globales sin sincronización y
+recorridos `opendir`/`readdir` por `Cerrojo` y `SYS_getdents64`. Se eliminó
+`tahoe-run/emu_fs.c` (1.638 líneas) y se retiró de `tahoe-run/build.sh`.
+
+**Validación:** Colab x86_64 con RAM ampliada (commit base `0204103`, paquete
+SHA-256 `f3ebec0721161f243a7afbe0c6b70f161c864cf0db6b15a3342b5e2bc3f691b8`,
+binario SHA-256 `05aaf0f1efe3014d4493f3c5b52ebe3e332388e5cd56e77b3049a077e5bd4a1c`):
+compilación completa sin avisos de Rust, 137 pruebas del núcleo aprobadas y
+verificación `_Static_assert` de `struct stat` (144 B), `struct statfs` (120 B),
+`struct statx` (256 B), `struct flock` (32 B) y constantes/syscalls Linux. En
+Recovery 26.6.2 (25G83) sin `launchd`: `ls -la /dev`, `df -h /` (`/dev/disk1s1`),
+`stat / /dev/disk1s1 /bin/ls` y sonda en Perl (`RECOVERY_FS_OK`) validando
+`pread`/`pwrite`, `lseek` (`SEEK_HOLE=3` / `SEEK_DATA=4`), `fcntl` (`F_GETPATH`,
+`F_DUPFD_CLOEXEC`, `F_DUPFD 10240 -> EINVAL`, `F_SETLK`/`F_GETLK`), `dup2 10240 -> EBADF`,
+`fsetxattr`/`fgetxattr`/`flistxattr`/`fremovexattr` (`ENOATTR` 93),
+`getattrlist`/`fgetattrlist`/volumen (`fstype=0x1c`, atributo no soportado ->
+`ENOTSUP` 45), `fsgetpath(2) -> "/"`, `faccessat`, `mount` (`MNT_UPDATE /` -> 0,
+desconocido -> `ENOTSUP` 45) y `unmount / -> EBUSY` (16). La suite de shell
+mantuvo 23/24 (`trap_cruzado`, código 139). Limitación: `sys_volumes_mount`,
+`mount(tmpfs)` y `populate_data_volume` con montajes reales bajo `launchd` no
+pudieron ejercitarse en Colab por bloqueo de montajes.
+
 ## Política de seguridad
 
 Rust seguro por defecto. `unsafe` se admite únicamente en componentes concretos

@@ -27,6 +27,8 @@ pub mod dsmos;
 mod dsmos_ffi;
 pub mod fileport;
 mod fileport_ffi;
+pub mod fs;
+mod fs_ffi;
 pub mod fs2;
 mod fs2_ffi;
 mod poll_ffi;
