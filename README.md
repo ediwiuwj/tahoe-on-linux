@@ -406,7 +406,7 @@ Código propio en C (`tahoe-run/`), sin código de Darling. Hace de "kernel" par
 mapea la caché de librerías (con el *slide* v2 aplicado y la región dinámica), fabrica el `commpage`,
 carga el `dyld` y el programa, monta la pila `[mh][argc][argv][envp][apple]` e intercepta las syscalls con
 `PR_SET_SYSCALL_USER_DISPATCH`. Las syscalls BSD, las trampas Mach y los mensajes `mach_msg2` al kernel se
-emulan en módulos (`emu_fs.c`, `emu_sysctl.c`, `emu_mach.c`, `emu_proc.c`); todo lo que falta se registra
+emulan en módulos en C y Rust (`tahoe-run/nucleo/` y los `emu_*.c` restantes); todo lo que falta se registra
 con su nombre.
 
 **Resultado (4 de octubre de 2026): el `ls` de macOS 26 lista la raíz del recovery sobre Linux y sale con
@@ -635,7 +635,7 @@ disparaba en ningún proceso.
 Herramientas usadas para encontrar estos fallos: `tools/diag/` (ver «Probarlo»).
 
 ### Fileports, llavero de root y arranque normal estable (11 de octubre de 2026, noche)
-- **Fileports** (`fileport_makeport`/`fileport_makefd`, `emu_fileport.c`): los descriptores y sockets pasan entre procesos por
+- **Fileports** (`fileport_makeport`/`fileport_makefd`, `nucleo/src/fileport_ffi.rs`): los descriptores y sockets pasan entre procesos por
   `SCM_RIGHTS`; launchd entrega a cada servicio los sockets de su plist y logd su almacén a `log`.
 - **`kern.osvariant_status`** lo fija solo launchd (PID 1), una vez, y lo leen todos; **almacén de logd** (`/private/var/db/diagnostics`
   como enlace a una carpeta escribible): launchd decide `HasFullLogging = YES` y carga logd.
@@ -701,7 +701,7 @@ En el primer arranque (sistema recién instalado, sin `/var/db/.AppleSetupDone`)
   de servicios caían en libdispatch.
 - **Programas protegidos** («Apple Protect»: loginwindow, Finder, Dock...): su `__TEXT` está cifrado (Blowfish, página a
   página) y en un Mac lo descifra el núcleo con la clave OSK del SMC. `tahoe-run` lo descifra al cargar el ejecutable
-  (`emu_dsmos.c`). **La clave no está en el repositorio**: se lee de `~/.config/tahoe-run/osk` (64 bytes) o de
+  (`nucleo/src/dsmos_ffi.rs`). **La clave no está en el repositorio**: se lee de `~/.config/tahoe-run/osk` (64 bytes) o de
   `TAHOE_OSK_FILE`; es la misma que dan VirtualSMC o FakeSMC a un Hackintosh.
 
 Siguiente: que `loginwindow` abra el Asistente de configuración y, para verlo, una pantalla: un `IOFramebuffer` emulado

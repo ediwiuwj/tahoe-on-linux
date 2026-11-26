@@ -366,6 +366,38 @@ suite de shell mantuvo 23/24 (`trap_cruzado`, código 139). Limitación: no se
 probó `ping` ICMP real (requiere red/permisos ICMP) ni FSEvents/`configd` bajo
 `launchd` en Colab.
 
+## Consultas del sistema (`sysctl`), SMBIOS, procesos y rutas (`emu_sysctl.c` retirado)
+
+[`sysctl.rs`](../tahoe-run/nucleo/src/sysctl.rs) (`#![forbid(unsafe_code)]`)
+implementa la tabla estática de 87 OIDs de Darwin, la resolución y recorrido
+ordenado de MIBs (`CTL_SYSCTL` `NEXT`/`NAME`/`OIDFMT`/`NAME2OID`), el lector
+JSON plano de SMBIOS y tabla de placas (`smbios_target_por_modelo`), el
+derivado FNV-1a de `kern.bootsessionuuid`, `struct vfsconf` (`devfs`/`apfs`/`tmpfs`),
+`struct loadavg`, `struct xsw_usage`, el empaquetado de `struct kinfo_proc`
+(648 bytes) y el parser de `/proc/net/route`.
+[`sysctl_ffi.rs`](../tahoe-run/nucleo/src/sysctl_ffi.rs) exporta
+`emu_sysctl_init`, `bsd_sysctl`, `smbios`, `smbios_target` y
+`net_name_to_linux`, y registra la syscall BSD 202 (`sysctl`), incluyendo
+`KERN_PROC_*`, `KERN_PROCARGS2`, `NET_RT_IFLIST`/`IFLIST2` (`getifaddrs`) y
+`NET_RT_DUMP`. Se eliminó `tahoe-run/emu_sysctl.c` y se retiró de
+`tahoe-run/build.sh`.
+
+**Validación:** Colab x86_64 con RAM ampliada (commit base `bdaa219`, paquete
+SHA-256 `9b068219d6f1c478ca923e6fce903e1aefca4d9acf3ce4cb101ebd1064b61564`,
+binario SHA-256 `37a5151eeb8f806be5e47a8f515cc8731f5c5f29cb9ff6d7d5c0cd6c15f5ea89`):
+compilación completa sin avisos de Rust, 131 pruebas del núcleo aprobadas y
+verificación `_Static_assert` de `struct ifaddrs`, `struct sockaddr_ll`,
+`AF_PACKET`, `IFF_*`, `_SC_*` y `CLOCK_BOOTTIME`. En Recovery 26.6.2 (25G83) sin
+`launchd`: se ejecutaron `sw_vers`, `sysctl` (10 claves + `-a` + error en nombre
+inexistente), `ps ax`, `ifconfig -a` (`lo0` y `en0`), `netstat -rn` y una sonda
+directa en Perl de `syscall(202)` verificando `kern.ostype`, `name2oid`, búfer
+corto (`ENOMEM` 12), nombre desconocido (`ENOENT` 2), `namelen=0` (`EINVAL` 22),
+`KERN_PROC_PID` (648 bytes), `NET_RT_IFLIST` (476 bytes), `NET_RT_DUMP` (284
+bytes) y `VFS_CONF` (`apfs` 40 bytes y tipo desconocido -> `ENOTSUP` 45). La
+suite de shell mantuvo 23/24 (`trap_cruzado`, código 139). Limitación: no se
+probó `kern.osvariant_status` escrito por `launchd` PID 1 ni `TAHOE_SMBIOS_FILE`
+externo en Colab.
+
 ## Política de seguridad
 
 Rust seguro por defecto. `unsafe` se admite únicamente en componentes concretos

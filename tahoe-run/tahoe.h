@@ -169,7 +169,7 @@ uint32_t kobj_make(int type, int32_t pid);
 uint32_t kobj_new(int type, int32_t pid);
 void kobj_free(uint32_t name);
 void kobj_release_thread(uint32_t name);
-const char* smbios(const char* key, const char* def);   // identidad del equipo (emu_sysctl.c, TAHOE_SMBIOS_FILE)
+const char* smbios(const char* key, const char* def);   // identidad del equipo (nucleo/src/sysctl_ffi.rs, TAHOE_SMBIOS_FILE)
 const char* smbios_target(int ap);
 int vfs_fsids(uint32_t* out, int max);   // fsid de cada montaje, como getfsstat (vfs.generic.vfsidlist)   // mach_port_deallocate de un puerto de hilo de otro proceso
 int kobj_lookup(uint32_t name, int* type, int32_t* pid);
