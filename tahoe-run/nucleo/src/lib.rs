@@ -34,6 +34,8 @@ pub mod stat_darwin;
 mod stat_darwin_ffi;
 pub mod sysctl;
 mod sysctl_ffi;
+pub mod kqueue;
+mod kqueue_ffi;
 pub mod senales;
 pub mod marco_senal;
 pub mod entrega_senal;

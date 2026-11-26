@@ -398,6 +398,39 @@ suite de shell mantuvo 23/24 (`trap_cruzado`, código 139). Limitación: no se
 probó `kern.osvariant_status` escrito por `launchd` PID 1 ni `TAHOE_SMBIOS_FILE`
 externo en Colab.
 
+## Cola de eventos (`kqueue`/`kevent`) y workloops (`emu_kqueue.c` retirado)
+
+[`kqueue.rs`](../tahoe-run/nucleo/src/kqueue.rs) (`#![forbid(unsafe_code)]`)
+implementa los codecs de los tres layouts ABI de `struct kevent` (`kevent` 32 B,
+`kevent64_s` 48 B y `kevent_qos_s` 72 B), la conversión de unidades/relojes de
+`EVFILT_TIMER`, la validación y saturación de plazos `timespec`, las tablas de
+señales de `EVFILT_SIGNAL`/`EVFILT_PROC`, la lógica de `EVFILT_USER`
+(`NOTE_FFAND`/`FFOR`/`FFCOPY`), el rebote de `EVFILT_WORKLOOP` y la validación
+de `kqueue_workloop_ctl`. [`kqueue_ffi.rs`](../tahoe-run/nucleo/src/kqueue_ffi.rs)
+exporta `emu_kqueue_init`, `kq_workloop_fd`, `kq_workloop_try_free`, `kq_drain`
+y `kq_apply_changes`, registra las 7 syscalls BSD (`362, 363, 369, 374, 375,
+443, 530`), sustituye los `pthread_mutex`/`pthread_cond` y listas enlazadas
+manuales por `Cerrojo`, esperas futex de `candado` y pools indexados, y elimina
+el estado `__thread` pasando las opciones de `kevent` por valor. Se eliminó
+`tahoe-run/emu_kqueue.c` y se retiró de `tahoe-run/build.sh`.
+
+**Validación:** Colab x86_64 con RAM ampliada (commit base `ad6c075`, paquete
+SHA-256 `3fe48bd8ba8e555d7e505fd1d523cefeefbd10d7f16e5596592fe0f7e780395a`,
+binario SHA-256 `79c053ef2e9be61ab8ca632a5edcf467798a17300e0713ff848f230b00cd130a`):
+compilación completa sin avisos de Rust, 134 pruebas del núcleo aprobadas y
+verificación `_Static_assert` de `struct epoll_event` (12 B empaquetado),
+`itimerspec`, `siginfo_t` (128 B) y constantes Linux (`EPOLL_*`, `EFD_*`,
+`TFD_*`, `FIONREAD`, `waitid`, `SA_*`, `SYS_*`). En Recovery 26.6.2 (25G83) sin
+`launchd`, una prueba en Perl (`RECOVERY_KQUEUE_OK`) validó `kqueue`, plazo
+inválido (`EINVAL` 22), `EV_DELETE` inexistente (`EV_ERROR` + `ENOENT` 2),
+`EVFILT_READ` sobre tubería (`FIONREAD = 5`), `EVFILT_USER` con disparo pegajoso
+mientras estaba deshabilitado entregado al hacer `EV_ENABLE` (`fflags = 0x55`),
+`EVFILT_TIMER` de 20 ms, `EVFILT_PROC` (`NOTE_EXIT|NOTE_EXITSTATUS`, salida 7),
+`EVFILT_SIGNAL` (`SIGUSR1` vía `sig_forward`) y `kqueue_workloop_ctl` (`CREATE`,
+`EEXIST` 17, `ENOTSUP` 45, `DESTROY`, `ENOENT` 2). La suite de shell mantuvo
+23/24 (`trap_cruzado`, código 139). Limitación: no se ejercitó `EVFILT_FS` ni
+`EVFILT_WORKLOOP` bajo `launchd`/`WindowServer` en Colab.
+
 ## Política de seguridad
 
 Rust seguro por defecto. `unsafe` se admite únicamente en componentes concretos

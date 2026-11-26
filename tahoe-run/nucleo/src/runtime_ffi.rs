@@ -24,14 +24,18 @@ pub const D_EBADF: c_long = 9;
 pub const D_ENOMEM: c_long = 12;
 pub const D_EACCES: c_long = 13;
 pub const D_EFAULT: c_long = 14;
+pub const D_EEXIST: c_long = 17;
 pub const D_EINVAL: c_long = 22;
 pub const D_EMFILE: c_long = 24;
 pub const D_ENOTTY: c_long = 25;
 pub const D_ERANGE: c_long = 34;
 pub const D_EAGAIN: c_long = 35;
+pub const D_EINPROGRESS: c_long = 36;
 pub const D_ENOPROTOOPT: c_long = 42;
+pub const D_ENOTSUP: c_long = 45;
 pub const D_EAFNOSUPPORT: c_long = 47;
 pub const D_ETIMEDOUT: c_long = 60;
+pub const D_ESTALE: c_long = 70;
 pub const D_ENOSYS: c_long = 78;
 pub const D_ENOATTR: c_long = 93;
 
@@ -94,6 +98,7 @@ extern "C" {
     pub fn __errno_location() -> *mut c_int;
     pub fn getpid() -> c_int;
     pub fn access(path: *const c_char, mode: c_int) -> c_int;
+    pub fn trace_file_on(file: *const c_char) -> c_int;
     pub static trace_all: c_int;
 }
 
@@ -107,6 +112,20 @@ pub fn mach_trace() -> bool {
     }
     // SAFETY: cadena literal terminada en NUL; `F_OK == 0`.
     let on = unsafe { access(c"/dev/shm/tahoe-mach-trace".as_ptr(), 0) == 0 };
+    CACHE.store(i8::from(on), Ordering::Relaxed);
+    on
+}
+
+/// Comprueba (cacheado como `wl_trace_on()` en `tahoe.h`) si está activa la traza de workloops.
+pub fn wl_trace_on() -> bool {
+    use core::sync::atomic::{AtomicI8, Ordering};
+    static CACHE: AtomicI8 = AtomicI8::new(-1);
+    let v = CACHE.load(Ordering::Relaxed);
+    if v >= 0 {
+        return v != 0;
+    }
+    // SAFETY: cadena literal terminada en NUL pasada a `trace_file_on`.
+    let on = mach_trace() || unsafe { trace_file_on(c"/dev/shm/tahoe-wl-trace".as_ptr()) != 0 };
     CACHE.store(i8::from(on), Ordering::Relaxed);
     on
 }
@@ -208,6 +227,13 @@ impl<T> Cerrojo<T> {
     /// otros hilos compartiendo este `Cerrojo`.
     pub unsafe fn reiniciar_tras_fork(&self) {
         self.candado.store(0, core::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+impl<T> GuardiaCerrojo<'_, T> {
+    /// Suelta temporalmente el cerrojo, duerme sobre `cv` hasta un `candado::avisar` y lo retoma.
+    pub fn esperar(&mut self, cv: &AtomicU32) {
+        let _ = super::candado::esperar(cv, &self.cerrojo.candado, None);
     }
 }
 
