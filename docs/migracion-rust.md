@@ -216,6 +216,31 @@ prueba en Perl comprobaron `seteuid` reversible, `setuid(501)` irreversible con
 `securityd`/`opendirectoryd` no quedó validado en Colab porque el entorno
 bloquea el montaje necesario para `launchd`.
 
+## Transferencia de descriptores `fileport` (`emu_fileport.c` retirado)
+
+[`fileport.rs`](../tahoe-run/nucleo/src/fileport.rs) implementa en Rust puro
+(`#![forbid(unsafe_code)]`) la tabla circular local de 512 entradas y el formato
+del nombre de socket Unix abstracto `\0tahoe.<owner>.fp.<pid>` con truncado
+seguro. [`fileport_ffi.rs`](../tahoe-run/nucleo/src/fileport_ffi.rs) exporta
+`emu_fileport_init` y `fileport_forked_child`, registra `fileport_makeport`
+(430) y `fileport_makefd` (431), y opera el servidor `SOCK_SEQPACKET` con
+`SCM_RIGHTS` para servir descriptores a otros procesos. Se eliminó
+`tahoe-run/emu_fileport.c` y se retiró de `tahoe-run/build.sh`.
+
+**Validación:** Colab x86_64 con RAM ampliada (commit base `f69ff60`, paquete
+SHA-256 `7f0908bf78af264d0de689cad8914c2438cfa1844b0d2fcac53621476e3f9358`,
+binario SHA-256 `3fa69c796b556339d1bc7583d054656840b8a10c867aedaabab973cce57f75e4`):
+compilación completa sin avisos de Rust, 114 pruebas del núcleo aprobadas y
+verificación `_Static_assert` de todos los layouts y constantes Linux
+(`sockaddr_un`, `msghdr`, `cmsghdr`, `CMSG_SPACE`, `pthread_attr_t`). En
+Recovery 26.6.2 (25G83) sin `launchd`, una prueba en Perl creó un fileport
+(430), cerró el descriptor original, recuperó el descriptor localmente (431) y
+desde un proceso hijo tras `fork()` (validando el servidor `SOCK_SEQPACKET` +
+`SCM_RIGHTS` y la descripción compartida de archivo), y verificó los errores
+`EINVAL` (22) con puerto inválido y `EBADF` (9) con descriptor inválido; la
+suite de shell mantuvo 23/24 (`trap_cruzado`, código 139). Limitación: no se
+probó la entrega de sockets desde `launchd` a servicios en Colab.
+
 ## Política de seguridad
 
 Rust seguro por defecto. `unsafe` se admite únicamente en componentes concretos

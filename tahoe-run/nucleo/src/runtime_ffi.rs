@@ -93,7 +93,22 @@ extern "C" {
     pub fn fd_hi(fd: c_int) -> c_int;
     pub fn __errno_location() -> *mut c_int;
     pub fn getpid() -> c_int;
+    pub fn access(path: *const c_char, mode: c_int) -> c_int;
     pub static trace_all: c_int;
+}
+
+/// Comprueba (cacheado como `mach_trace()` en `tahoe.h`) si `/dev/shm/tahoe-mach-trace` existe.
+pub fn mach_trace() -> bool {
+    use core::sync::atomic::{AtomicI8, Ordering};
+    static CACHE: AtomicI8 = AtomicI8::new(-1);
+    let v = CACHE.load(Ordering::Relaxed);
+    if v >= 0 {
+        return v != 0;
+    }
+    // SAFETY: cadena literal terminada en NUL; `F_OK == 0`.
+    let on = unsafe { access(c"/dev/shm/tahoe-mach-trace".as_ptr(), 0) == 0 };
+    CACHE.store(i8::from(on), Ordering::Relaxed);
+    on
 }
 
 /// Obtiene el errno actual de Linux y lo traduce a error negativo de Darwin.

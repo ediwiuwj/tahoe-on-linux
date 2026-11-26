@@ -21,6 +21,8 @@ pub mod archivos;
 mod archivos_ffi;
 pub mod dsmos;
 mod dsmos_ffi;
+pub mod fileport;
+mod fileport_ffi;
 mod poll_ffi;
 mod stat_darwin;
 mod stat_darwin_ffi;
