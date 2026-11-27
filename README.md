@@ -1,9 +1,9 @@
 # tahoe-on-linux — macOS 26 (Tahoe) sobre el kernel de Linux, sin XNU
 
 
-El propósito no es crear un sistema operativo propio ni una reimplementación de macOS: es ejecutar los binarios originales del userland de **macOS 26** sobre Linux. Linux conserva su kernel; `tahoe-run`, escrito en C y Rust, implementa en espacio de usuario parte de las interfaces BSD/Mach que esos binarios esperan y arranca el `launchd` original de Apple. El kernel XNU no se ejecuta.
+El propósito no es crear un sistema operativo propio ni una reimplementación de macOS: es ejecutar los binarios originales del userland de **macOS 26** sobre Linux. Linux conserva su kernel; `tahoe-run`, escrito en Rust (`tahoe-run/nucleo/`), implementa en espacio de usuario parte de las interfaces BSD/Mach que esos binarios esperan y arranca el `launchd` original de Apple. El kernel XNU no se ejecuta.
 
-Para compilar, `tahoe-run/build.sh` consulta un árbol fuente de XNU para generar `sysnames.h` con nombres de syscalls BSD y trampas Mach; no requiere el código fuente completo de macOS. Para ejecutar los componentes Apple se necesitan binarios aportados por el usuario desde una Recovery o instalador que pueda utilizar. Este repositorio no los distribuye.
+Para compilar, `tahoe-run/build.sh` consulta un árbol fuente de XNU para generar `sysnames.rs` con nombres de syscalls BSD y trampas Mach, compila la biblioteca estática Rust y enlaza el binario estático sin PIE con Clang; no requiere el código fuente completo de macOS. Para ejecutar los componentes Apple se necesitan binarios aportados por el usuario desde una Recovery o instalador que pueda utilizar. Este repositorio no los distribuye.
 
 **Meta a largo plazo, no estado actual:** ejecutar el userland de macOS 26 hasta el Asistente de configuración y un escritorio funcional dentro de una ventana de Linux, con aceleración gráfica Metal sobre Vulkan (Intel HD 4400). La Recovery fue el primer paso y sigue sirviendo de prueba de regresiones. [Darling](https://github.com/darlinghq/darling) se usa solo como referencia.
 
@@ -402,11 +402,11 @@ las 18 syscalls y 10 trampas Mach que faltan y `SkyLight`.
 
 ### `tahoe-run`: programas reales de macOS 26 ejecutándose sobre Linux
 
-Código propio en C (`tahoe-run/`), sin código de Darling. Hace de "kernel" para un programa de Tahoe:
+Código propio en Rust (`tahoe-run/nucleo/`, originalmente prototipado en C y migrado por completo a Rust), sin código de Darling. Hace de "kernel" para un programa de Tahoe:
 mapea la caché de librerías (con el *slide* v2 aplicado y la región dinámica), fabrica el `commpage`,
 carga el `dyld` y el programa, monta la pila `[mh][argc][argv][envp][apple]` e intercepta las syscalls con
-`PR_SET_SYSCALL_USER_DISPATCH`. Las syscalls BSD, las trampas Mach y los mensajes `mach_msg2` al kernel se
-emulan en módulos en C y Rust (`tahoe-run/nucleo/` y los `emu_*.c` restantes); todo lo que falta se registra
+`PR_SET_SYSCALL_USER_DISPATCH`. Las syscalls BSD, las trampas Mach, los mensajes `mach_msg2` y el registro IOKit se
+emulan íntegramente en `tahoe-run/nucleo/`; todo lo que falta se registra
 con su nombre.
 
 **Resultado (4 de octubre de 2026): el `ls` de macOS 26 lista la raíz del recovery sobre Linux y sale con

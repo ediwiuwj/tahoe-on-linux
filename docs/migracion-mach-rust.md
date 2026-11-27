@@ -20,9 +20,9 @@ existentes para poder comparar regresiones.
 - `emu_sem.c`: semáforos y sus esperas/señalización.
 - `emu_psynch.c`: sincronización que implementa las primitivas del userland;
   revisar la frontera BSD/Mach sin omitirla del inventario.
-- `tahoe_run.c` y `emu_proc.c` (este último ya migrado a `proc_ffi.rs`): traps Mach registrados allí y soporte de
+- `tahoe_run.c` y `emu_proc.c` (ambos ya migrados a `runtime.rs`/`main_ffi.rs` y `proc_ffi.rs`): traps Mach registrados allí y soporte de
   tareas/hilos. La recepción Linux de SIGSYS y el contexto CPU se separan de la
-  lógica de trap que deben terminar en Rust.
+  lógica de trap en Rust.
 - `nucleo/src`: revisar también el Rust ya existente (`mensaje`, `candado`,
   `desborde`, `rwlock`), no asumir que sus bloques unsafe son necesarios o
   correctos sólo por existir.
@@ -52,9 +52,12 @@ Los atributos de exportación de símbolos se aíslan y justifican por ABI.
 - No sustituir funciones por stubs de éxito ni presentar un refactor parcial
   como implementación completa.
 
-Estado actual: **en curso, no completo**. Hay cortes de estados de
-puertos/conjuntos/guardas, planes de colas/derechos y respuestas MIG. Su cierre
-requiere validación externa; memoria y demás componentes no se consideran cerrados.
+Estado actual: **código 100 % migrado a Rust (0 archivos `.c`/`.inc` activos)**;
+validado en Colab con 154 pruebas del núcleo, las 5 sondas Mach-O de
+`tools/macos/`, `RECOVERY_MACH_IOKIT_OK`, `RECOVERY_RUNTIME_RUST_OK`,
+`/usr/sbin/ioreg` real y 23/24 en la suite de shell (`trap_cruzado`, código 139).
+La validación de servicios bajo `launchd` PID 1 sigue pendiente de un entorno
+Linux que permita los montajes bloqueados en Colab.
 
 ### Corte de notificaciones (sin compilación ni ejecución local)
 
@@ -123,5 +126,11 @@ waiter antiguo vuelva a comprobar el puerto.
   [`mach_ffi.rs`](../tahoe-run/nucleo/src/mach_ffi.rs), validados en Colab con
   148 pruebas del núcleo, `/usr/sbin/ioreg` real, `machprobe`,
   `RECOVERY_MACH_IOKIT_OK` y 23/24 en la suite de shell.
-- Cero lógica Mach o IOKit permanece en C salvo las trampas VM/self básicas del
-  cargador en `tahoe_run.c` (pendiente en el lote final).
+- Las trampas Mach básicas (`task_self`, `thread_self`, `host_self`,
+  `reply_port`, `mach_vm_*`, `mach_timebase_info`) y el cargador/despachador de
+  `tahoe_run.c` (1.398 líneas) también quedaron migrados a
+  [`runtime.rs`](../tahoe-run/nucleo/src/runtime.rs) y
+  [`main_ffi.rs`](../tahoe-run/nucleo/src/main_ffi.rs) (154 pruebas del núcleo,
+  `RECOVERY_RUNTIME_RUST_OK`, 23/24 shell). **Cero lógica Mach, IOKit o del
+  cargador permanece en C.** Queda pendiente únicamente validar el arranque con
+  `launchd` PID 1 y servicios en un anfitrión Linux con permisos de montaje.

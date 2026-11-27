@@ -640,6 +640,78 @@ Limitación: los *user clients* gráficos (`IONDRVFramebuffer`, `IOHIDSystem`,
 `WindowServer`/`launchd` no pudieron ejercitarse en Colab por bloqueo de
 montajes y ausencia de entorno gráfico interactivo.
 
+## Núcleo principal, cargador y despachador `SIGSYS` (`tahoe_run.c` retirado — 100 % Rust)
+
+[`runtime.rs`](../tahoe-run/nucleo/src/runtime.rs) (`#![forbid(unsafe_code)]`)
+implementa en Rust puro toda la lógica determinista del cargador y del
+despachador principal: reubicación `dyld_cache_slide_info2` (`rebase_chain_v2` y
+`apply_slide_v2_buf`), decodificación de `SGDT`/`SIDT` bajo UMIP, coincidencia
+de patrones `sidt [rsp-0x10]`/`[rbp-0x10]` para el parcheo de CPU, serialización
+de `proc_bsdinfo` (136 B) y `proc_bsdshortinfo` (64 B), análisis de
+`/proc/<pid>/stat`, `/proc/<pid>/status` y `/etc/passwd`, lectura de cabeceras
+Mach-O (FAT + `mach_header_64`), limpieza de prefijos `/.resolve/` y
+`TAHOE_ROOT`, los 32 alias `*_nocancel` y el filtro `tahoe-watch-path`.
+
+[`main_ffi.rs`](../tahoe-run/nucleo/src/main_ffi.rs) (`#![deny(unsafe_op_in_unsafe_fn)]`)
+reemplaza por completo `tahoe-run/tahoe_run.c` (1.398 líneas):
+- `global_asm!` (sintaxis AT&T x86_64) implementa el bloque TLS por hilo en
+  `.tbss` (`tahoe_core_tls`, seguro dentro de manejadores de señal), la función
+  variádica `logf_` conforme a la ABI SysV (enteros en registros/pila y
+  flotantes XMM en `tahoe_vlogf`), el restaurador exento de 16 bytes
+  `tahoe_restorer` y los saltos `tahoe_enter_asm`/`tahoe_jump_guest_thread`.
+- Mapea `dyld_shared_cache`, su región dinámica v3 y sus subcachés mediante
+  `SYS_getdents64` (sin `glob` ni `getpwuid`, eliminando el aviso de NSS en
+  enlace estático), parchea `sidt`, construye el `commpage`, carga `dyld` y el
+  ejecutable Mach-O, arma la pila inicial, inicializa todos los subsistemas de
+  `nucleo`, instala `PR_SET_SYSCALL_USER_DISPATCH` y atiende `on_sigsys`,
+  `on_sigsegv` y `on_sigill`.
+- [`gen_sysnames.py`](../tahoe-run/gen_sysnames.py) añade `--rust` para emitir
+  `tahoe-run/sysnames.rs`, que [`nucleo/build.rs`](../tahoe-run/nucleo/build.rs)
+  copia a `OUT_DIR` (o sustituye por un respaldo cuando se ejecuta
+  `cargo test --lib` sin XNU).
+- [`tahoe-run/build.sh`](../tahoe-run/build.sh) compila `nucleo` y enlaza
+  `tahoe-run` como ELF estático sin PIE (`Type: EXEC`, `0x4023b0`) sin ningún
+  archivo `.c`. Se eliminó `tahoe-run/tahoe_run.c`, con lo que **no queda
+  ningún archivo `.c` ni `.inc` activo en todo el repositorio** (los parches
+  archivados bajo `docs/parches-sin-validar/` permanecen inactivos;
+  `tahoe-run/tahoe.h` y `tahoe-run/nucleo.h` se conservan únicamente como
+  referencia documental de la ABI histórica y no participan en la compilación).
+
+**Validación:** Colab x86_64 con RAM ampliada (commit base `92e456d`, paquete
+SHA-256 `fb7d4aa0847a777e365ddd6944227b118c656b239330e6df9abebe2ec6345292`,
+binario SHA-256 `0f0503ef2f922c41d8f96ccea1674bb94dad454f4fdb3731841a4cc8245f692c`,
+sonda en [`tools/colab/sondas/runtime_rust.sh`](../tools/colab/sondas/runtime_rust.sh),
+log en [`tools/colab/logs/runtime_rust.out`](../tools/colab/logs/runtime_rust.out)):
+- Compilación completa con 0 avisos de Rust, 0 avisos de Clang y 0 avisos de
+  enlace estático; ELF verificado (`EXEC`, `Entry point address: 0x4023b0`,
+  `statically linked`).
+- `cargo test --lib` en `tahoe-run/nucleo`: **154/154 pruebas aprobadas**
+  (incluidas 5 pruebas puras en `runtime.rs` y `tls_restorer_y_logf_variadica`
+  en `main_ffi.rs` con >6 argumentos enteros/cadena y flotantes).
+- Verificación ABI `RUNTIME_ABI_OK` (`PR_SET_SYSCALL_USER_DISPATCH`,
+  `ADDR_NO_RANDOMIZE`, `RLIMIT_NOFILE`, `stack_t`, `ucontext_t`, `siginfo_t`,
+  `struct stat`, `struct rusage`, `makedev(1, 3) == 259`, syscalls y `sysconf`).
+- En Recovery 26.6.2 (25G83) sin `launchd`: aprobaron las 5 sondas Mach-O de
+  `tools/macos/bin/` (`machprobe`, `signalprobe`, `signaljumpprobe`,
+  `spawnprobe`, `decmpfs`), `sw_vers` (`macOS 26.6.2 25G83`), `ps ax`,
+  `/usr/sbin/ioreg -p IODeviceTree -d 2` y la sonda dedicada de 25 comprobaciones
+  `RECOVERY_RUNTIME_RUST_OK` (`getpid`, `thread_selfid`, `issetugid`, `getlogin`
+  normal y `ERANGE`, `getentropy`, `shared_region_check_np`, `reboot` fuera de
+  PID 1 -> `EPERM`, `open("/dev/console")`, `close(10240)` -> `EBADF`,
+  `proc_info` en sabores `LISTPIDS`/`BSDINFO`/`SHORTBSDINFO`/`UNIQ`/`BSDINFOWITHUNIQID`/
+  `COALITION`/`EINVAL`, y trampas Mach `task`/`thread`/`host_self`,
+  `mach_timebase_info`, `mach_vm_allocate`/`purgable`/`protect`/`deallocate`).
+- Pruebas del anfitrión en Rust: `test/sud` (`getpid Darwin: 4242; syscall
+  desconocida: -38; intercepciones: 2`) y `test/run_add_arrays` (`cargo test`
+  1/1 y cómputo Vulkan sobre `llvmpipe`: `OK: 64/64 correctos`).
+- Suite de shell (`tools/probar-shell.py`): **23/24 aprobados**, fallo conocido
+  `trap_cruzado(139)`, 0 regresiones nuevas.
+- Limitación: `launchd` como PID 1, `tools/shell_survey.sh` con servicios y el
+  arranque gráfico completo no se ejecutaron en Colab porque el entorno bloquea
+  los montajes requeridos; para repetirlo en un anfitrión Linux compatible:
+  `TAHOE_ROOT=/ruta/a/Recovery-extraida tools/macos-shell.sh --launchd -c 'launchctl list'`
+  y `TAHOE_ROOT=/ruta/a/Recovery-extraida tools/shell_survey.sh`.
+
 ## Política de seguridad
 
 Rust seguro por defecto. `unsafe` se admite únicamente en componentes concretos

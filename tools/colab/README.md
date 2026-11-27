@@ -67,6 +67,8 @@ El script hace, en este orden:
 | `fs.sh` | ABI de archivos, `xattr`, tipos y `vfstype`. | 137 | 23/24 |
 | `port.sh` | Puertos y semáforos Mach, `spawn` con fd alto y sin truncar. | 142 | 23/24 |
 | `proc.sh` | `proc`, hilos, señales, `posix_spawn`, `rlimit`, `rusage`, `ptrace` y `umask`. | 145 | 23/24 |
+| `mach_iokit.sh` | ABI Mach/IOKit, `ioreg` real, `machprobe`, `spawnprobe` y 29 comprobaciones MIG/IOKit. | 148 | 23/24 |
+| `runtime_rust.sh` | Binario 100 % Rust (`EXEC` estático), ABI Linux, 5 sondas `tools/macos/`, 25 comprobaciones del núcleo, `sw_vers`, `ps`, `ioreg`, `test/sud` y `test/run_add_arrays` (`llvmpipe`). | 154 + 1 | 23/24 |
 
 `trap_cruzado` falla con código 139 en todos los lotes; ya fallaba antes de la
 migración. El 23/24 es el resultado esperado, no una regresión.
@@ -88,8 +90,6 @@ comentarios, por lo que no cambia el comportamiento validado.
 
 ## Borrador de IOKit
 
-`borradores/iokit.rs` es lógica pura (`#![forbid(unsafe_code)]`) con pruebas:
-GUID/EFI, EDID del panel virtual, parseo de `TAHOE_GPU`, herencia de clases,
-tabla MIG de `device.defs`, búfer de cursor, `/proc/<pid>/stat`, rangos de
-`mach_vm_*` y políticas de hilo. No está integrado ni enlazado; se guarda como
-punto de partida para migrar `emu_mach.c` y `emu_iokit.inc`.
+`borradores/iokit.rs` fue el borrador inicial de lógica pura (`#![forbid(unsafe_code)]`)
+que posteriormente se integró en `tahoe-run/nucleo/src/iokit.rs` al retirar
+`emu_mach.c` y `emu_iokit.inc`; se conserva aquí solo como registro histórico.

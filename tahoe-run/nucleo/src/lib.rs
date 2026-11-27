@@ -70,6 +70,8 @@ mod iokit_ffi;
 mod mach_ffi;
 pub mod psynch;
 mod psynch_ffi;
+pub mod runtime;
+mod main_ffi;
 
 /// Un pánico en el núcleo es un error de programación: se anota y se aborta el proceso, como haría un fallo en C, pero
 /// sin corromper memoria antes.

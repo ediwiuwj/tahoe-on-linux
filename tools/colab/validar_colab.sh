@@ -43,6 +43,7 @@ tar -C "$REPO" -czf "$TARBALL" \
     --exclude='target' \
     --exclude='tahoe-run/tahoe-run' \
     --exclude='tahoe-run/sysnames.h' \
+    --exclude='tahoe-run/sysnames.rs' \
     --exclude='tahoe-run/bf_pi.h' \
     --exclude='tools/macos/bin' \
     --exclude='tools/macos/obj' \
@@ -73,7 +74,7 @@ LOGDIR="\$WORK/logs"
 mkdir -p "\$WORK" "\$LOGDIR"
 
 rm -rf "\$WORK/tahoe-run/nucleo/src" "\$WORK/tools" "\$WORK/test"
-rm -f "\$WORK/tahoe-run/"*.c "\$WORK/tahoe-run/tahoe.h" "\$WORK/tahoe-run/nucleo.h" "\$WORK/tahoe-run/build.sh"
+rm -f "\$WORK/tahoe-run/"*.c "\$WORK/tahoe-run/tahoe.h" "\$WORK/tahoe-run/nucleo.h" "\$WORK/tahoe-run/build.sh" "\$WORK/tahoe-run/sysnames.rs" "\$WORK/tahoe-run/sysnames.h"
 tar -xzf /content/src-migracion.tar.gz -C "\$WORK"
 
 echo "=== 1. BUILD tahoe-run ==="
