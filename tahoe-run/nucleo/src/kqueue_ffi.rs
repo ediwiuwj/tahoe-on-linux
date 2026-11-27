@@ -3,7 +3,7 @@
 //! Implementa `kqueue` (362), `guarded_kqueue_np` (443), `kevent` (363), `kevent64` (369),
 //! `kevent_qos` (374), `kevent_id` (375) y `kqueue_workloop_ctl` (530) sobre `epoll`, `timerfd`,
 //! `eventfd`, `pidfd` y puertos Mach, además de exportar las utilidades de workloop que invoca
-//! `emu_proc.c` (`kq_workloop_fd`, `kq_workloop_try_free`, `kq_drain`, `kq_apply_changes`) y
+//! `proc_ffi.rs` (`kq_workloop_fd`, `kq_workloop_try_free`, `kq_drain`, `kq_apply_changes`) y
 //! `emu_kqueue_init`.
 //!
 //! Orden de cerrojos preservado de forma estricta (igual que en `emu_kqueue.c`):
@@ -702,7 +702,7 @@ fn apply(pool: &mut Pool<Knote>, kq: c_int, c: &mut Kev) -> c_long {
             c.ext[3] = cc.ext[3];
             return de;
         }
-        // SAFETY: cancela la petición de hilo del workloop en `emu_proc.c`.
+        // SAFETY: cancela la petición de hilo del workloop en `proc_ffi.rs`.
         unsafe { wq_cancel_workloop(c.ident) };
         if let Some(i) = found {
             drop_knote(pool, i);
@@ -1472,7 +1472,7 @@ fn kq_workloop_exists(id: u64) -> bool {
 }
 
 /// Devuelve (creándolo si no existe) el descriptor `epoll` del workloop `id`.
-// SAFETY: símbolo único que coincide con `extern int kq_workloop_fd(uint64_t)` en `emu_proc.c`.
+// SAFETY: símbolo único que coincide con `extern int kq_workloop_fd(uint64_t)` en `proc_ffi.rs`.
 #[unsafe(no_mangle)]
 pub extern "C" fn kq_workloop_fd(id: u64) -> c_int {
     if id == WQ_KQID_WORKQ {
@@ -1484,7 +1484,7 @@ pub extern "C" fn kq_workloop_fd(id: u64) -> c_int {
 
 /// Libera el workloop `id` si no tiene referencias activas, knotes ni esperas síncronas.
 /// Devuelve `1` si ya no existe y `0` si sigue ocupado.
-// SAFETY: símbolo único que coincide con `extern int kq_workloop_try_free(uint64_t)` en `emu_proc.c`.
+// SAFETY: símbolo único que coincide con `extern int kq_workloop_try_free(uint64_t)` en `proc_ffi.rs`.
 #[unsafe(no_mangle)]
 pub extern "C" fn kq_workloop_try_free(id: u64) -> c_int {
     if id == WQ_KQID_WORKQ {
@@ -1513,7 +1513,7 @@ pub extern "C" fn kq_workloop_try_free(id: u64) -> c_int {
 }
 
 /// Recoge sin bloquear los eventos pendientes de un workloop (`kevent_qos_s`, 72 bytes).
-// SAFETY: símbolo único que coincide con `extern long kq_drain(...)` en `emu_proc.c`.
+// SAFETY: símbolo único que coincide con `extern long kq_drain(...)` en `proc_ffi.rs`.
 #[unsafe(no_mangle)]
 pub extern "C" fn kq_drain(id: u64, evp: u64, max: c_int, dout: u64, davail: u64) -> c_long {
     let kq = wl_take(id);
@@ -1529,7 +1529,7 @@ pub extern "C" fn kq_drain(id: u64, evp: u64, max: c_int, dout: u64, davail: u64
 }
 
 /// Aplica una lista de cambios sin recoger eventos (retorno de hilo de workloop).
-// SAFETY: símbolo único que coincide con `extern long kq_apply_changes(...)` en `emu_proc.c`.
+// SAFETY: símbolo único que coincide con `extern long kq_apply_changes(...)` en `proc_ffi.rs`.
 #[unsafe(no_mangle)]
 pub extern "C" fn kq_apply_changes(layout: c_int, chg: u64, n: c_long, workloop: u64) -> c_long {
     let opts = OpcionesKevent { dout: 0, davail: 0, no_poll: true };
@@ -1609,7 +1609,7 @@ unsafe extern "C" fn bsd_kevent_qos(c: *mut Ctx) -> c_long {
         OpcionesKevent { dout: a[5], davail, no_poll: (flags & 2) != 0 },
     );
     if (a[0] as c_int) == -1 {
-        // SAFETY: arma el vigilante de la cola de trabajo en `emu_proc.c`.
+        // SAFETY: arma el vigilante de la cola de trabajo en `proc_ffi.rs`.
         unsafe { wq_arm_workloop(WQ_KQID_WORKQ) };
     }
     r
@@ -1624,7 +1624,7 @@ unsafe extern "C" fn bsd_kevent_id(c: *mut Ctx) -> c_long {
     if kq < 0 {
         return -D_ENOMEM;
     }
-    // SAFETY: notifica a `emu_proc.c` que el workloop está en uso.
+    // SAFETY: notifica a `proc_ffi.rs` que el workloop está en uso.
     unsafe { wq_note_workloop(a[0]) };
     let r = do_kevent(
         kq,
@@ -1637,7 +1637,7 @@ unsafe extern "C" fn bsd_kevent_id(c: *mut Ctx) -> c_long {
         OpcionesKevent { dout: a[5], davail, no_poll: (flags & 2) != 0 },
     );
     wl_put(a[0]);
-    // SAFETY: rearma el vigilante del workloop en `emu_proc.c`.
+    // SAFETY: rearma el vigilante del workloop en `proc_ffi.rs`.
     unsafe { wq_arm_workloop(a[0]) };
     r
 }

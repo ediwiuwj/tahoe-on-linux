@@ -20,7 +20,7 @@ existentes para poder comparar regresiones.
 - `emu_sem.c`: semáforos y sus esperas/señalización.
 - `emu_psynch.c`: sincronización que implementa las primitivas del userland;
   revisar la frontera BSD/Mach sin omitirla del inventario.
-- `tahoe_run.c` y `emu_proc.c`: traps Mach registrados allí y soporte de
+- `tahoe_run.c` y `emu_proc.c` (este último ya migrado a `proc_ffi.rs`): traps Mach registrados allí y soporte de
   tareas/hilos. La recepción Linux de SIGSYS y el contexto CPU se separan de la
   lógica de trap que deben terminar en Rust.
 - `nucleo/src`: revisar también el Rust ya existente (`mensaje`, `candado`,

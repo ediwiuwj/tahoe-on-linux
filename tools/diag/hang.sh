@@ -62,7 +62,7 @@ for NAME in $2; do
 	done | awk '{t=$1; $1=""; if (!($0 in n)) o[++k]=$0; n[$0]++; f[$0]=f[$0] ? f[$0] : t}
 		END{for (i=1; i<=k; i++) { h=(n[o[i]] > 1) ? n[o[i]] " hilos (" f[o[i]] "...):" : f[o[i]]; printf "   %s%s\n", h, o[i] }}' 
 	# Pilas de macOS de cada hilo: si el proceso es el de STACKS, SIGRTMIN+5 hace que cada hilo escriba en el registro sus
-	# marcos (rbp) y la llamada en curso (on_dump_all, emu_proc.c); se simbolizan con sym.py.
+	# marcos (rbp) y la llamada en curso (on_dump_all, nucleo/src/proc_ffi.rs); se simbolizan con sym.py.
 	if [ -n "$STACKS" ]; then
 		# el pid de macOS se lee de un hilo vivo: si el principal ya terminó (zombi), /proc/<pid>/status puede no estar
 		N=$(for t in /proc/$P/task/*; do awk '/^NSpid/{print $NF; exit}' "$t/status" 2>/dev/null; done | head -1)
