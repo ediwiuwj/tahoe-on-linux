@@ -1,0 +1,95 @@
+# Validación en Colab
+
+Arnés, sondas y evidencia de las validaciones que se ejecutaron en Google Colab
+durante la migración a Rust. Se conserva aquí para que el procedimiento y los
+resultados no dependan de una sesión local ni de un historial de chat.
+
+Procede de la sesión "Migrate C Code To Rust" (26 de noviembre de 2026). Los
+logs son la salida literal de `colab exec`; no se reescribieron.
+
+## Contenido
+
+| Ruta | Qué es |
+|---|---|
+| `validar_colab.sh` | Empaqueta la revisión local, la sube a Colab, compila, prueba y valida. |
+| `sondas/*.sh` | Comandos por lote que se ejecutan dentro de Recovery (ABI, equivalencia C/Rust y servicios). |
+| `logs/*.out` | Salida completa de cada lote: compilación, `cargo test`, sonda y suite de shell. |
+| `borradores/iokit.rs` | Borrador no integrado de lógica pura para IOKit y `emu_mach.c`. |
+| `diagnostico/*.py` | Comprobaciones del entorno de Colab (arquitectura, RAM, Recovery, toolchain). |
+
+## Requisitos
+
+- `colab` CLI configurada y una sesión con runtime CPU x86_64 y RAM ampliada
+  (`colab new --high-mem`).
+- Recovery oficial extraída en la VM y cabeceras de XNU disponibles.
+- Toolchain de Rust (`cargo`) en la VM.
+
+El arnés no descarga Recovery ni instala herramientas: reutiliza lo que ya esté
+en `/content`. Ajustá las rutas con las variables de entorno.
+
+## Uso
+
+```bash
+# Lote con una sonda del repositorio
+tools/colab/validar_colab.sh fs tools/colab/sondas/fs.sh
+
+# Lote sin sonda (solo compilación, pruebas de nucleo y suite de shell)
+tools/colab/validar_colab.sh base
+
+# Rutas y sesión distintas
+COLAB_SESSION=mi-sesion \
+COLAB_ROOT=/content/recovery \
+COLAB_XNU=/content/xnu \
+tools/colab/validar_colab.sh proc tools/colab/sondas/proc.sh
+```
+
+Variables: `REPO`, `SCRATCH`, `COLAB_SESSION`, `COLAB_WORK`, `COLAB_ROOT`,
+`COLAB_XNU`. Por defecto el paquete y la salida quedan en `.colab/` (ignorado
+por Git).
+
+El script hace, en este orden:
+
+1. `tar` de `tahoe-run`, `tools/macos`, `test/sud`, `test/run_add_arrays` y
+   `tools/probar-shell.py`, sin `.git`, `target`, binarios ni cabeceras de Apple.
+   Imprime commit, cantidad de cambios locales y SHA-256 del paquete.
+2. `colab upload` y `colab exec` con reintento ante cortes de websocket.
+3. En la VM: `tahoe-run/build.sh`, `cargo test --lib`, la sonda opcional dentro
+   de Recovery y la suite de 24 casos de `tools/probar-shell.py`.
+4. Guarda la salida en `.colab/colab_exec_<lote>.out`.
+
+## Sondas y resultados registrados
+
+| Sonda | Qué comprueba | Pruebas de nucleo | Shell |
+|---|---|---|---|
+| `sysctl.sh` | ABI de `sysctl`, OID desconocido y valores en Recovery. | 131 | 23/24 |
+| `kqueue.sh` | `kqueue`, pipes, usuario, temporizador, proceso, señal y workloop. | 134 | 23/24 |
+| `tools_tests.sh` | Sondas `tools/macos/*.rs` y `test/run_add_arrays`. | 134 + 1 | 23/24 |
+| `fs.sh` | ABI de archivos, `xattr`, tipos y `vfstype`. | 137 | 23/24 |
+| `port.sh` | Puertos y semáforos Mach, `spawn` con fd alto y sin truncar. | 142 | 23/24 |
+| `proc.sh` | `proc`, hilos, señales, `posix_spawn`, `rlimit`, `rusage`, `ptrace` y `umask`. | 145 | 23/24 |
+
+`trap_cruzado` falla con código 139 en todos los lotes; ya fallaba antes de la
+migración. El 23/24 es el resultado esperado, no una regresión.
+
+Los SHA-256 del binario validado están en la cabecera de cada log. El lote
+`proc` corresponde a `8906b85`; el commit posterior `3c40c42` solo actualiza
+comentarios, por lo que no cambia el comportamiento validado.
+
+## Límites conocidos
+
+- Colab bloquea el montaje que necesita `launchd`. Por eso `PORT_DESTROYED` con
+  `launchd` PID 1 y `EVFILT_FS` bajo servicios quedaron sin validar. Arrancar
+  Bash no equivale a validar esos servicios.
+- El recolector entre procesos en carga prolongada tampoco se ejercitó.
+- Las sondas de equivalencia (`dsmos.sh`, `cred.sh`, `fileport.sh`,
+  `sem_psynch.sh`, `cs.sh`, `fs2.sh`, `net.sh`) comparan contra el C original.
+  Son material de archivo: para repetirlas hace falta la revisión donde ese
+  archivo C todavía existía.
+
+## Borrador de IOKit
+
+`borradores/iokit.rs` es lógica pura (`#![forbid(unsafe_code)]`) con pruebas:
+GUID/EFI, EDID del panel virtual, parseo de `TAHOE_GPU`, herencia de clases,
+tabla MIG de `device.defs`, búfer de cursor, `/proc/<pid>/stat`, rangos de
+`mach_vm_*` y políticas de hilo. No está integrado ni enlazado; se guarda como
+punto de partida para migrar `emu_mach.c` y `emu_iokit.inc`.

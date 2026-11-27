@@ -1,0 +1,211 @@
+=== 1. BUILD tahoe-run ===
+/usr/bin/ld: /tmp/tahoe_run-ec49f6.o: in function `slid_open':
+/content/work-migracion/tahoe-run/tahoe_run.c:211:(.text+0x4be0): warning: Using 'getpwuid' in statically linked applications requires at runtime the shared libraries from the glibc version used for linking
+-rwxr-xr-x 1 root root 4826456 Nov 26 22:57 tahoe-run
+37a5151eeb8f806be5e47a8f515cc8731f5c5f29cb9ff6d7d5c0cd6c15f5ea89  /content/work-migracion/tahoe-run/tahoe-run
+=== 2. CARGO TEST nucleo ===
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+     Running unittests src/lib.rs (work-migracion/tahoe-run/nucleo/target/debug/deps/nucleo-da0332a8aecbaba2)
+
+running 131 tests
+test archivos::tests::combina_flags_y_respeta_alias ... ok
+test archivos::tests::conserva_modo_y_descarta_bits_no_reconocidos ... ok
+test archivos::tests::fcntl_conserva_el_modo_solo_en_lectura ... ok
+test archivos::tests::acceso_combina_eaccess_y_ambos_aliases_nofollow ... ok
+test archivos::tests::eventos_poll_en_ambos_sentidos ... ok
+test archivos::tests::opciones_at_preservan_descriptores_y_ambos_aliases ... ok
+test archivos::tests::plazo_pselect_conserva_redondeo_y_limites ... ok
+test archivos::tests::renombrar_ignora_opciones_no_emuladas ... ok
+test cred::tests::identitysvc_opcodes_y_permisos ... ok
+test cred::tests::roundtrip_tahoe_cred_y_spawn_asid ... ok
+test cred::tests::auditoria_layout_y_permisos ... ok
+test cs::tests::fat_y_load_commands ... ok
+test cred::tests::transiciones_gid_y_grupos ... ok
+test cred::tests::transiciones_setuid_seteuid_y_setreuid ... ok
+test cs::tests::proc_stat_y_cmdline ... ok
+test cs::tests::superblob_codedirectory_y_limites ... ok
+test desborde::tests::ruta ... ok
+test dsmos::tests::constantes_pi_extremos ... ok
+test cs::tests::vectores_fips_sha1_y_sha256 ... ok
+test dsmos::tests::inspeccion_desplazamientos_y_errores ... ok
+test dsmos::tests::vector_estandar_blowfish ... ok
+test entrega_senal::conversion_tests::contexto_normal_y_rechazos ... ok
+test entrega_senal::conversion_tests::fp_offsets_y_reservados ... ok
+test dsmos::tests::descifrado_multipagina_y_cola_no_multiplo_de_8 ... ok
+test entrega_senal::conversion_tests::mascaras_y_senales_no_bloqueables ... ok
+test entrega_senal::conversion_tests::frontera_por_valor_y_xstate_inicial ... ok
+test entrega_senal::conversion_tests::pendientes_y_prioridad ... ok
+test entrega_senal::tests::fp_legacy_y_truncados ... ok
+test entrega_senal::tests::xstate_no_se_trunca ... ok
+test entrega_senal::tests::redzone_y_alineacion ... ok
+test errno::tests::errores_comunes_y_limites ... ok
+test errno::tests::conserva_los_valores_sin_mapeo ... ok
+test desborde::tests::guardar_leer_y_borrar ... ok
+test fileport::tests::formato_socket_abstracto_y_truncado ... ok
+test fs2::tests::resolve_skip_casos ... ok
+test fs2::tests::uuid_y_flock_y_tiempos ... ok
+test fs2::tests::setattrlist_completo_y_errores ... ok
+test fileport::tests::insercion_busqueda_y_reemplazo_circular ... ok
+test mach_cola::tests::empty_enqueue_unlink_recycle ... ok
+test mach_cola::tests::full_timeout_kernel_once_error ... ok
+test mach_derechos::tests::memory_lifetime_and_type ... ok
+test mach_cola::tests::limits_and_nonempty_links ... ok
+test mach_derechos::tests::once_consumption_regrant_and_ffi ... ok
+test mach_derechos::tests::references_edges_and_ownership ... ok
+test mach_derechos::tests::saturation_missing_slots_and_noops ... ok
+test mach_mig::tests::derecho_de_puerto ... ok
+test mach_mig::tests::memoria_y_puertos_ool ... ok
+test mach_mig::tests::id_no_desborda ... ok
+test mach_mig::tests::simple_y_error_firmado ... ok
+test mach_notificacion::tests::arm_rearm_sync_and_replace ... ok
+test mach_notificacion::tests::destroyed_restores_service_guard_and_dead_entry ... ok
+test mach_notificacion::tests::errors_limits_and_dead_names ... ok
+test mach_notificacion::tests::ffi_roundtrip_and_explicit_limit ... ok
+test mach_cola::tests::abi_and_limits ... ok
+test mach_notificacion::tests::notification_wire_layouts ... ok
+test mach_notificacion::tests::no_senders_consumes_only_without_holders ... ok
+test mach_planificacion::tests::estados ... ok
+test mach_planificacion::tests::prioridades ... ok
+test mach_planificacion::tests::tiempo ... ok
+test mach_puerto::tests::create_clears_previous_rights_and_keeps_wait_sequence ... ok
+test mach_puerto::tests::destruction_requires_live_owned_unguarded_port ... ok
+test mach_puerto::tests::extract_counts_underflow_and_absence ... ok
+test mach_puerto::tests::guards_every_transition_and_rejection_preserves_port ... ok
+test mach_puerto::tests::insert_duplicate_capacity_and_wrap ... ok
+test mach_puerto::tests::largest_snapshot_moves_all_32_memberships_and_ffi_roundtrip ... ok
+test mach_puerto::tests::missing_wrong_type_and_batch_bounds_are_atomic ... ok
+test mach_puerto::tests::move_all_to_target_null_stale_and_same_target ... ok
+test mach_puerto::tests::remove_compacts_first_last_duplicates_and_zero_boundary ... ok
+test mach_puerto::tests::self_membership_uses_one_object_and_sequential_counts ... ok
+test mach_puerto::tests::zero_guard_can_be_guarded_again_as_in_original_c ... ok
+test mach_recepcion::tests::abi ... ok
+test candado::pruebas::exclusion_entre_procesos ... ok
+test mach_recepcion::tests::cabeceras_y_disposiciones ... ok
+test mach_recepcion::tests::trailers_bytes_y_opciones ... ok
+test mach_recepcion::tests::grande_solo_modifica_identidad ... ok
+test mach_semaforo::tests::all_only_existing_waiters ... ok
+test mach_semaforo::tests::psem_nombre_y_banderas ... ok
+test mach_semaforo::tests::timeout_and_errors ... ok
+test mach_semaforo::tests::destroy_wakes_and_invalidates ... ok
+test mach_semaforo::tests::wait_single ... ok
+test marco_senal::tests::layouts ... ok
+test marco_senal::tests::roundtrip_y_offsets ... ok
+test marco_senal::tests::marco_limites_y_token ... ok
+test marcos_activos::tests::metadatos_invalidos_no_autorizan_retirada ... ok
+test marcos_activos::tests::reuso_invalida_solo_el_prefijo_necesario ... ok
+test mensaje::tests::interfaz_c ... ok
+test mensaje::tests::mensaje_simple_sin_descriptores ... ok
+test marco_senal::tests::todos_los_truncados_sin_escritura_parcial ... ok
+test marcos_activos::tests::anidados_no_se_retiran ... ok
+test mensaje::tests::mensajes_mal_formados ... ok
+test mensaje::tests::puerto_con_guarda_no_es_memoria ... ok
+test net::tests::sockaddr_unix_inet_inet6_y_errores ... ok
+test mensaje::tests::puerto_memoria_y_puertos ... ok
+test net::tests::icmp_cabecera_checksum_y_kev_vendor ... ok
+test net::tests::termios_ida_y_vuelta ... ok
+test psynch::tests::plazo_cvwait_casos_borde ... ok
+test psynch::tests::cv_signal_y_broadcast_no_acumulan_sin_waiters ... ok
+test red::tests::familia_ipv6_y_valores_sin_conversion ... ok
+test red::tests::opciones_sol_socket_y_huecos ... ok
+test psynch::tests::mutex_handoff_preserva_entregas_previas ... ok
+test red::tests::todas_las_combinaciones_conocidas ... ok
+test red::tests::bits_desconocidos_no_se_filtran ... ok
+test rwlock::pruebas::colas_sin_uso_se_liberan_a_los_10_s ... ok
+test rwlock::pruebas::desbloqueo_espurio_se_ignora ... ok
+test rwlock::pruebas::desbloqueo_antes_que_el_escritor_prepost ... ok
+test rwlock::pruebas::escritor_espera_y_el_desbloqueo_se_lo_da ... ok
+test rwlock::pruebas::reinicio_del_cerrojo_borra_preposts ... ok
+test rwlock::pruebas::secuencias_circulares ... ok
+test rwlock::pruebas::lector_antes_que_escritor_solo_entra_el_lector ... ok
+test senales::tests::limites_y_senales ... ok
+test senales::tests::parada_y_continuacion ... ok
+test senales::tests::salidas_normales ... ok
+test senales::tests::terminacion_y_core ... ok
+test rwlock::pruebas::la_cola_se_ordena_por_secuencia ... ok
+test spawn::tests::cuenta_no_se_trunca ... ok
+test spawn::tests::layout_ffi ... ok
+test rwlock::pruebas::lectores_sin_escritores_entran_todos_y_se_solapan ... ok
+test spawn::tests::plan_fds_altos_y_repetidos ... ok
+test spawn::tests::plan_limite_de_acciones ... ok
+test stat_darwin::tests::layout_y_campos_reservados ... ok
+test spawn::tests::ruta_y_flags ... ok
+test spawn::tests::tipos_y_descriptores ... ok
+test sysctl::tests::parsers_proc_loadavg_swap_y_route ... ok
+test stat_darwin::tests::statfs_reserva_campos_y_termina_nombres ... ok
+test sysctl::tests::smbios_y_boot_session ... ok
+test sysctl::tests::recorrido_completo_de_mib_en_orden_estricto ... ok
+test rwlock::pruebas::varias_direcciones_y_tabla_llena ... ok
+test candado::pruebas::exclusion_entre_hilos ... ok
+test candado::pruebas::espera_con_aviso_y_con_plazo ... ok
+test candado::pruebas::dueno_muerto_se_recupera ... ok
+test candado::pruebas::dueno_zombi_se_recupera ... ok
+
+test result: ok. 131 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+
+=== 3. SUBSYSTEM TEST IN RECOVERY ===
+SYSCTL_ABI_OK
+--- Recovery sysctl CLI ---
+ProductName:		macOS
+ProductVersion:		26.6.2
+BuildVersion:		25G83
+hw.ncpu: 8
+hw.memsize: 54750392320
+kern.ostype: Darwin
+kern.osversion: 25G83
+hw.model: MacBookPro16,1
+hw.target: J152fAP
+kern.boottime: { sec = 1795724034, usec = 384658 } Thu Nov 26 20:13:54 2026
+vm.loadavg: { 0.35 0.46 0.32 }
+vm.swapusage: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
+kern.bootsessionuuid: 4860CF59-E92F-42A3-86DD-6697EDE7C1A6
+user.cs_path: /usr/bin:/bin:/usr/sbin:/sbin
+user.bc_base_max: 99
+user.bc_dim_max: 2048
+user.bc_scale_max: 99
+user.bc_string_max: 1000
+user.coll_weights_max: 2
+user.expr_nest_max: 32
+user.line_max: 2048
+user.re_dup_max: 255
+user.posix2_version: 200112
+SYSCTL_UNKNOWN_ERR_OK
+  PID   TT  STAT      TIME COMMAND
+55578   ??  ?      0:00.04 /bin/ps ax
+lo0: flags=849<UP,LOOPBACK,RUNNING,SIMPLEX>
+en0: flags=8843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST>
+Routing tables
+
+Internet:
+Destination        Gateway            Flags               Netif Expire
+default            172.28.0.1         UGS                   en0       
+172.28             en0                US                    en0       
+--- Recovery Perl syscall(202) sysctl probe ---
+RECOVERY_SYSCTL_OK ost=Darwin ncpu_oid=(6,3) kinfo=648 iflist=476 rtdump=284 vfs=apfs(40)
+=== 4. SHELL REGRESSION SUITE (24 casos) ===
+{"caso": "builtin", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "version", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "proceso", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "tuberia", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "sustitucion", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "subshell", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "wait", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "redireccion", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "rm_disponible", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "crear_borrar", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "append", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "descriptor", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "pipe_estado", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "cadena_pipes", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "directorio_temporal", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "directorio", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "trap", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "trap_continuacion", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "trap_usr2", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "trap_dos_senales", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "trap_orden_inverso", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "trap_cruzado", "aprobado": false, "retorno": 139, "timeout": false}
+{"caso": "perl_basico", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "trap_repetido", "aprobado": true, "retorno": 0, "timeout": false}
+SHELL_SUMMARY: 23/24 aprobados; fallos: ['trap_cruzado(139)']
+VALIDATION_STATUS=OK label=sysctl
+
