@@ -548,6 +548,47 @@ duplicado `KERN_INVALID_RIGHT` `17`/`extract_member`), `task_for_pid` (propio
 `PORT_DESTROYED` con `launchd` PID 1 y `EVFILT_FS` bajo servicios de `launchd`
 no pudieron ejercitarse en Colab por bloqueo de montajes.
 
+## Procesos, hilos, señales diferidas, `posix_spawn`, workqueues y diagnóstico (`emu_proc.c` retirado)
+
+[`proc.rs`](../tahoe-run/nucleo/src/proc.rs) (`#![forbid(unsafe_code)]`) reúne
+la lógica pura de `emu_proc.c` junto a `senales.rs`, `marco_senal.rs`,
+`entrega_senal.rs`, `marcos_activos.rs` y `spawn.rs`: traducción de opciones
+`wait4`, recursos `RLIMIT_*` y valores `RLIM_INFINITY`, conversión de
+`itimerval`, `ptrace` permitido (`PT_DENY_ATTACH`/`PT_SIGEXC`), parseo de
+`#!` (*shebang*), inspección de binarios universales Mach-O (`x86_64`),
+saneamiento de nombres `/dev/shm`, prioridades de *workqueues* y *workloops*,
+análisis de `/proc/meminfo` (`memorystatus`) y coincidencia de nombres de
+procesos para trazas selectivas. [`proc_ffi.rs`](../tahoe-run/nucleo/src/proc_ffi.rs)
+exporta los 19 símbolos de frontera (`emu_proc_init`, `darwin_sig_to_linux`,
+`emu_signal_mask`, `emu_signal_epilogue`, `emu_signal_thread_enter`/`done`,
+`trace_file_on`, `diag_*`, `msg_trace`, `wq_*_workloop`, `dispatch_queue_offset`),
+registra todas las syscalls BSD de procesos, hilos (`bsdthread_*`), *workqueues*
+(`workq_*`), `posix_spawn`/`execve`, `fork`/`wait4`, `sigaction`/`sigreturn`/
+`sigaltstack`, `shm_*` y diagnóstico, gestiona el estado por hilo mediante
+`pthread_key_create` y `Cerrojo`/`candado`, y sustituye `sigsetjmp` por la
+invocación directa a `__sigsetjmp` en ensamblador en línea desde el marco
+activo del hilo. Se eliminó `tahoe-run/emu_proc.c` (2.053 líneas) y se retiró
+de `tahoe-run/build.sh`.
+
+**Validación:** Colab x86_64 con RAM ampliada (commit base `38bc7f8`, paquete
+SHA-256 `8341453c01eb72be663efd08fde0d351b381b6be81cc4468d7ffd2be8d3aea80`,
+binario SHA-256 `cce49f14f18cf874eb06c6937de967c09a662b9f5d556356a9bbc75ba7e6d90b`):
+compilación completa sin avisos de Rust, 145 pruebas del núcleo aprobadas y
+verificación `_Static_assert` de `ucontext_t` (`gregs` +40, `fpregs` +224,
+`uc_sigmask` +296), `struct rusage` (144 B), `struct rlimit` (16 B),
+`struct itimerval` (32 B), `posix_spawn_file_actions_t`, `posix_spawnattr_t` y
+`sigjmp_buf`. En Recovery 26.6.2 (25G83) sin `launchd`: las 4 sondas Mach-O
+(`signalprobe`, `signaljumpprobe`, `spawnprobe`, `machprobe`) aprobaron, y una
+sonda en Perl (`RECOVERY_PROC_OK pid=80954 cur=10240 max=1048576`) validó
+`pipe` + `fork` + `wait4` (estado 42), `getrlimit` (`RLIMIT_NOFILE` y recurso
+inválido -> `EINVAL` 22), `getrusage`, `setitimer`/`getitimer`, `sigaction(9)`
+-> `EINVAL` (22), `kill(0)` y señal inválida -> `EINVAL` (22), `ptrace`
+(`PT_DENY_ATTACH` -> 0 y operación no permitida -> `EPERM` 1), `umask` y
+`posix_spawn` (`/bin/echo`). La suite de shell mantuvo 23/24 (`trap_cruzado`,
+código 139). Limitación: el *pool* de *workqueues*/*workloops* bajo carga
+multihilo de `launchd`/`WindowServer` no pudo ejercitarse en Colab por bloqueo
+de montajes.
+
 ## Política de seguridad
 
 Rust seguro por defecto. `unsafe` se admite únicamente en componentes concretos

@@ -55,6 +55,11 @@
 
 int trace_all;
 __thread int g_watch;   // diagnóstico: traza completa de las llamadas de un hilo concreto (ver thread_main)
+__thread struct ctx* volatile t_cur;   // llamada en curso del hilo (para diag_dump_threads)
+int tahoe_g_watch_get(void) { return g_watch; }
+void tahoe_g_watch_set(int v) { g_watch = v; }
+struct ctx* tahoe_t_cur_get(void) { return t_cur; }
+void tahoe_t_cur_set(struct ctx* p) { t_cur = p; }
 
 // ---------------------------------------------------------------- utilidades
 static int logfd = 2;   // descriptor privado del registro: el programa (p. ej. launchd) puede redirigir el 2 a /dev/null

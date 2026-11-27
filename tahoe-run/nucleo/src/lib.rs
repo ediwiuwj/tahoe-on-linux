@@ -39,6 +39,8 @@ mod sysctl_ffi;
 pub mod kqueue;
 mod kqueue_ffi;
 pub mod senales;
+pub mod proc;
+mod proc_ffi;
 pub mod marco_senal;
 pub mod entrega_senal;
 mod senal_ffi;
