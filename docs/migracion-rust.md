@@ -589,6 +589,57 @@ código 139). Limitación: el *pool* de *workqueues*/*workloops* bajo carga
 multihilo de `launchd`/`WindowServer` no pudo ejercitarse en Colab por bloqueo
 de montajes.
 
+## Mach IPC (`mach_msg2`) e IOKit (`emu_mach.c` y `emu_iokit.inc` retirados)
+
+[`iokit.rs`](../tahoe-run/nucleo/src/iokit.rs) (`#![forbid(unsafe_code)]`) reúne
+la lógica pura de IOKit y los auxiliares sin FFI de `emu_mach.c`: conversión de
+GUID a orden EFI, generación del bloque EDID 1.4 de 128 bytes, parseo de
+`TAHOE_GPU=vvvv:dddd`, herencia de clases IOKit, planos del registro, tabla MIG
+de `device.defs` (2800..2890), validación y cálculo de tamaño del búfer de
+cursor de `IOFramebufferUserClient`, extracción de textos XPC (`msg_texts`),
+parsers de `/proc/<pid>/stat` y `/proc/self/maps`, validación de rangos de
+`mach_vm_copy`, disposiciones de `mach_port_extract_right` y tabla de
+`thread_policy_get`. [`iokit_ffi.rs`](../tahoe-run/nucleo/src/iokit_ffi.rs)
+implementa el registro completo de E/S (`IOService`, `IODeviceTree`, `IOPower`),
+codecs binario y XML de `OSSerialize`, diccionarios de coincidencia, iteradores,
+notificaciones, discos virtuales APFS/NVRAM EFI, pantalla `IONDRVFramebuffer` y
+los 10 *user clients* (`AppleSMC`, `IOHIDSystem`, `IOHIDEventDriver`,
+`AppleLIFSUserClient`, `IOWatchdog`, `EndpointSecurityDriver`,
+`AppleAPFSContainer`, `AppleGPUWrangler`, `IONDRVFramebuffer`, `IOSurfaceRoot`)
+junto con `iokit_user_client_trap` (trampa 100), protegiendo el registro y las
+colas HID con `Cerrojo` y sin dereferenciar direcciones del invitado.
+[`mach_ffi.rs`](../tahoe-run/nucleo/src/mach_ffi.rs) exporta `emu_mach_init` y
+`mach_rx_message`, atiende `mach_msg2` (trampa 47) y todas las rutinas MIG de
+`host`, `task`, `thread`, `mach_port`, `mach_vm`, `clock`, `processor_set` y
+`semaphore` reutilizando directamente `mach_mig`, `mach_recepcion`,
+`mach_planificacion` y `mensaje`, con búferes TLS por hilo mediante
+`pthread_key_create`. Se eliminaron `tahoe-run/emu_mach.c` (1.239 líneas) y
+`tahoe-run/emu_iokit.inc` (2.302 líneas) y se retiraron de `tahoe-run/build.sh`.
+
+**Validación:** Colab x86_64 con RAM ampliada (commit base `bdf5515`, paquete
+SHA-256 `f00395c8e94698d4b681f7590e0eb794d04caa67f8112fe142af9a1cf0ff3a57`,
+binario SHA-256 `83c9fede6d3985bc8fb6b13c59b1d392b5429b96f36b53beab08a5f11d4d7758`,
+log en [`tools/colab/logs/mach_iokit.out`](../tools/colab/logs/mach_iokit.out)):
+compilación completa sin avisos de Rust, 148 pruebas del núcleo aprobadas y
+verificación `_Static_assert` de `struct stat`, `struct statfs`, `sockaddr_un`,
+`mremap`, `sysconf` y syscalls Linux (más `const _` en Rust de `FbShmem`,
+`FbPixInfo`, `FbModeDesc` y `SfResult`). En Recovery 26.6.2 (25G83) sin
+`launchd`: `sw_vers`, `ps ax`, `machprobe` (`MACH_PUERTOS_SEMAFOROS_OK`),
+`spawnprobe`, `/usr/sbin/ioreg` real (`IODeviceTree` y `IOService -c
+AppleAPFSVolume`) y una sonda Mach-O dedicada (`RECOVERY_MACH_IOKIT_OK`) que
+verificó `host_info` (normal e inválido -> `4`), `host_statistics`/`64`,
+`clock_get_time`, `task_info(TASK_AUDIT_TOKEN)`, `mach_vm_copy` (solapado y
+dirección inválida -> `1`), `mach_vm_read`/`read_overwrite`,
+`mach_port_extract_right` (válido e inválido -> `15`), `thread_policy_set/get`,
+`MIG_BAD_ID` (`-303`), `io_server_version`, `io_registry_get_root_entry`,
+`from_path` (existente y `kIOReturnNotFound`), `AppleSMC` selector 2 (`0x84`) e
+`IOSurfaceRoot` selector `0xd` + trampa 100 (válida y no soportada ->
+`0xe00002c7`). La suite de shell mantuvo 23/24 (`trap_cruzado`, código 139).
+Limitación: los *user clients* gráficos (`IONDRVFramebuffer`, `IOHIDSystem`,
+`IOHIDEventDriver`, `AppleGPUWrangler`) y `IOSurface` entre procesos bajo
+`WindowServer`/`launchd` no pudieron ejercitarse en Colab por bloqueo de
+montajes y ausencia de entorno gráfico interactivo.
+
 ## Política de seguridad
 
 Rust seguro por defecto. `unsafe` se admite únicamente en componentes concretos

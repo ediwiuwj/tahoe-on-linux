@@ -874,6 +874,7 @@ enum { KERN_SUCCESS_ = 0, KERN_FAILURE_ = 5 };
 typedef emu_fn mach_fn;
 static long mach_task_self_trap(struct ctx* c)   { (void)c; return PORT_TASK_SELF; }
 __thread uint32_t g_thread_port = PORT_THREAD_SELF;   // nombre del puerto del hilo actual (único por hilo)
+uint32_t tahoe_g_thread_port_get(void) { return g_thread_port; }
 static long mach_thread_self_trap(struct ctx* c) { (void)c; return g_thread_port; }
 static long mach_host_self_trap(struct ctx* c)   { (void)c; return PORT_HOST_SELF; }
 static long mach_reply_port_trap(struct ctx* c)  { (void)c; uint32_t p = next_port; next_port += 0x100; return p; }

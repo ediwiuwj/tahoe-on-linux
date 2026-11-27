@@ -65,6 +65,9 @@ mod mach_puerto_ffi;
 pub mod mach_semaforo;
 mod mach_semaforo_ffi;
 mod sem_ffi;
+pub mod iokit;
+mod iokit_ffi;
+mod mach_ffi;
 pub mod psynch;
 mod psynch_ffi;
 

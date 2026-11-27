@@ -547,7 +547,7 @@ va en el límite de la IDT; en Linux siempre vale 0xfff), así que se reserva el
 `launchctl print system` también funciona: `mach_make_memory_entry` se respalda con un archivo en `/dev/shm` que sustituye el rango del creador por una proyección compartida (`mach_vm_map` con objeto la mapea en el receptor).
 
 ### IOKit
-`tahoe-run/emu_iokit.inc` implementa el servidor MIG de `device.defs` (ids 2800-2890) con un registro de E/S completo: árbol de
+`tahoe-run/nucleo/src/iokit_ffi.rs` (junto con la lógica pura de `iokit.rs`) implementa el servidor MIG de `device.defs` (ids 2800-2890) con un registro de E/S completo: árbol de
 entradas (plataforma, ACPI, PCI con la GPU real leída de `/sys`, HID, batería, SMC, medios...), planos `IOService` e `IODeviceTree`,
 rutas, iteradores (recursivos, hacia los padres, entrar/salir), propiedades en binario de OSSerialize y en XML, diccionarios de
 coincidencia (XML/binario/OOL: `IOProviderClass` con herencia, `IONameMatch`, `IOPropertyMatch`, `IOResourceMatch`, `IOPathMatch`),
