@@ -10,7 +10,7 @@ on:
       - 'tools/macos/**'
       - '.github/workflows/metal2vulkan.yml'
   push:
-    branches: [main, deployment, work/integrate-metal2vulkan, work/migracion-rust]
+    branches: [main, work]
     paths:
       - 'tahoe-gpu/**'
       - 'tahoe-run/**'
