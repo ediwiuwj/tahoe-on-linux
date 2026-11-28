@@ -34,6 +34,48 @@ pub fn estado_proc_stat(datos: &[u8]) -> u8 {
     }
 }
 
+/// Analiza un entero decimal positivo (`> 0`) sin caracteres extra.
+pub fn parsear_pid_decimal(b: &[u8]) -> Option<i32> {
+    if b.is_empty() {
+        return None;
+    }
+    let mut v: i32 = 0;
+    for &c in b {
+        if !c.is_ascii_digit() {
+            return None;
+        }
+        v = v.checked_mul(10)?.checked_add(i32::from(c - b'0'))?;
+    }
+    if v > 0 { Some(v) } else { None }
+}
+
+/// Extrae el TID anfitrión del enlace `/proc/thread-self` (`"<tgid>/task/<tid>"`).
+pub fn parsear_thread_self_tid(link: &[u8]) -> Option<i32> {
+    let slash = link.iter().rposition(|&b| b == b'/')?;
+    parsear_pid_decimal(&link[slash + 1..])
+}
+
+/// Extrae el último valor de la línea `NSpid:` en `/proc/<pid>/status` (PID/TID en el espacio
+/// de nombres más interno).
+pub fn parsear_nspid_ultimo(status: &[u8]) -> Option<i32> {
+    for linea in status.split(|&b| b == b'\n') {
+        let Some(resto) = linea.strip_prefix(b"NSpid:") else {
+            continue;
+        };
+        let mut ultimo: Option<i32> = None;
+        for tok in resto.split(|&b| matches!(b, b' ' | b'\t' | b'\r')) {
+            if tok.is_empty() {
+                continue;
+            }
+            if let Some(v) = parsear_pid_decimal(tok) {
+                ultimo = Some(v);
+            }
+        }
+        return ultimo;
+    }
+    None
+}
+
 /// Extrae el 4.º argumento (`argv[3]`: ruta del ejecutable de macOS) de `/proc/<pid>/cmdline`:
 /// `tahoe-run\0<caché>\0<dyld>\0<ejecutable>\0...`.
 pub fn extraer_arg3_cmdline(datos: &[u8]) -> Option<&[u8]> {
@@ -476,5 +518,19 @@ mod tests {
         lc[36..40].copy_from_slice(&0x200u32.to_le_bytes());
         assert_eq!(buscar_lc_uuid(&lc, 2), Some([0x7a; 16]));
         assert_eq!(buscar_lc_code_signature(&lc, 2), Some((0x1000, 0x200)));
+    }
+
+    #[test]
+    fn parseo_nspid_y_thread_self() {
+        assert_eq!(parsear_pid_decimal(b"27304"), Some(27304));
+        assert_eq!(parsear_pid_decimal(b"0"), None);
+        assert_eq!(parsear_pid_decimal(b"12a"), None);
+        assert_eq!(parsear_thread_self_tid(b"27304/task/27309"), Some(27309));
+        assert_eq!(parsear_thread_self_tid(b"invalido"), None);
+        let status = b"Name:\ttahoe-run\nTgid:\t27304\nPid:\t27309\nNSpid:\t27309\t7\nUid:\t0\n";
+        assert_eq!(parsear_nspid_ultimo(status), Some(7));
+        let status_plano = b"Name:\ttahoe-run\nNSpid:\t42\n";
+        assert_eq!(parsear_nspid_ultimo(status_plano), Some(42));
+        assert_eq!(parsear_nspid_ultimo(b"Name:\tsin_nspid\n"), None);
     }
 }

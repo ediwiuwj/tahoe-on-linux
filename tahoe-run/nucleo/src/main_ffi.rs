@@ -2400,7 +2400,15 @@ fn proc_snapshot(mut pid: c_int) -> Option<ProcInfoSnap> {
         if n <= 0 {
             return None;
         }
-        let (status, ppid, pgid, start_ticks) = parsear_proc_stat(&b[..n as usize])?;
+        let (status, mut ppid, mut pgid, start_ticks) = parsear_proc_stat(&b[..n as usize])?;
+        if crate::cs_ffi::proc_ns_mismatch() {
+            ppid = crate::cs_ffi::proc_inner_pid(ppid);
+            // Linux x86_64 `SYS_getpgid = 121`
+            let pg = syscall(121, pid as c_long) as c_int;
+            if pg >= 0 {
+                pgid = pg;
+            }
+        }
         let mut hz = sysconf(SC_CLK_TCK);
         if hz <= 0 {
             hz = 100;
@@ -2535,7 +2543,8 @@ unsafe fn proc_listpids(c: *mut Ctx) -> c_long {
         if name.is_empty() || !name.iter().all(|b| b.is_ascii_digit()) {
             return true;
         }
-        let pid = parse_u64_ascii(name) as c_int;
+        let raw_pid = parse_u64_ascii(name) as c_int;
+        let pid = crate::cs_ffi::proc_inner_pid(raw_pid);
         if pid <= 0 {
             return true;
         }

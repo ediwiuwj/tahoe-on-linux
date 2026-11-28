@@ -30,6 +30,29 @@ Se confirmó que Data estaba vacío y que `/private`, `/etc`, `/tmp` y `/var` ap
 
 En el runtime de Colab con RAM ampliada, `tools/extraer-hfs-tar.py --preparar-recovery` procesó el tar oficial de Recovery 26.6.2 en un directorio nuevo. Terminó correctamente y se comprobó desde Linux que `tmp` era un directorio y `etc/hosts` un archivo. El primer intento de comprobar Bash sobre esa nueva extracción perdió la conexión con Colab CLI. El reintento terminó correctamente: la shell sin `launchd` ejecutó `sw_vers` e `id` y comprobó la escritura, lectura y eliminación de un archivo temporal en `/tmp`.
 
+## Revalidación completa 100 % Rust con `launchd` real en Colab (27 de noviembre de 2026)
+
+Se identificó por qué fallaba el arranque previo con `launchd` en Colab:
+
+1. En la VM de Colab (`uid=0`, `CapEff=00000000a82c25fb`, con `CAP_SYS_ADMIN`), **`unshare --pid --fork --mount` y `mount -t tmpfs` sí están permitidos**; únicamente falla `--mount-proc` (`Permission denied`) por las rutas enmascaradas de Docker sobre `/proc`.
+2. Sin `--mount-proc`, `/proc` seguía exponiendo los PID/TID del espacio de nombres exterior mientras `getpid()`/`gettid()` devolvían los internos (`1`, `2`, …), haciendo que `candado::zombi`, `port_ffi::proc_start`, `cs_ffi::proc_dir`, `sysctl_ffi`, `mach_ffi` y `main_ffi` abrieran `/proc/<pid_interno>` inexistente y recolectaran procesos vivos.
+3. Se añadió traducción transparente de PID/TID cuando `readlink("/proc/self") != getpid()` (`tahoe-run/nucleo/src/cs.rs`, `cs_ffi.rs`, `port_ffi.rs` con mapa atómico sin candados en `Shm`, `candado.rs`, `sysctl_ffi.rs`, `mach_ffi.rs`, `main_ffi.rs`, sin cambio ni coste en Linux normal con `--mount-proc`) y respaldo automático `unshare --pid --fork --mount` / `nsenter --mount --pid` en `tools/macos-shell.sh`.
+
+Con el binario 100 % Rust (`SHA-256: 020a9f1abd285af599f4ff7f587f6f4cb920d65cfd6dc446f62645046360b400`, 0 avisos de compilación, log completo en `tools/colab/logs/revalidacion_rust_colab.out`):
+
+- **`cargo test --lib` (`nucleo`):** **157/157 aprobadas**.
+- **Sondas Mach-O (`tools/macos/bin/`):** **5/5 aprobadas** (`machprobe`, `signalprobe`, `signaljumpprobe`, `spawnprobe`, `decmpfs`).
+- **Señales externas y PTY:** `probar-senales-externas.py` **3/3**, `probar-sigint-info.py` **APROBADO**, `probar-shell-pty.py` **4/4 modos aprobados**, `probar-shell.py` **23/24** (solo `trap_cruzado(139)` — bug upstream demostrado en Apple Bash 3.2.57).
+- **Pruebas del anfitrión Rust:** `test/sud` (`intercepciones: 2`) y `test/run_add_arrays` (`1/1` unitaria + Vulkan `llvmpipe` `64/64 correctos`).
+- **`tools/shell_survey.sh` completo (79 órdenes) con `launchd` PID 1 real y `mount_tmpfs` en `/System/Volumes/Data` y `/Volumes` (`DEPURAR=1`, `PLAZO=6`, `LISTO=90`):**
+  - **57 OK, 0 colgadas, 21 con error, 1 señal (`SIGABRT` en `uptime`).**
+  - **Servicios validados en OK:** `launchctl list`, `launchctl print system`, `defaults read -g`, `defaults write com.tahoe.survey k v`, `diskutil list`, `diskutil info /`, `hdiutil info`, `log show --last 1m`, `dscl . -list /Users`, `security list-keychains`, `scutil --get ComputerName`, `caffeinate -t 1`, `codesign -dv /bin/ls`, `spctl --status`, `ioreg -l -w0 -d2`, `pmset -g`, `nvram -p`, `csrutil status`, `installer -help`, `resetpassword -h`.
+  - **Desglose de las 22 no-OK (0 atribuibles al emulador):**
+    - **17 no instaladas en Recovery (`ERR 127`):** `top`, `du`, `file`, `vm_stat`, `memory_pressure`, `system_profiler`, `networksetup`, `dscacheutil`, `gzip`, `zip`, `python3`, `ruby`, `open`, `osascript`, `say`, `softwareupdate`, `startosinstall`.
+    - **3 banderas GNU/Linux incompatibles con BSD (`ERR 1`):** `sed --version`, `xargs --version`, `shutdown -h +60 && shutdown -c`.
+    - **1 biblioteca faltante en la imagen oficial de Recovery (`SEÑAL 6`):** `uptime` (`dyld: Library not loaded: /usr/lib/libsbuf.dylib`).
+    - **1 volumen ausente en Recovery (`ERR 5`):** `bless --info` (sin volumen Preboot APFS).
+
 ## Pendiente
 
-Repetir el inventario con `launchd` en un entorno que permita montar el tmpfs de Recovery antes de clasificar los fallos de servicios. Medir la cobertura contra las herramientas de Recovery, no contra las de macOS completo.
+Ajustar `tools/shell_survey.sh` para separar las 17 utilidades ausentes en Recovery como «no disponibles» y usar sintaxis BSD real en `sed`, `xargs` y `shutdown` (Sección 4 del plan), y revalidar el instalador completo + escritorio cuando se disponga de un entorno con macOS completo y GPU.

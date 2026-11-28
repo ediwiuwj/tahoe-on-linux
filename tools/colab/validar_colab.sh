@@ -47,7 +47,7 @@ tar -C "$REPO" -czf "$TARBALL" \
     --exclude='tahoe-run/bf_pi.h' \
     --exclude='tools/macos/bin' \
     --exclude='tools/macos/obj' \
-    tahoe-run tools/probar-shell.py tools/probar-shell-pty.py tools/probar-senales-externas.py tools/macos test/sud test/run_add_arrays test/add_arrays.vulkan1.2.spv
+    tahoe-run tools/probar-shell.py tools/probar-shell-pty.py tools/probar-senales-externas.py tools/probar-sigint-info.py tools/macos-shell.sh tools/shell_survey.sh tools/mem_guard.sh tools/macos test/sud test/run_add_arrays test/add_arrays.vulkan1.2.spv
 
 SHA=$(sha256sum "$TARBALL" | awk '{print $1}')
 HEAD=$(git -C "$REPO" rev-parse --short HEAD)
@@ -128,10 +128,12 @@ if p.returncode != 0:
     raise SystemExit(p.returncode)
 PYEOF
 
+COLAB_TO="${COLAB_TIMEOUT:-180}"
+COLAB_EXEC_TO=$(( COLAB_TO > 20 ? COLAB_TO - 20 : COLAB_TO ))
 for attempt in 1 2 3 4; do
     OUT_FILE="$SCRATCH/colab_exec_${LABEL}.out"
     rm -f "$OUT_FILE"
-    timeout --kill-after=5 180 colab exec -s "$SESSION" --timeout 160 -f "$SCRATCH/run_remote.py" > "$OUT_FILE" 2>&1 &
+    timeout --kill-after=5 "$COLAB_TO" colab exec -s "$SESSION" --timeout "$COLAB_EXEC_TO" -f "$SCRATCH/run_remote.py" > "$OUT_FILE" 2>&1 &
     CPID=$!
     DROPPED=0
     while kill -0 "$CPID" 2>/dev/null; do

@@ -205,6 +205,7 @@ struct Shm {
     spill_next: AtomicU64,
     execw: [Sexecw; MAXEXECW],
     mer: [Meref; MAXMER],
+    pid_map: [AtomicU64; 4096],
 }
 
 const _: () = {
@@ -691,10 +692,48 @@ pub extern "C" fn ports_cleanup() {
     unsafe { close(dfd) };
 }
 
+/// Registra el mapeo `inner_id -> host_id` en la tabla sin candados de `Shm` (cuando `/proc`
+/// pertenece a un espacio de nombres PID exterior, como en contenedores sin `--mount-proc`).
+pub(crate) fn shm_pid_map_set(inner: i32, host: i32) {
+    if inner <= 0 || host <= 0 {
+        return;
+    }
+    let s = SHM_PTR.load(Ordering::Acquire);
+    if s.is_null() {
+        return;
+    }
+    let idx = (inner as usize) & 4095;
+    let val = ((inner as u64) << 32) | (host as u32 as u64);
+    // SAFETY: `s` apunta a la región `Shm` viva y `pid_map` es un arreglo de `AtomicU64`.
+    unsafe {
+        (*addr_of!((*s).pid_map))[idx].store(val, Ordering::Relaxed);
+    }
+}
+
+/// Consulta el mapeo `inner_id -> host_id` sin candados en `Shm` (`0` si no está en caché).
+pub(crate) fn shm_pid_map_get(inner: i32) -> i32 {
+    if inner <= 0 {
+        return 0;
+    }
+    let s = SHM_PTR.load(Ordering::Acquire);
+    if s.is_null() {
+        return 0;
+    }
+    let idx = (inner as usize) & 4095;
+    // SAFETY: `s` apunta a la región `Shm` viva y `pid_map` es un arreglo de `AtomicU64`.
+    let val = unsafe { (*addr_of!((*s).pid_map))[idx].load(Ordering::Relaxed) };
+    if (val >> 32) as i32 == inner {
+        (val & 0xffff_ffff) as i32
+    } else {
+        0
+    }
+}
+
 /// Marca el proceso actual como hijo tras `fork`: no debe borrar la región compartida al salir.
 #[no_mangle]
 pub extern "C" fn ports_forked_child() {
     IS_CREATOR.store(false, Ordering::Release);
+    crate::cs_ffi::proc_ns_after_fork();
 }
 
 fn shm_init() -> *mut Shm {
@@ -800,6 +839,8 @@ fn ensure_init() -> *mut Shm {
         return SHM_PTR.load(Ordering::Acquire);
     }
     let s = shm_init();
+    SHM_PTR.store(s, Ordering::Release);
+    crate::cs_ffi::proc_ns_after_fork();
     let me = pid_actual();
     let start = proc_start(me);
     // SAFETY: `s` es válido y `lk` es un `AtomicU32` en memoria compartida.
@@ -812,7 +853,6 @@ fn ensure_init() -> *mut Shm {
             .write(Sproc { pid: me, start });
         candado::soltar(&*addr_of!((*s).lk));
     }
-    SHM_PTR.store(s, Ordering::Release);
     INIT_DONE.store(true, Ordering::Release);
     if IS_CREATOR.load(Ordering::Acquire) {
         start_reaper();
@@ -1942,8 +1982,12 @@ pub extern "C" fn port_destroy_receive(name: u32) -> c_int {
 // ---------------------------------------------------------------- recolector de procesos muertos
 
 fn proc_start(pid: i32) -> u64 {
+    let hp = crate::cs_ffi::proc_host_pid(pid);
+    if hp <= 0 {
+        return 0;
+    }
     let mut pbuf = [0u8; 20];
-    let ps = formatear_u64_dec(pid as u64, &mut pbuf);
+    let ps = formatear_u64_dec(hp as u64, &mut pbuf);
     let mut path = [0u8; 64];
     copiar_cstr(&mut path, &[b"/proc/", ps, b"/stat"]);
     // SAFETY: `path` termina en NUL.
@@ -3719,8 +3763,14 @@ unsafe fn kobj_reclaim_locked(s: *mut Shm) -> c_int {
         {
             continue;
         }
+        let hp = crate::cs_ffi::proc_host_pid(k.pid.abs());
+        if hp <= 0 {
+            unsafe { addr_of_mut!((*kp).name).write(0) };
+            freed += 1;
+            continue;
+        }
         let mut db = [0u8; 20];
-        let ps = formatear_u64_dec(k.pid.unsigned_abs() as u64, &mut db);
+        let ps = formatear_u64_dec(hp as u64, &mut db);
         let mut path = [0u8; 48];
         copiar_cstr(&mut path, &[b"/proc/", ps]);
         // SAFETY: `path` termina en NUL.

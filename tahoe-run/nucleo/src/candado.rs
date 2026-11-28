@@ -126,10 +126,14 @@ extern "C" {
     fn close(fd: c_int) -> c_int;
 }
 fn zombi(tid: u32) -> bool {
+    let htid = crate::cs_ffi::proc_host_pid(tid as c_int);
+    if htid <= 0 {
+        return true;
+    }
     let mut ruta = *b"/proc/0000000000/stat\0";
-    // dígitos del tid en su sitio, y el resto de la ruta detrás
+    // dígitos del tid anfitrión en su sitio, y el resto de la ruta detrás
     let mut dig = [0u8; 10];
-    let (mut v, mut k) = (tid, dig.len());
+    let (mut v, mut k) = (htid as u32, dig.len());
     loop {
         k -= 1;
         dig[k] = b'0' + (v % 10) as u8;
@@ -163,6 +167,7 @@ fn zombi(tid: u32) -> bool {
 /// Toma el candado. 0, o EOWNERDEAD si el dueño anterior había muerto con él tomado (el estado que protege puede estar a
 /// medias).
 pub fn tomar(c: &AtomicU32) -> i32 {
+    crate::cs_ffi::proc_ns_register_tid();
     let yo = gettid();
     if c.compare_exchange(0, yo, Ordering::Acquire, Ordering::Relaxed).is_ok() {
         return 0;

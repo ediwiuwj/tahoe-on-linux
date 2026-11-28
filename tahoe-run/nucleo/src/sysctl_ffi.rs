@@ -70,6 +70,7 @@ extern "C" {
     fn readlink(path: *const c_char, buf: *mut c_char, bufsiz: usize) -> isize;
     fn sysconf(name: c_int) -> c_long;
     fn getsid(pid: c_int) -> c_int;
+    fn getpgid(pid: c_int) -> c_int;
     fn getifaddrs(ifap: *mut *mut Ifaddrs) -> c_int;
     fn freeifaddrs(ifa: *mut Ifaddrs);
     fn if_nametoindex(ifname: *const c_char) -> c_uint;
@@ -415,7 +416,19 @@ fn fill_kinfo(pid: c_int) -> Option<[u8; KPROC_SIZE]> {
     escribir_cstr(&mut path, &[d_bytes, b"/stat"]);
     let mut buf = [0u8; 512];
     let n = leer_archivo(path.as_ptr().cast(), &mut buf)?;
-    let info = parsear_proc_stat(&buf[..n])?;
+    let mut info = parsear_proc_stat(&buf[..n])?;
+    if crate::cs_ffi::proc_ns_mismatch() {
+        info.ppid = crate::cs_ffi::proc_inner_pid(info.ppid);
+        // SAFETY: `getpgid` y `getsid` operan sobre el PID del espacio de nombres actual.
+        let pg = unsafe { getpgid(pid) };
+        if pg >= 0 {
+            info.pgrp = pg;
+        }
+        let ss = unsafe { getsid(pid) };
+        if ss >= 0 {
+            info.sess = ss;
+        }
+    }
 
     let mut comm = info.comm_stat;
     let mut av = [0u8; 4096];
@@ -986,9 +999,13 @@ pub unsafe extern "C" fn bsd_sysctl(c: *mut Ctx) -> c_long {
                         let nlen = nsl.iter().position(|&b| b == 0).unwrap_or(nsl.len());
                         let nombre = &nsl[..nlen];
                         pos += reclen;
-                        let Some(pid) = parsear_pid_decimal(nombre) else {
+                        let Some(raw_pid) = parsear_pid_decimal(nombre) else {
                             continue;
                         };
+                        let pid = crate::cs_ffi::proc_inner_pid(raw_pid);
+                        if pid <= 0 {
+                            continue;
+                        }
                         if !all.reservar(used + KPROC_SIZE, KPROC_MAX) {
                             // SAFETY: cierra el descriptor de `/proc` antes de salir por falta de memoria.
                             unsafe { close(dfd) };
@@ -1056,8 +1073,11 @@ pub unsafe extern "C" fn bsd_sysctl(c: *mut Ctx) -> c_long {
 
         let mut ed = [0u8; 128];
         if proc_dir_bytes(pid, &mut ed).is_none() {
-            let mut nb = [0u8; 16];
-            escribir_cstr(&mut ed, &[b"/proc/", fmt_usize(pid.max(0) as usize, &mut nb)]);
+            let hp = crate::cs_ffi::proc_host_pid(pid);
+            if hp > 0 {
+                let mut nb = [0u8; 16];
+                escribir_cstr(&mut ed, &[b"/proc/", fmt_usize(hp as usize, &mut nb)]);
+            }
         }
         let ed_b = cstr_bytes(&ed);
         let mut ep = [0u8; 160];
@@ -1102,9 +1122,13 @@ pub unsafe extern "C" fn bsd_sysctl(c: *mut Ctx) -> c_long {
         if mib[2] < 0 {
             return -D_ESRCH;
         }
+        let hp = crate::cs_ffi::proc_host_pid(mib[2]);
+        if hp <= 0 {
+            return -D_ESRCH;
+        }
         let mut pp = [0u8; 32];
         let mut nb = [0u8; 16];
-        escribir_cstr(&mut pp, &[b"/proc/", fmt_usize(mib[2] as usize, &mut nb)]);
+        escribir_cstr(&mut pp, &[b"/proc/", fmt_usize(hp as usize, &mut nb)]);
         // SAFETY: `pp` es una ruta NUL-terminada válida; `F_OK == 0`.
         if unsafe { access(pp.as_ptr().cast(), 0) } != 0 {
             return -D_ESRCH;

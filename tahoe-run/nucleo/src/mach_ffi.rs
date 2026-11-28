@@ -1085,13 +1085,17 @@ fn mig_processor_set_tasks(req: &MachHdr, r: &mut [u8]) -> usize {
     let mut t = [0u32; 1024];
     let mut cnt = 0usize;
     let me = pid_actual();
-    for_each_numeric_dir(c"/proc".as_ptr(), |pid| {
+    for_each_numeric_dir(c"/proc".as_ptr(), |raw_pid| {
         if cnt >= 1024 {
+            return;
+        }
+        let pid = crate::cs_ffi::proc_inner_pid(raw_pid);
+        if pid <= 0 {
             return;
         }
         let mut pb = [0u8; 24];
         let mut sp = [0u8; 64];
-        copiar_cstr(&mut sp, &[b"/proc/", fmt_u64_dec(pid as u64, &mut pb), b"/stat"]);
+        copiar_cstr(&mut sp, &[b"/proc/", fmt_u64_dec(raw_pid as u64, &mut pb), b"/stat"]);
         let Some((st, _, _)) = stat_fields_path(sp.as_ptr().cast()) else { return };
         if st == b'Z' || st == b'X' {
             return;
@@ -1243,9 +1247,13 @@ fn mig_task_info(req: &MachHdr, m: &[u8], r: &mut [u8]) -> usize {
         if unsafe { proc_dir(kpid, d.as_mut_ptr().cast(), d.len()) } != 0 {
             return reply_begin(r, req, KERN_FAILURE);
         }
+        let hp = crate::cs_ffi::proc_host_pid(kpid);
+        if hp <= 0 {
+            return reply_begin(r, req, KERN_FAILURE);
+        }
         let mut pb = [0u8; 24];
         let mut p = [0u8; 160];
-        copiar_cstr(&mut p, &[b"/proc/", fmt_u64_dec(kpid as u64, &mut pb), b"/stat"]);
+        copiar_cstr(&mut p, &[b"/proc/", fmt_u64_dec(hp as u64, &mut pb), b"/stat"]);
         let Some((_, f, cnt)) = stat_fields_path(p.as_ptr().cast()) else {
             return reply_begin(r, req, KERN_FAILURE);
         };
@@ -2054,9 +2062,11 @@ unsafe extern "C" fn mach_msg2(c: *mut Ctx) -> c_long {
                 let other = !self_th && unsafe { kobj_lookup(h.remote, &mut kt, &mut tid) != 0 } && kt == KO_THREAD;
                 let mut failed = false;
                 if other && (flavor == 3 || flavor == 10) {
+                    let htid = crate::cs_ffi::proc_host_pid(tid);
                     let mut tb = [0u8; 24];
                     let mut p = [0u8; 48];
-                    copiar_cstr(&mut p, &[b"/proc/", fmt_u64_dec(tid as u64, &mut tb), b"/stat"]);
+                    copiar_cstr(&mut p, &[b"/proc/", fmt_u64_dec(htid.max(0) as u64, &mut tb), b"/stat"]);
+                    if htid > 0 {
                     if let Some((st, f, fc)) = stat_fields_path(p.as_ptr().cast()) {
                         if fc < 17 {
                             failed = true;
@@ -2079,6 +2089,9 @@ unsafe extern "C" fn mach_msg2(c: *mut Ctx) -> c_long {
                             info[2] = pr;
                             outc = 5;
                         }
+                    } else {
+                        failed = true;
+                    }
                     } else {
                         failed = true;
                     }
@@ -2135,23 +2148,30 @@ unsafe extern "C" fn mach_msg2(c: *mut Ctx) -> c_long {
             if !valid_other {
                 reply_begin(rep, &h, KERN_NOT_SUPPORTED)
             } else {
+                let hp = crate::cs_ffi::proc_host_pid(kpid);
+                if hp <= 0 {
+                    reply_begin(rep, &h, KERN_FAILURE)
+                } else {
                 let mut th = [0u32; 1024];
                 let mut cnt = 0usize;
                 let mut pb = [0u8; 24];
                 let mut tp = [0u8; 48];
-                copiar_cstr(&mut tp, &[b"/proc/", fmt_u64_dec(kpid as u64, &mut pb), b"/task"]);
-                for_each_numeric_dir(tp.as_ptr().cast(), |tid| {
+                copiar_cstr(&mut tp, &[b"/proc/", fmt_u64_dec(hp as u64, &mut pb), b"/task"]);
+                for_each_numeric_dir(tp.as_ptr().cast(), |raw_tid| {
                     if cnt >= 1024 {
                         return;
                     }
                     let mut tb = [0u8; 24];
                     let mut sp = [0u8; 96];
-                    copiar_cstr(&mut sp, &[cstr_bytes(&tp), b"/", fmt_u64_dec(tid as u64, &mut tb), b"/stat"]);
+                    copiar_cstr(&mut sp, &[cstr_bytes(&tp), b"/", fmt_u64_dec(raw_tid as u64, &mut tb), b"/stat"]);
                     if let Some((st, _, _)) = stat_fields_path(sp.as_ptr().cast()) {
                         if st != b'Z' && st != b'X' {
-                            // SAFETY: crea kobject `KO_THREAD`.
-                            th[cnt] = unsafe { kobj_make(KO_THREAD, tid) };
-                            cnt += 1;
+                            let it = crate::cs_ffi::proc_inner_tid_of(hp, raw_tid);
+                            if it > 0 {
+                                // SAFETY: crea kobject `KO_THREAD`.
+                                th[cnt] = unsafe { kobj_make(KO_THREAD, it) };
+                                cnt += 1;
+                            }
                         }
                     }
                 });
@@ -2159,6 +2179,7 @@ unsafe extern "C" fn mach_msg2(c: *mut Ctx) -> c_long {
                     reply_begin(rep, &h, KERN_FAILURE)
                 } else {
                     reply_ool(rep, &h, Some(&th[..cnt]), None, cnt as u32, None)
+                }
                 }
             }
         }

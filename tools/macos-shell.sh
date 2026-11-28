@@ -134,12 +134,24 @@ start_gpu_server() {
 	rm -f "$TAHOE_GPU_SOCK"
 	"$srv" servir "$TAHOE_GPU_SOCK" < /dev/null >> "$LOG.gpu" 2>&1 & GPU_SRV=$!
 }
+# Elegir cómo aislar el espacio de PID/montaje: en Linux normal se usa userns + --mount-proc;
+# en contenedores con `/proc` enmascarado (p. ej. Colab) `--mount-proc` da EPERM pero
+# `unshare --pid --fork --mount` (con CAP_SYS_ADMIN) sí permite PID 1 y `mount_tmpfs`.
+UNSHARE_ARGS=(--pid --fork --user --map-root-user --mount-proc)
+NSENTER_ARGS=(--user --mount --pid --preserve-credentials)
+if ! unshare "${UNSHARE_ARGS[@]}" true 2>/dev/null; then
+	if unshare --pid --fork --mount true 2>/dev/null; then
+		UNSHARE_ARGS=(--pid --fork --mount)
+		NSENTER_ARGS=(--mount --pid)
+	fi
+fi
+
 if [ -z "$L" ]; then
 	start_gpu_server
 	rm -f /dev/shm/tahoe-guard-stop
 	"$TOOLS/mem_guard.sh" & GUARD=$!
 	setsid env -i "${MACOS_ENV[@]}" TAHOE_FD2LOG=1 \
-		unshare --pid --fork --user --map-root-user --mount-proc \
+		unshare "${UNSHARE_ARGS[@]}" \
 		nice -n "${TAHOE_NICE:-0}" "$RUN" "$DYLD_CACHE" "$ROOT/usr/lib/dyld" "$ROOT/sbin/launchd" \
 		< /dev/null > /dev/null 2>&1 &
 	U=$! STARTED=1
@@ -168,6 +180,6 @@ fi
 T=$(ls /proc/$L/task | grep -vx "$L" | head -1)       # un hilo vivo: con el principal terminado, /proc/<pid>/ns no se abre
 # TAHOE_TRACE_SHELL=1: traza completa de las llamadas al sistema solo de la shell y de lo que lance (no de todo el arranque)
 TRACE_ENV=(); [ -n "$TAHOE_TRACE_SHELL" ] && TRACE_ENV=(TAHOE_TRACE=1)
-nsenter --target "${T:-$L}" --user --mount --pid --preserve-credentials -- \
+nsenter --target "${T:-$L}" "${NSENTER_ARGS[@]}" -- \
 	env -i "${MACOS_ENV[@]}" "${TRACE_ENV[@]}" TAHOE_PORTS="$REGION" TAHOE_PORTS_OWNER="${REGION#/dev/shm/tahoe-ports-}" \
 	"$RUN" "${SHELL_ARGS[@]}"

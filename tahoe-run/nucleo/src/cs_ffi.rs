@@ -5,13 +5,16 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use core::ffi::{c_char, c_int, c_long, c_void};
+use core::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use core::{ptr, slice};
 
 use super::cs::{
     CS_WHOLE, buscar_lc_code_signature, buscar_lc_uuid, cd_hash20, cs_cadena_cd, cs_cd_rank,
     cs_status_flags, es_plataforma_apple, estado_proc_stat, extraer_arg3_cmdline,
-    extraer_blob_superblob, fat_x86_64_offset, macho64_cabecera,
+    extraer_blob_superblob, fat_x86_64_offset, macho64_cabecera, parsear_nspid_ultimo,
+    parsear_pid_decimal, parsear_thread_self_tid,
 };
+use super::port_ffi::{shm_pid_map_get, shm_pid_map_set};
 use super::runtime_ffi::{
     Ctx, D_EFAULT, D_EINVAL, D_ENOENT, D_ENOMEM, D_ERANGE, D_ESRCH, escribir_invitado,
     escribir_u32, escribir_u64, getpid, logf_, reg_bsd,
@@ -19,16 +22,334 @@ use super::runtime_ffi::{
 
 const O_RDONLY_CLOEXEC: c_int = 0x80000;
 const O_RDONLY_DIR_CLOEXEC: c_int = 0x90000; // O_RDONLY | O_DIRECTORY (0200000 = 0x10000) | O_CLOEXEC (0x80000)
+const SYS_STAT: c_long = 4;
+const SYS_KILL: c_long = 62;
+const SYS_GETTID: c_long = 186;
 const SYS_GETDENTS64: c_long = 217;
+const LINUX_ESRCH: c_int = 3;
 
 extern "C" {
     fn open(path: *const c_char, oflag: c_int, ...) -> c_int;
     fn read(fd: c_int, buf: *mut u8, n: usize) -> isize;
     fn pread(fd: c_int, buf: *mut c_void, count: usize, offset: i64) -> isize;
+    fn readlink(path: *const c_char, buf: *mut c_char, bufsiz: usize) -> isize;
     fn close(fd: c_int) -> c_int;
     fn malloc(size: usize) -> *mut c_void;
     fn free(p: *mut c_void);
     fn syscall(n: c_long, ...) -> c_long;
+    fn __errno_location() -> *mut c_int;
+}
+
+static NS_SELF_INNER: AtomicI32 = AtomicI32::new(0);
+static NS_SELF_HOST: AtomicI32 = AtomicI32::new(0);
+static NS_PIDNS_INO: AtomicU64 = AtomicU64::new(0);
+
+fn stat_ino(path: *const c_char) -> u64 {
+    let mut st = [0u8; 144];
+    // SAFETY: `path` termina en NUL y `st` tiene el tamaño de `struct stat` x86_64 (144 bytes).
+    if unsafe { syscall(SYS_STAT, path, st.as_mut_ptr()) } != 0 {
+        return 0;
+    }
+    u64::from_ne_bytes([st[8], st[9], st[10], st[11], st[12], st[13], st[14], st[15]])
+}
+
+fn read_self_host_pid() -> c_int {
+    let mut b = [0u8; 32];
+    // SAFETY: `/proc/self` es literal NUL-terminado y `b` tiene 32 bytes.
+    let n = unsafe { readlink(c"/proc/self".as_ptr(), b.as_mut_ptr().cast(), b.len()) };
+    if n <= 0 {
+        return 0;
+    }
+    parsear_pid_decimal(&b[..n as usize]).unwrap_or(0)
+}
+
+fn read_self_host_tid() -> c_int {
+    let mut b = [0u8; 64];
+    // SAFETY: `/proc/thread-self` es literal NUL-terminado y `b` tiene 64 bytes.
+    let n = unsafe { readlink(c"/proc/thread-self".as_ptr(), b.as_mut_ptr().cast(), b.len()) };
+    if n <= 0 {
+        return 0;
+    }
+    parsear_thread_self_tid(&b[..n as usize]).unwrap_or(0)
+}
+
+fn ensure_proc_ns() -> (c_int, c_int) {
+    // SAFETY: `getpid` no tiene precondiciones.
+    let me = unsafe { getpid() };
+    let cached_in = NS_SELF_INNER.load(Ordering::Acquire);
+    if cached_in == me && me > 0 {
+        return (me, NS_SELF_HOST.load(Ordering::Relaxed));
+    }
+    let host = read_self_host_pid();
+    let ino = stat_ino(c"/proc/self/ns/pid".as_ptr());
+    NS_PIDNS_INO.store(ino, Ordering::Relaxed);
+    NS_SELF_HOST.store(host, Ordering::Relaxed);
+    NS_SELF_INNER.store(me, Ordering::Release);
+    if host > 0 && host != me {
+        shm_pid_map_set(me, host);
+        // SAFETY: `SYS_GETTID` no recibe punteros y nunca falla.
+        let tid = unsafe { syscall(SYS_GETTID) as c_int };
+        let htid = read_self_host_tid();
+        if tid > 0 && htid > 0 {
+            shm_pid_map_set(tid, htid);
+        }
+    }
+    (me, host)
+}
+
+/// Refresca la caché del espacio de nombres PID tras `fork` o al iniciar `Shm`.
+pub(crate) fn proc_ns_after_fork() {
+    NS_SELF_INNER.store(0, Ordering::Release);
+    let _ = ensure_proc_ns();
+}
+
+/// Indica si `/proc` pertenece a un espacio de nombres PID distinto del actual (p. ej. un
+/// contenedor que bloquea `--mount-proc` como Google Colab).
+pub(crate) fn proc_ns_mismatch() -> bool {
+    let (me, host) = ensure_proc_ns();
+    host > 0 && host != me
+}
+
+/// Registra el TID actual (`inner_tid -> host_tid`) en `Shm.pid_map` si hay desajuste en `/proc`.
+pub(crate) fn proc_ns_register_tid() {
+    if !proc_ns_mismatch() {
+        return;
+    }
+    // SAFETY: `SYS_GETTID` no recibe punteros y nunca falla.
+    let tid = unsafe { syscall(SYS_GETTID) as c_int };
+    if tid <= 0 || shm_pid_map_get(tid) > 0 {
+        return;
+    }
+    let htid = read_self_host_tid();
+    if htid > 0 {
+        shm_pid_map_set(tid, htid);
+    }
+}
+
+fn leer_nspid_de_status(path: *const c_char) -> Option<c_int> {
+    // SAFETY: `path` termina en NUL.
+    let fd = unsafe { open(path, O_RDONLY_CLOEXEC) };
+    if fd < 0 {
+        return None;
+    }
+    let mut b = [0u8; 2048];
+    // SAFETY: `b` es escribible con 2048 bytes.
+    let n = unsafe { read(fd, b.as_mut_ptr(), b.len()) };
+    // SAFETY: cierra `fd`.
+    unsafe { close(fd) };
+    if n <= 0 {
+        return None;
+    }
+    parsear_nspid_ultimo(&b[..n as usize])
+}
+
+fn validar_host_para_inner(hp: c_int, inner_id: c_int) -> bool {
+    if hp <= 0 {
+        return false;
+    }
+    let mut num = [0u8; 16];
+    let hs = fmt_i32(hp, &mut num);
+    let mut sp = [0u8; 64];
+    let _ = escribir_cstr(&mut sp, &[b"/proc/", hs, b"/status"]);
+    leer_nspid_de_status(sp.as_ptr().cast()) == Some(inner_id)
+}
+
+/// Traduce un PID/TID del espacio de nombres actual al identificador visible en `/proc`.
+/// En Linux normal (con `--mount-proc` o sin espacio de nombres PID) devuelve `inner_id` sin coste.
+pub(crate) fn proc_host_pid(inner_id: c_int) -> c_int {
+    let (me, self_host) = ensure_proc_ns();
+    let target = if inner_id <= 0 { me } else { inner_id };
+    if self_host <= 0 || self_host == me {
+        return target;
+    }
+    if target == me {
+        return self_host;
+    }
+    // SAFETY: señal 0 solo consulta existencia en nuestro espacio de nombres PID.
+    let kr = unsafe { syscall(SYS_KILL, target, 0) };
+    if kr != 0 {
+        // SAFETY: `__errno_location` devuelve un puntero válido por hilo.
+        if unsafe { *__errno_location() } == LINUX_ESRCH {
+            return 0;
+        }
+    }
+    let cached = shm_pid_map_get(target);
+    if cached > 0 && validar_host_para_inner(cached, target) {
+        return cached;
+    }
+
+    // Respaldo: escanear `/proc` filtrando por el inodo `ns/pid` de nuestro espacio de nombres.
+    let self_ino = NS_PIDNS_INO.load(Ordering::Relaxed);
+    // SAFETY: ruta literal NUL-terminada.
+    let dfd = unsafe { open(c"/proc".as_ptr(), O_RDONLY_DIR_CLOEXEC) };
+    if dfd < 0 {
+        return 0;
+    }
+    let mut dbuf = [0u8; 4096];
+    let mut encontrados_ns = [0i32; 512];
+    let mut n_ns = 0usize;
+    let mut resultado = 0;
+    loop {
+        // SAFETY: `SYS_GETDENTS64` escribe en `dbuf`.
+        let got = unsafe { syscall(SYS_GETDENTS64, dfd, dbuf.as_mut_ptr(), dbuf.len()) };
+        if got <= 0 {
+            break;
+        }
+        let mut pos = 0usize;
+        let total = got as usize;
+        while pos + 19 <= total {
+            let reclen = u16::from_ne_bytes([dbuf[pos + 16], dbuf[pos + 17]]) as usize;
+            if reclen < 19 || pos + reclen > total {
+                break;
+            }
+            let nsl = &dbuf[pos + 19..pos + reclen];
+            let nlen = nsl.iter().position(|&b| b == 0).unwrap_or(nsl.len());
+            let nombre = &nsl[..nlen];
+            pos += reclen;
+            let Some(hp) = parsear_pid_decimal(nombre) else {
+                continue;
+            };
+            if self_ino != 0 {
+                let mut nsp = [0u8; 64];
+                let _ = escribir_cstr(&mut nsp, &[b"/proc/", nombre, b"/ns/pid"]);
+                if stat_ino(nsp.as_ptr().cast()) != self_ino {
+                    continue;
+                }
+            }
+            if n_ns < encontrados_ns.len() {
+                encontrados_ns[n_ns] = hp;
+                n_ns += 1;
+            }
+            let mut sp = [0u8; 64];
+            let _ = escribir_cstr(&mut sp, &[b"/proc/", nombre, b"/status"]);
+            if let Some(ip) = leer_nspid_de_status(sp.as_ptr().cast()) {
+                shm_pid_map_set(ip, hp);
+                if ip == target {
+                    resultado = hp;
+                    break;
+                }
+            }
+        }
+        if resultado != 0 {
+            break;
+        }
+    }
+    // SAFETY: cierra `dfd`.
+    unsafe { close(dfd) };
+    if resultado != 0 {
+        return resultado;
+    }
+
+    // Si `target` es un hilo (TID no líder), buscar solo dentro de los procesos de nuestro `ns/pid`.
+    for &hp in &encontrados_ns[..n_ns] {
+        let mut num = [0u8; 16];
+        let hs = fmt_i32(hp, &mut num);
+        let mut tdir = [0u8; 64];
+        let tdir_len = escribir_cstr(&mut tdir, &[b"/proc/", hs, b"/task"]);
+        // SAFETY: `tdir` termina en NUL.
+        let tfd = unsafe { open(tdir.as_ptr().cast(), O_RDONLY_DIR_CLOEXEC) };
+        if tfd < 0 {
+            continue;
+        }
+        let mut tbuf = [0u8; 4096];
+        loop {
+            // SAFETY: `SYS_GETDENTS64` escribe en `tbuf`.
+            let got = unsafe { syscall(SYS_GETDENTS64, tfd, tbuf.as_mut_ptr(), tbuf.len()) };
+            if got <= 0 {
+                break;
+            }
+            let mut pos = 0usize;
+            let total = got as usize;
+            while pos + 19 <= total {
+                let reclen = u16::from_ne_bytes([tbuf[pos + 16], tbuf[pos + 17]]) as usize;
+                if reclen < 19 || pos + reclen > total {
+                    break;
+                }
+                let nsl = &tbuf[pos + 19..pos + reclen];
+                let nlen = nsl.iter().position(|&b| b == 0).unwrap_or(nsl.len());
+                let nombre = &nsl[..nlen];
+                pos += reclen;
+                let Some(ht) = parsear_pid_decimal(nombre) else {
+                    continue;
+                };
+                if ht == hp {
+                    continue;
+                }
+                let mut sp = [0u8; 96];
+                let _ = escribir_cstr(&mut sp, &[&tdir[..tdir_len], b"/", nombre, b"/status"]);
+                if let Some(it) = leer_nspid_de_status(sp.as_ptr().cast()) {
+                    shm_pid_map_set(it, ht);
+                    if it == target {
+                        resultado = ht;
+                        break;
+                    }
+                }
+            }
+            if resultado != 0 {
+                break;
+            }
+        }
+        // SAFETY: cierra `tfd`.
+        unsafe { close(tfd) };
+        if resultado != 0 {
+            return resultado;
+        }
+    }
+    0
+}
+
+/// Dado un PID anfitrión enumerado en `/proc`, devuelve su PID en nuestro espacio de nombres
+/// (`0` si pertenece a otro espacio de nombres). Sin coste cuando `/proc` coincide con nuestro NS.
+pub(crate) fn proc_inner_pid(host_pid: c_int) -> c_int {
+    if host_pid <= 0 {
+        return 0;
+    }
+    let (me, self_host) = ensure_proc_ns();
+    if self_host <= 0 || self_host == me {
+        return host_pid;
+    }
+    if host_pid == self_host {
+        return me;
+    }
+    let mut num = [0u8; 16];
+    let hs = fmt_i32(host_pid, &mut num);
+    let self_ino = NS_PIDNS_INO.load(Ordering::Relaxed);
+    if self_ino != 0 {
+        let mut nsp = [0u8; 64];
+        let _ = escribir_cstr(&mut nsp, &[b"/proc/", hs, b"/ns/pid"]);
+        if stat_ino(nsp.as_ptr().cast()) != self_ino {
+            return 0;
+        }
+    }
+    let mut sp = [0u8; 64];
+    let _ = escribir_cstr(&mut sp, &[b"/proc/", hs, b"/status"]);
+    let Some(ip) = leer_nspid_de_status(sp.as_ptr().cast()) else {
+        return 0;
+    };
+    shm_pid_map_set(ip, host_pid);
+    ip
+}
+
+/// Traduce un TID anfitrión dentro de `/proc/<host_tgid>/task/<host_tid>` al TID interno.
+pub(crate) fn proc_inner_tid_of(host_tgid: c_int, host_tid: c_int) -> c_int {
+    if host_tid <= 0 {
+        return 0;
+    }
+    if !proc_ns_mismatch() {
+        return host_tid;
+    }
+    let mut b1 = [0u8; 16];
+    let mut b2 = [0u8; 16];
+    let mut sp = [0u8; 96];
+    let _ = escribir_cstr(
+        &mut sp,
+        &[b"/proc/", fmt_i32(host_tgid, &mut b1), b"/task/", fmt_i32(host_tid, &mut b2), b"/status"],
+    );
+    let Some(it) = leer_nspid_de_status(sp.as_ptr().cast()) else {
+        return 0;
+    };
+    shm_pid_map_set(it, host_tid);
+    it
 }
 
 /// Búfer dinámico propio con liberación automática en `Drop`.
@@ -122,10 +443,12 @@ fn proc_state(dir: &[u8]) -> u8 {
 }
 
 fn proc_dir_bytes(pid_in: c_int, out: &mut [u8]) -> Option<usize> {
-    // SAFETY: `getpid` no tiene precondiciones.
-    let pid = if pid_in <= 0 { unsafe { getpid() } } else { pid_in };
+    let host = proc_host_pid(pid_in);
+    if host <= 0 {
+        return None;
+    }
     let mut num = [0u8; 16];
-    let pid_str = fmt_i32(pid, &mut num);
+    let pid_str = fmt_i32(host, &mut num);
     let n = escribir_cstr(out, &[b"/proc/", pid_str]);
     let st = proc_state(&out[..n]);
     if st == 0 {
