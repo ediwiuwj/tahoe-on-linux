@@ -17,7 +17,7 @@ use super::archivos::{
 use super::candado::{Timespec, soltar, tomar};
 use super::errno::a_darwin;
 use super::fs::{
-    A_CMN_FULLPATH, A_CMN_PAROBJID, AttrObjetoMeta, AttrVolumenMeta, EMU_DISK_MAJOR, EMU_DISKS,
+    A_CMN_FULLPATH, A_CMN_PARENTID, A_CMN_PAROBJID, AttrObjetoMeta, AttrVolumenMeta, EMU_DISK_MAJOR, EMU_DISKS,
     FID_N, FirmlinkTabla, KNOWN_BULK_COMMON, KNOWN_BULK_FILE, KNOWN_VOL_ATTRS, KNOWN_VOL_COMMON,
     LINUX_DISK_MINOR, LINUX_MOUNT_GUEST, LinuxRootMode, METAL_GUEST, MNT_DONTBROWSE, MNT_DOVOLFS,
     MNT_JOURNALED, MNT_LOCAL, MNT_MULTILABEL, MNT_NODEV, MNT_NOSUID, MNT_RDONLY, MNT_ROOTFS,
@@ -2922,12 +2922,39 @@ fn getattrlist_sobre_ruta(p: &[u8], al_addr: u64, dst: u64, dst_size: u64, opts:
         };
         fid_note(st.st_ino, gp_b);
         let is_mp = (st.st_mode & S_IFMT) == S_IFDIR && es_punto_montaje_guest(gp_b);
+        let mut par_ino = 1u64;
+        if (common & (A_CMN_PAROBJID | A_CMN_PARENTID)) != 0 {
+            if gp_b == b"/" || is_mp {
+                par_ino = 1;
+            } else {
+                let mut trimmed = rp_raw;
+                while trimmed.len() > 1 && trimmed.ends_with(b"/") {
+                    trimmed = &trimmed[..trimmed.len() - 1];
+                }
+                let par_slice = match trimmed.iter().rposition(|&ch| ch == b'/') {
+                    Some(0) => b"/".as_slice(),
+                    Some(pos) => &trimmed[..pos],
+                    None => b".".as_slice(),
+                };
+                let mut par_c = [0u8; 4300];
+                escribir_cstr(&mut par_c, &[par_slice]);
+                let mut ps = linux_stat_zero();
+                if sys_stat(par_c.as_ptr().cast(), &mut ps) == 0 {
+                    par_ino = ps.st_ino;
+                    let mut par_gp = [0u8; 4096];
+                    host_a_guest(par_slice, &mut par_gp);
+                    fl_canon_in_place(&mut par_gp);
+                    fid_note(par_ino, cstr_bytes(&par_gp));
+                }
+            }
+        }
         // SAFETY: `geteuid` no recibe punteros.
         let euid_h = unsafe { geteuid() };
         let meta = AttrObjetoMeta {
             guest_dev: guest_dev(st.st_dev),
             mode: st.st_mode,
             ino: st.st_ino,
+            par_ino,
             nlink: st.st_nlink,
             uid_guest: guest_uid(st.st_uid),
             gid_guest: guest_gid(st.st_gid),
@@ -3147,6 +3174,27 @@ unsafe extern "C" fn bsd_getattrlistbulk(c: *mut Ctx) -> c_long {
     let mut count: c_long = 0;
     // SAFETY: `geteuid` no recibe punteros.
     let euid_h = unsafe { geteuid() };
+    let pack_inval = (a[4] & 8) != 0;
+    let mut dir_st = linux_stat_zero();
+    let dir_ino = if sys_fstat(fd, &mut dir_st) == 0 { dir_st.st_ino } else { 1 };
+    let mut dir_guest = [0u8; 4096];
+    let mut dir_guest_len = 0usize;
+    {
+        let mut lp = [0u8; 64];
+        let mut nb = [0u8; 16];
+        escribir_cstr(&mut lp, &[b"/proc/self/fd/", fmt_i32(fd, &mut nb)]);
+        let mut hd = [0u8; 4096];
+        // SAFETY: `lp` termina en NUL y `hd` es escribible.
+        let hl = unsafe { readlink(lp.as_ptr().cast(), hd.as_mut_ptr().cast(), hd.len() - 1) };
+        if hl > 0 {
+            host_a_guest(&hd[..hl as usize], &mut dir_guest);
+            fl_canon_in_place(&mut dir_guest);
+            dir_guest_len = cstr_bytes(&dir_guest).len();
+            if dir_guest_len > 0 {
+                fid_note(dir_ino, &dir_guest[..dir_guest_len]);
+            }
+        }
+    }
 
     let is_volumes = (0..4096).contains(&fd) && dfd_es_volumes(fd);
     let mut saw_linux = false;
@@ -3165,10 +3213,12 @@ unsafe extern "C" fn bsd_getattrlistbulk(c: *mut Ctx) -> c_long {
                 let mut s = linux_stat_zero();
                 if sys_stat(c"/".as_ptr(), &mut s) == 0 {
                     s.st_dev = LINUX_VOL_MARK;
+                    fid_note(s.st_ino, LINUX_MOUNT_GUEST);
                     let meta = AttrObjetoMeta {
                         guest_dev: guest_dev(s.st_dev),
                         mode: s.st_mode,
                         ino: s.st_ino,
+                        par_ino: 1,
                         nlink: s.st_nlink,
                         uid_guest: guest_uid(s.st_uid),
                         gid_guest: guest_gid(s.st_gid),
@@ -3187,7 +3237,7 @@ unsafe extern "C" fn bsd_getattrlistbulk(c: *mut Ctx) -> c_long {
                         is_mountpoint: true,
                     };
                     let mut ebuf = [0u8; 2048];
-                    let en = pack_entry(&mut ebuf, common, dir, file, cmnext, &meta, true);
+                    let en = pack_entry(&mut ebuf, common, dir, file, cmnext, &meta, pack_inval);
                     if used + en <= gsize {
                         out.as_mut_slice()[used..used + en].copy_from_slice(&ebuf[..en]);
                         used += en;
@@ -3245,10 +3295,21 @@ unsafe extern "C" fn bsd_getattrlistbulk(c: *mut Ctx) -> c_long {
                 }
             }
             vol_fix(&mut s, fd, name_c.as_ptr().cast(), AT_SYMLINK_NOFOLLOW);
+            if dir_guest_len > 0 {
+                let mut cg = [0u8; 4300];
+                let dgb = &dir_guest[..dir_guest_len];
+                let cgl = if dgb == b"/" {
+                    escribir_cstr(&mut cg, &[b"/", name])
+                } else {
+                    escribir_cstr(&mut cg, &[dgb, b"/", name])
+                };
+                fid_note(s.st_ino, &cg[..cgl]);
+            }
             let meta = AttrObjetoMeta {
                 guest_dev: guest_dev(s.st_dev),
                 mode: s.st_mode,
                 ino: s.st_ino,
+                par_ino: dir_ino,
                 nlink: s.st_nlink,
                 uid_guest: guest_uid(s.st_uid),
                 gid_guest: guest_gid(s.st_gid),
@@ -3267,7 +3328,7 @@ unsafe extern "C" fn bsd_getattrlistbulk(c: *mut Ctx) -> c_long {
                 is_mountpoint: false,
             };
             let mut ebuf = [0u8; 2048];
-            let en = pack_entry(&mut ebuf, common, dir, file, cmnext, &meta, true);
+            let en = pack_entry(&mut ebuf, common, dir, file, cmnext, &meta, pack_inval);
             if used + en > gsize {
                 // SAFETY: rebobina el directorio a la entrada que no cupo.
                 unsafe { lseek(fd, prev, 0) };

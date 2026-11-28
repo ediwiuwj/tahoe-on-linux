@@ -115,14 +115,14 @@ for i in $(seq 1 "$REPS"); do
 	n_sig=$(grep -c '^SEÑAL' "$O/recorrido$i.txt" || true)
 	echo "recorrido $i: OK=$n_ok NO_DISP=$n_nd ERR=$n_err COLGADA=$n_col SEÑAL=$n_sig"
 	if [ "$MODO" = "completo" ]; then
-		# En macOS completo sin Xcode CLT ni componentes OSA, python3/open -h/osascript devuelven ERR 1 esperado.
-		err_inesp=$(grep '^ERR ' "$O/recorrido$i.txt" | grep -Ev 'python3 -c|open -h|osascript -e' | wc -l || true)
-		if [ "$n_ok" -lt 68 ] || [ "$err_inesp" -gt 0 ] || [ "$n_sig" -gt 0 ]; then
+		# En macOS completo sin Xcode CLT, solo python3 y open -h (búsqueda de cabeceras SDK) devuelven ERR 1 esperado.
+		err_inesp=$(grep '^ERR ' "$O/recorrido$i.txt" | grep -Ev 'python3 -c|open -h' | wc -l || true)
+		if [ "$n_ok" -lt 74 ] || [ "$err_inesp" -gt 0 ] || [ "$n_col" -gt 1 ] || [ "$n_sig" -gt 0 ]; then
 			echo "  [FALLO] recorrido $i fuera de umbral (err_inesperados=$err_inesp)"
 			grep -E '^(ERR |COLGADA|SEÑAL)' "$O/recorrido$i.txt" | head -n 10
 			FALLOS=$((FALLOS + 1))
 		elif [ "$n_col" -gt 0 ]; then
-			echo "  [AVISO] recorrido $i tuvo $n_col orden(es) colgadas bajo carga de arranque:"
+			echo "  [AVISO] recorrido $i tuvo $n_col orden(es) lentas bajo carga de arranque:"
 			grep '^COLGADA' "$O/recorrido$i.txt" | head -n 10
 		fi
 	else

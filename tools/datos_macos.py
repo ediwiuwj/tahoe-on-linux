@@ -61,6 +61,17 @@ def main():
         os.makedirs(os.path.dirname(s), exist_ok=True)
         os.symlink(os.path.relpath(d, os.path.dirname(s)), s)
         n += 1
+    # Propietario de /private/var/db/analyticsd (_analyticsd 263:263): sin él, analyticsd queda en
+    # bucle esperando su carpeta Home y bloquea clientes de com.apple.analyticsd.messagetracer (p. ej. ruby).
+    ad = os.path.join(data, "private/var/db/analyticsd")
+    os.makedirs(ad, mode=0o750, exist_ok=True)
+    try:
+        os.chown(ad, 263, 263)
+    except OSError:
+        try:
+            os.chmod(ad, 0o755)
+        except OSError:
+            pass
     print(f"firmlinks: {n}")
 
 if __name__ == "__main__":

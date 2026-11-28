@@ -91,12 +91,14 @@ pub const A_CMN_FSID: u32 = 0x0000_0004;
 pub const A_CMN_OBJTYPE: u32 = 0x0000_0008;
 pub const A_CMN_OBJTAG: u32 = 0x0000_0010;
 pub const A_CMN_OBJID: u32 = 0x0000_0020;
+pub const A_CMN_OBJPERMANENTID: u32 = 0x0000_0040;
 pub const A_CMN_PAROBJID: u32 = 0x0000_0080;
 pub const A_CMN_SCRIPT: u32 = 0x0000_0100;
 pub const A_CMN_CRTIME: u32 = 0x0000_0200;
 pub const A_CMN_MODTIME: u32 = 0x0000_0400;
 pub const A_CMN_CHGTIME: u32 = 0x0000_0800;
 pub const A_CMN_ACCTIME: u32 = 0x0000_1000;
+pub const A_CMN_BKUPTIME: u32 = 0x0000_2000;
 pub const A_CMN_FNDRINFO: u32 = 0x0000_4000;
 pub const A_CMN_OWNERID: u32 = 0x0000_8000;
 pub const A_CMN_GRPID: u32 = 0x0001_0000;
@@ -105,6 +107,9 @@ pub const A_CMN_FLAGS: u32 = 0x0004_0000;
 pub const A_CMN_GENCOUNT: u32 = 0x0008_0000;
 pub const A_CMN_DOCID: u32 = 0x0010_0000;
 pub const A_CMN_USERACCESS: u32 = 0x0020_0000;
+pub const A_CMN_EXTENDED_SECURITY: u32 = 0x0040_0000;
+pub const A_CMN_UUID: u32 = 0x0080_0000;
+pub const A_CMN_GRPUUID: u32 = 0x0100_0000;
 pub const A_CMN_FILEID: u32 = 0x0200_0000;
 pub const A_CMN_PARENTID: u32 = 0x0400_0000;
 pub const A_CMN_FULLPATH: u32 = 0x0800_0000;
@@ -136,11 +141,14 @@ pub const KNOWN_BULK_COMMON: u32 = A_CMN_NAME
     | A_CMN_OBJTYPE
     | A_CMN_OBJTAG
     | A_CMN_OBJID
+    | A_CMN_OBJPERMANENTID
     | A_CMN_PAROBJID
+    | A_CMN_SCRIPT
     | A_CMN_CRTIME
     | A_CMN_MODTIME
     | A_CMN_CHGTIME
     | A_CMN_ACCTIME
+    | A_CMN_BKUPTIME
     | A_CMN_FNDRINFO
     | A_CMN_OWNERID
     | A_CMN_GRPID
@@ -149,6 +157,9 @@ pub const KNOWN_BULK_COMMON: u32 = A_CMN_NAME
     | A_CMN_GENCOUNT
     | A_CMN_DOCID
     | A_CMN_USERACCESS
+    | A_CMN_EXTENDED_SECURITY
+    | A_CMN_UUID
+    | A_CMN_GRPUUID
     | A_CMN_FILEID
     | A_CMN_PARENTID
     | A_CMN_ADDEDTIME
@@ -564,6 +575,7 @@ pub struct AttrObjetoMeta<'a> {
     pub guest_dev: u32,
     pub mode: u32,
     pub ino: u64,
+    pub par_ino: u64,
     pub nlink: u64,
     pub uid_guest: u32,
     pub gid_guest: u32,
@@ -657,10 +669,19 @@ pub fn pack_entry(
         push_u32(o, &mut n, (m.ino >> 32) as u32);
         rc |= A_CMN_OBJID;
     }
+    if (common & A_CMN_OBJPERMANENTID) != 0 {
+        push_u32(o, &mut n, m.ino as u32);
+        push_u32(o, &mut n, (m.ino >> 32) as u32);
+        rc |= A_CMN_OBJPERMANENTID;
+    }
     if (common & A_CMN_PAROBJID) != 0 {
-        push_u32(o, &mut n, 0);
-        push_u32(o, &mut n, 0);
+        push_u32(o, &mut n, m.par_ino as u32);
+        push_u32(o, &mut n, (m.par_ino >> 32) as u32);
         rc |= A_CMN_PAROBJID;
+    }
+    if (common & A_CMN_SCRIPT) != 0 {
+        push_u32(o, &mut n, 0);
+        rc |= A_CMN_SCRIPT;
     }
     if (common & A_CMN_CRTIME) != 0 {
         push_ts(o, &mut n, m.ctime);
@@ -677,6 +698,10 @@ pub fn pack_entry(
     if (common & A_CMN_ACCTIME) != 0 {
         push_ts(o, &mut n, m.atime);
         rc |= A_CMN_ACCTIME;
+    }
+    if (common & A_CMN_BKUPTIME) != 0 {
+        push_ts(o, &mut n, (0, 0));
+        rc |= A_CMN_BKUPTIME;
     }
     if (common & A_CMN_FNDRINFO) != 0 {
         o[n..n + 32].fill(0);
@@ -722,12 +747,27 @@ pub fn pack_entry(
         push_u32(o, &mut n, ua);
         rc |= A_CMN_USERACCESS;
     }
+    if (common & A_CMN_EXTENDED_SECURITY) != 0 {
+        push_u32(o, &mut n, 0);
+        push_u32(o, &mut n, 0);
+        rc |= A_CMN_EXTENDED_SECURITY;
+    }
+    if (common & A_CMN_UUID) != 0 {
+        o[n..n + 16].fill(0);
+        n += 16;
+        rc |= A_CMN_UUID;
+    }
+    if (common & A_CMN_GRPUUID) != 0 {
+        o[n..n + 16].fill(0);
+        n += 16;
+        rc |= A_CMN_GRPUUID;
+    }
     if (common & A_CMN_FILEID) != 0 {
         push_u64(o, &mut n, m.ino);
         rc |= A_CMN_FILEID;
     }
     if (common & A_CMN_PARENTID) != 0 {
-        push_u64(o, &mut n, 0);
+        push_u64(o, &mut n, m.par_ino);
         rc |= A_CMN_PARENTID;
     }
     if (common & A_CMN_FULLPATH) != 0 {
@@ -1219,6 +1259,7 @@ mod tests {
             guest_dev: 0x0100_0003,
             mode: 0o10_0644,
             ino: 77,
+            par_ino: 42,
             nlink: 1,
             uid_guest: 0,
             gid_guest: 0,
@@ -1254,6 +1295,45 @@ mod tests {
         );
         assert_eq!(u32::from_ne_bytes([buf[12], buf[13], buf[14], buf[15]]), 0);
         assert_eq!(u32::from_ne_bytes([buf[16], buf[17], buf[18], buf[19]]), A_FILE_DATALENGTH);
+
+        // CarbonCore GetPathVolFSAttributes: incluye SCRIPT, BKUPTIME, FILEID, PARENTID y CMNEXT_LINKID (0x10).
+        let mut cbuf = [0u8; 512];
+        let clen = pack_entry(
+            &mut cbuf,
+            A_CMN_NAME | A_CMN_OBJPERMANENTID | A_CMN_PAROBJID | A_CMN_SCRIPT | A_CMN_BKUPTIME | A_CMN_FILEID | A_CMN_PARENTID,
+            0,
+            0,
+            0x10,
+            &meta,
+            false,
+        );
+        assert!(clen > 64);
+        // layout: len(4) + name_ref(8) + objpermid(8) + parobjid(8) + script(4) + bkuptime(16) + fileid(8) + parentid(8) + linkid(8)
+        // offsets: 0..4, 4..12, 12..20, 20..28, 28..32, 32..48, 48..56, 56..64, 64..72
+        assert_eq!(u64::from_ne_bytes(cbuf[48..56].try_into().unwrap()), 77);
+        assert_eq!(u64::from_ne_bytes(cbuf[56..64].try_into().unwrap()), 42);
+        assert_eq!(u64::from_ne_bytes(cbuf[64..72].try_into().unwrap()), 77);
+        assert_eq!(&cbuf[72..81], b"test.txt\0");
+
+        // En getattrlistbulk sin FSOPT_PACK_INVAL_ATTRS (`pack_inval = false`), un directorio no debe
+        // emitir relleno para atributos de archivo antes de CMNEXT_LINKID (evita desplazar `linkID64`).
+        let mut dmeta = meta;
+        dmeta.mode = 0o04_0755;
+        dmeta.ino = 0x41ebe;
+        dmeta.name = b"AppleScript.component";
+        let mut dbuf = [0u8; 512];
+        let _dlen = pack_entry(
+            &mut dbuf,
+            A_CMN_RETURNED | A_CMN_OBJTYPE,
+            A_DIR_MOUNTSTATUS,
+            A_FILE_LINKCOUNT,
+            0x10,
+            &dmeta,
+            false,
+        );
+        // layout: len(4) + returned(20) + objtype(4) + mountstatus(4) + linkid(8) => linkid en 32..40
+        assert_eq!(u32::from_ne_bytes(dbuf[16..20].try_into().unwrap()), 0);
+        assert_eq!(u64::from_ne_bytes(dbuf[32..40].try_into().unwrap()), 0x41ebe);
 
         let binds = [0x1000_0000u64, 0x2000_0000];
         let raw_bind = (1u64 << 63) | (3u64 << 51) | (0x10u64 << 24) | 1u64;

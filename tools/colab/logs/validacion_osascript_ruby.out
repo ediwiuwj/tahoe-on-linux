@@ -1,0 +1,128 @@
+=== VALIDACIÓN: osascript (AppleScript) + ruby + CarbonCore getattrlist/fsgetpath ===
+Fecha UTC: 2026-11-28 15:11:40 UTC
+$ uname -a
+Linux 3cd848c6d89b 6.6.159+ #1 SMP Thu Oct 22 03:07:54 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+$ export PATH=$HOME/.cargo/bin:$PATH && rustc --version && clang --version | head -n1
+rustc 1.100.1 (20ddd0171 2026-11-25)
+Ubuntu clang version 18.1.3 (1ubuntu1)
+$ sha256sum /content/work-migracion/tahoe-run/tahoe-run
+34d2c1221fa60ec303549ac5fc85704aa2b4e9cc7343a1888baaa0e2b2c69078  /content/work-migracion/tahoe-run/tahoe-run
+
+=== 1. PRUEBA DIRECTA osascript + ruby (macOS 26.7.3 completo) ===
+launchd arrancado (pid 1149278 en Linux); esperando 18 s a los servicios...
+[ruby]
+RUBY_OK 2.6.10
+rc=0
+[osascript suma]
+3
+rc=0
+[osascript do shell script]
+Tahoe on Darwin
+rc=0
+[osascript leyendo /Volumes/Linux]
+PRETTY_NAME="Ubuntu 24.04.5 LTS"
+rc=0
+
+
+=== 2. BATERÍA COMPLETA: macOS 26.7.3 completo (25G342) ===
+(Full macOS bateria.sh rc=1, elapsed=431.8s)
+=== BATERÍA TAHOE (modo=completo, objetivo=/content/macos26-completo, reps=2) ===
+--- 1. Discos (discos.sh + diskutil_completo.sh) ---
+== diskutil list: salida 0
+VEREDICTO: correcto (discos anunciados y avisos idle enviados)
+=== DISKUTIL COMPLETO (completo=1, root=/content/macos26-completo) ===
+  [OK] diskutil list -> rc=0
+  [OK] diskutil list muestra disk0, disk1, disk1s1, disk2, disk2s1, disk1s2, disk1s3
+  [OK] diskutil apfs list -> rc=0
+  [OK] APFS Capacity Consumed sin ceros (3 volúmenes: 35264905216, 1394073600, 6129692672 B)
+  [OK] diskutil info / -> rc=0 (contiene disk1s1)
+  [OK] diskutil info /Volumes/Linux -> rc=0 (contiene /Volumes/Linux)
+  [OK] diskutil info /System/Volumes/Data -> rc=0 (contiene disk1s2)
+  [OK] diskutil info /System/Volumes/Preboot -> rc=0 (contiene disk1s3)
+  [OK] diskutil listFilesystems -> rc=0 (incluye APFS)
+  [OK] mount muestra /dev/disk2s1 en /Volumes/Linux (virtiofs)
+  [OK] df -h muestra /Volumes/Linux
+=== RESUMEN DISKUTIL COMPLETO: fallos=0 (salida: /tmp/diag-full-osa/diskutil_completo.out) ===
+--- 2. Puente IOKit Linux y /Volumes/Linux (iokit_linux.sh) ---
+=== IOKIT LINUX + RAÍZ UNIFICADA (/Volumes/Linux) ===
+  [OK] ioreg TahoeLinuxHostBridge activo con datos en vivo de Linux (modo ro)
+  [OK] ioreg AppleSmartBattery expone fuente de energía Linux
+  [OK] IOKit expone disco puente disk2 / disk2s1
+  [OK] ls /Volumes muestra Linux
+  [OK] lectura de /Volumes/Linux/etc/os-release funciona
+  [OK] cd /Volumes/Linux/etc && pwd -> /Volumes/Linux/etc (F_GETPATH)
+  [OK] protección ro devuelve EROFS tanto en rutas absolutas como relativas
+  [OK] modo --linux-rw escribe y lee archivos reales del anfitrión Linux
+  [OK] modo --sin-linux desactiva /Volumes/Linux y disk2 limpiamente
+=== RESUMEN IOKIT LINUX: fallos=0 (salidas en /tmp/diag-full-osa/iokit_linux_*.out) ===
+--- 3. Llaveros (llaveros.sh) ---
+create rc=0
+unlock_user rc=0
+add rc=0
+find rc=0 val=w
+Testing system unlock of /Library/Keychains/System.keychain
+(If you are prompted for a passphrase, cancel)
+System unlock is working
+systemkeychain rc=0
+unlock_sys rc=0
+add_sys rc=0
+find_sys rc=0 val=sysw
+Keychain "/Library/Keychains/System.keychain" lock-on-sleep timeout=300s
+info rc=0
+--- 4. Inventario con launchd (shell_survey.sh x2) ---
+recorrido 1: OK=74 NO_DISP=2 ERR=2 COLGADA=1 SEÑAL=0
+  [FALLO] recorrido 1 fuera de umbral (err_inesperados=0)
+ERR 1     python3 -c "print(1)"                    xcode-select: error: No developer tools were found and no install could be requested (poss
+ERR 1     open -h                                  xcode-select: error: Unable to get active developer directory. Use `sudo xcode-select --sw
+COLGADA   say -v ?                                 
+recorrido 2: OK=75 NO_DISP=2 ERR=2 COLGADA=0 SEÑAL=0
+--- 5. Shell, PTY y señales externas ---
+shell: 23/24 aprobados; fallos: ['trap_cruzado(139)']
+senales_externas: rc=0 (3/3)
+pty: 4/4 modos
+--- 6. Memoria (WindowServer, t=60..120 s) ---
+t=105 pid=1241901 (macOS 260) Pss 66 MB  VmSize: 10047 MB  RssAnon: 34 MB  RssShmem: 9 MB  
+t=110 pid=1241901 (macOS 260) Pss 66 MB  VmSize: 10047 MB  RssAnon: 34 MB  RssShmem: 9 MB  
+t=115 pid=1241901 (macOS 260) Pss 66 MB  VmSize: 10047 MB  RssAnon: 34 MB  RssShmem: 9 MB  
+t=120 pid=1241901 (macOS 260) Pss 66 MB  VmSize: 10041 MB  RssAnon: 34 MB  RssShmem: 9 MB  
+== smaps entre t=60 y t=120
+Anonymous: 34.4 MB -> 34.3 MB (-0.1 MB más), regiones 497 -> 493
+--- 7. Pruebas unitarias Rust (nucleo) ---
+test result: ok. 161 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+--- 8. Limpieza y verificación de /dev/shm ---
+Procesos tahoe-run: 0  PSS_total=0.0 MB  VmRSS_suma=0.0 MB  sesiones_activas=0
+/dev/shm activos:      0 archivos | real=    0.0 MB | aparente=     0.0 MB
+/dev/shm huérfanos:    0 archivos | real=    0.0 MB | aparente=     0.0 MB
+=== RESUMEN BATERÍA: fallos=1 (salidas en /tmp/diag-full-osa/bateria) ===
+
+--- recorrido1 (osascript / ruby / ERR / COLGADA / Resumen) ---
+  ERR 1     python3 -c "print(1)"                    xcode-select: error: No developer tools were found and no install could be requested (poss
+  OK        ruby -e "puts 1"
+  ERR 1     open -h                                  xcode-select: error: Unable to get active developer directory. Use `sudo xcode-select --sw
+  OK        osascript -e "return 1"
+  COLGADA   say -v ?
+  Resumen: 74 OK, 2 NO DISP, 2 ERR, 1 COLGADA, 0 SEÑAL (total 79; 74/77 disponibles)
+--- recorrido2 (osascript / ruby / ERR / COLGADA / Resumen) ---
+  ERR 1     python3 -c "print(1)"                    xcode-select: error: No developer tools were found and no install could be requested (poss
+  OK        ruby -e "puts 1"
+  ERR 1     open -h                                  xcode-select: error: Unable to get active developer directory. Use `sudo xcode-select --sw
+  OK        osascript -e "return 1"
+  Resumen: 75 OK, 2 NO DISP, 2 ERR, 0 COLGADA, 0 SEÑAL (total 79; 75/77 disponibles)
+
+=== 3. REGRESIÓN RECOVERY 26.6.2 (25G83): shell_survey + iokit_linux ===
+  (launchd listo tras 0 s)
+  SEÑAL 6  uptime                                   dyld[1177]: Library not loaded: /usr/lib/libsbuf.dylib
+  Resumen: 61 OK, 17 NO DISP, 0 ERR, 0 COLGADA, 1 SEÑAL (total 79; 61/62 disponibles)
+=== IOKIT LINUX + RAÍZ UNIFICADA (/Volumes/Linux) ===
+  [OK] ioreg TahoeLinuxHostBridge activo con datos en vivo de Linux (modo ro)
+  [OK] ioreg AppleSmartBattery expone fuente de energía Linux
+  [OK] IOKit expone disco puente disk2 / disk2s1
+  [OK] ls /Volumes muestra Linux
+  [OK] lectura de /Volumes/Linux/etc/os-release funciona
+  [OK] cd /Volumes/Linux/etc && pwd -> /Volumes/Linux/etc (F_GETPATH)
+  [OK] protección ro devuelve EROFS tanto en rutas absolutas como relativas
+  [OK] modo --linux-rw escribe y lee archivos reales del anfitrión Linux
+  [OK] modo --sin-linux desactiva /Volumes/Linux y disk2 limpiamente
+=== RESUMEN IOKIT LINUX: fallos=0 (salidas en /tmp/diag-rec-osa/iokit_linux_*.out) ===
+
+DONE_LOG_LEN= 6893
