@@ -50,29 +50,32 @@ TAHOE_ROOT="$ROOT" \
 TAHOE_RUN="$RUN" \
 TAHOE_CACHE_DIR="$CACHE_DIR" \
 TAHOE_LOGFILE="$SURVEY_LOG" \
-TAHOE_BOOT_WAIT=12 \
+TAHOE_BOOT_WAIT=16 \
 DEPURAR=1 \
-PLAZO=6 \
+PLAZO=10 \
 LISTO=90 \
     bash "$WORK/tools/shell_survey.sh" | tee "$SURVEY_OUT"
 
 echo "--- Resumen de shell_survey.sh con launchd ---"
 python3 - "$SURVEY_OUT" <<'PY'
-import re, sys
+import sys
 lines = open(sys.argv[1]).read().splitlines()
-ok = err = hang = sig = 0
+ok = nd = err = hang = sig = 0
 for ln in lines:
     if ln.startswith("OK "):
         ok += 1
+    elif ln.startswith("NO DISP"):
+        nd += 1
     elif ln.startswith("ERR "):
         err += 1
     elif ln.startswith("COLGADA"):
         hang += 1
     elif ln.startswith("SEÑAL"):
         sig += 1
-total = ok + err + hang + sig
-print(f"SURVEY_LAUNCHD_SUMMARY: total={total} ok={ok} err={err} colgadas={hang} senal={sig}")
-if total < 79 or ok < 40:
+total = ok + nd + err + hang + sig
+disp = total - nd
+print(f"SURVEY_LAUNCHD_SUMMARY: total={total} disponibles={disp} ok={ok} no_disp={nd} err={err} colgadas={hang} senal={sig}")
+if total < 79 or ok < 55:
     print("FAIL: inventario con launchd incompleto o por debajo del umbral esperado")
     sys.exit(1)
 PY

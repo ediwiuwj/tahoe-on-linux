@@ -59,7 +59,10 @@ impl EstadoCred {
             au_asid: AU_DEFAULT_ASID,
             au_mask: [0, 0],
             au_flags: 0,
-            au_tid: [0; 24],
+            // `au_tid_addr_t`: `at_port` (0..4), `at_type = AU_IPv4 (4)` (4..8), `at_addr` (8..24).
+            au_tid: [
+                0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            ],
             spawn_asid: 0,
         }
     }
@@ -173,6 +176,10 @@ impl EstadoCred {
         a[8..12].copy_from_slice(&self.au_mask[1].to_ne_bytes());
         if incluir_tid {
             a[12..36].copy_from_slice(&self.au_tid);
+            // XNU garantiza `at_type` válido (`AU_IPv4 = 4`) para que `libbsm::au_to_me()` no falle.
+            if u32::from_ne_bytes([a[16], a[17], a[18], a[19]]) == 0 {
+                a[16..20].copy_from_slice(&4u32.to_ne_bytes());
+            }
         }
         a[36..40].copy_from_slice(&self.au_asid.to_ne_bytes());
         a[40..48].copy_from_slice(&self.au_flags.to_ne_bytes());
@@ -551,6 +558,9 @@ mod tests {
     #[test]
     fn auditoria_layout_y_permisos() {
         let mut c = EstadoCred::nuevo();
+        // Por omisión, `at_type` (bytes 16..20) es `AU_IPv4 = 4` para que `au_to_me()` funcione.
+        let inicial = c.codificar_auditinfo(true);
+        assert_eq!(u32::from_ne_bytes([inicial[16], inicial[17], inicial[18], inicial[19]]), 4);
         let mut buf = [0u8; AUDITINFO_LEN];
         buf[0..4].copy_from_slice(&501u32.to_ne_bytes());
         buf[4..8].copy_from_slice(&0x11u32.to_ne_bytes());

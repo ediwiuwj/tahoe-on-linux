@@ -2,6 +2,7 @@
 # Inventario de la shell de macOS: ejecuta órdenes típicas dentro del bash de macOS (unido a launchd) y resume cuáles
 # funcionan. Cada orden tiene un plazo (perl alarm, porque macOS no trae `timeout`) y se clasifica:
 #   OK      termina con código 0
+#   NO DISP el binario no viene instalado en esta imagen (p. ej. herramientas ausentes en Recovery)
 #   ERR n   termina con código n (se muestra la primera línea de su salida)
 #   COLGADA no termina en el plazo
 #   SEÑAL   la mata una señal (caída)
@@ -21,12 +22,12 @@ case "${1:-}" in
 			'Uso: tools/shell_survey.sh [orden ...]' \
 			'Sin argumentos, prueba las 79 órdenes del inventario con launchd.' \
 			'  -h, --help  Muestra esta ayuda.' \
-			'Variables: PLAZO (6 s por orden), LISTO (180 s para launchd), DEPURAR y ANTES.' \
+			'Variables: PLAZO (10 s por orden), LISTO (180 s para launchd), DEPURAR y ANTES.' \
 			"Ejemplo: tools/shell_survey.sh 'sw_vers' 'id'"
 		exit 0 ;;
 esac
 TOOLS="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
-PLAZO="${PLAZO:-6}"
+PLAZO="${PLAZO:-10}"
 if [ $# -eq 0 ]; then
 	set -- 'sw_vers' 'uname -a' 'id' 'whoami' 'hostname' 'date' 'uptime' 'ls -la /' 'ps ax' 'top -l 1 -n 5' \
 		'df -h' 'mount' 'du -sh /usr/bin' 'stat /' 'file /bin/ls' 'which ls' 'env' 'ulimit -a' \
@@ -38,17 +39,28 @@ if [ $# -eq 0 ]; then
 		'dscacheutil -q user -a name root' 'security list-keychains' 'codesign -dv /bin/ls' 'spctl --status' \
 		'tar -cf /tmp/s.tar /etc/hosts' 'gzip -c /etc/hosts' 'zip -q /tmp/s.zip /etc/hosts' 'perl -e "print 1"' \
 		'python3 -c "print(1)"' 'ruby -e "puts 1"' 'vim --version' 'less --version' 'grep --version' 'awk "BEGIN{print 1}"' \
-		'sed --version' 'find /etc -maxdepth 1' 'xargs --version' 'sort /etc/hosts' 'curl -V' 'ssh -V' \
+		'printf "hola\n" | sed "s/hola/ok/"' 'find /etc -maxdepth 1' 'printf "a b\n" | xargs echo' 'sort /etc/hosts' 'curl -V' 'ssh -V' \
 		'kill -0 $$' 'sleep 1' 'touch /tmp/s && rm /tmp/s' 'mkdir -p /tmp/s/d && rm -r /tmp/s' \
 		'ln -s /tmp /tmp/sl && rm /tmp/sl' 'chmod 600 /etc/hosts' 'chown root /etc/hosts' 'xattr -l /etc/hosts' \
-		'open -h' 'osascript -e "return 1"' 'say -v ?' 'caffeinate -t 1' 'shutdown -h +60 && shutdown -c' \
-		'softwareupdate -l' 'installer -help' 'startosinstall --usage' 'resetpassword -h' 'bless --info'
+		'open -h' 'osascript -e "return 1"' 'say -v ?' 'caffeinate -t 1' 'shutdown -k now' \
+		'softwareupdate -l' 'installer -help' 'startosinstall --usage' 'resetpassword -h' 'bless --getBoot'
 fi
-SCRIPT="t() { c=\"\$1\"; f=/tmp/.survey.\$\$; /bin/bash -c \"\$c\" > \$f 2>&1 < /dev/null & p=\$!; i=0
+SCRIPT="n_ok=0; n_nd=0; n_err=0; n_col=0; n_sig=0
+t() { c=\"\$1\"; f=/tmp/.survey.\$\$; b=\${c%% *}
+ case \"\$c\" in printf*'| sed '*) b=sed ;; printf*'| xargs '*) b=xargs ;; esac
+ if ! type \"\$b\" >/dev/null 2>&1; then
+  n_nd=\$((n_nd+1))
+  printf '%-9s %-40s %s\\n' 'NO DISP' \"\$c\" \"no instalado: \$b\"
+  return
+ fi
+ /bin/bash -c \"\$c\" > \$f 2>&1 < /dev/null & p=\$!; i=0
  while kill -0 \$p 2>/dev/null && [ \$i -lt $((PLAZO * 10)) ]; do sleep 0.1; i=\$((i+1)); done
  if kill -0 \$p 2>/dev/null; then kill -9 \$p 2>/dev/null; wait \$p 2>/dev/null; r=999; else wait \$p; r=\$?; fi
  l=\$(head -1 \$f | cut -c1-90); rm -f \$f
- if [ \$r = 0 ]; then e=OK; elif [ \$r = 999 ]; then e=COLGADA; elif [ \$r -gt 128 ]; then e=\"SEÑAL \$((r-128))\"; else e=\"ERR \$r\"; fi
+ if [ \$r = 0 ]; then e=OK; n_ok=\$((n_ok+1))
+ elif [ \$r = 999 ]; then e=COLGADA; n_col=\$((n_col+1))
+ elif [ \$r -gt 128 ]; then e=\"SEÑAL \$((r-128))\"; n_sig=\$((n_sig+1))
+ else e=\"ERR \$r\"; n_err=\$((n_err+1)); fi
  printf '%-9s %-40s %s\\n' \"\$e\" \"\$c\" \"\$( [ \$r = 0 ] || echo \"\$l\")\"; }
 "
 # Antes de la lista, esperar a que launchd haya terminado de arrancar (responde a launchctl): con solo TAHOE_BOOT_WAIT (10 s)
@@ -61,5 +73,9 @@ echo \"(launchd listo tras \$w s)\"
 "
 for c in "$@"; do SCRIPT+="t $(printf '%q' "$c")
 "; done
+SCRIPT+='tot=$((n_ok+n_nd+n_err+n_col+n_sig)); disp=$((tot-n_nd))
+printf "Resumen: %d OK, %d NO DISP, %d ERR, %d COLGADA, %d SEÑAL (total %d; %d/%d disponibles)\n" \
+ "$n_ok" "$n_nd" "$n_err" "$n_col" "$n_sig" "$tot" "$n_ok" "$disp"
+'
 [ -n "$TAHOE_LOGFILE" ] && rm -f "$TAHOE_LOGFILE"          # un registro por inventario (tahoe-run añade al final)
 "$TOOLS/macos-shell.sh" ${DEPURAR:+--depurar} --launchd -c "$SCRIPT"

@@ -287,10 +287,22 @@ unsafe extern "C" fn b_setgroups(c: *mut Ctx) -> c_long {
         .map_or_else(|e| -c_long::from(e), |()| 0)
 }
 
+unsafe extern "C" fn b_audit(c: *mut Ctx) -> c_long {
+    // SAFETY: `c` proviene del despachador de syscalls.
+    let (record, length) = unsafe { ((*c).a[0], (*c).a[1] as c_int) };
+    if CRED.bloquear().euid != 0 {
+        return -D_EPERM;
+    }
+    if record == 0 || length <= 0 || length > 32768 {
+        return -D_EINVAL;
+    }
+    0
+}
+
 unsafe extern "C" fn b_getaudit_addr(c: *mut Ctx) -> c_long {
     // SAFETY: `c` proviene del despachador de syscalls.
     let (addr, req_len) = unsafe { ((*c).a[0], (*c).a[1]) };
-    let a = CRED.bloquear().codificar_auditinfo(false);
+    let a = CRED.bloquear().codificar_auditinfo(true);
     let n = (req_len as usize).min(AUDITINFO_LEN);
     // El C original aceptaba cualquier retorno >= 0 de `safe_write`; con `n == 0` devuelve 0.
     escribir_invitado(addr, &a[..n]).map_or_else(|e| e, |()| 0)
@@ -481,6 +493,7 @@ pub extern "C" fn emu_cred_init() {
         reg_bsd(80, b_setgroups);
         reg_bsd(243, b_setgroups); // initgroups: mismo efecto que setgroups
         reg_bsd(293, b_identitysvc);
+        reg_bsd(350, b_audit);
         reg_bsd(357, b_getaudit_addr);
         reg_bsd(358, b_setaudit_addr);
         reg_bsd(353, b_getauid);

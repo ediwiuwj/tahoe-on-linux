@@ -70,7 +70,7 @@ El script hace, en este orden:
 | `mach_iokit.sh` | ABI Mach/IOKit, `ioreg` real, `machprobe`, `spawnprobe` y 29 comprobaciones MIG/IOKit. | 148 | 23/24 |
 | `runtime_rust.sh` | Binario 100 % Rust (`EXEC` estático), ABI Linux, 5 sondas `tools/macos/`, 25 comprobaciones del núcleo, `sw_vers`, `ps`, `ioreg`, `test/sud` y `test/run_add_arrays` (`llvmpipe`). | 154 + 1 | 23/24 |
 | `senales_trabajos.sh` | Señales atrapables generales, entrega en bucle CPU sin syscalls, `EINTR`/`SA_RESTART`, `SIGCHLD`/`SIGPIPE`, `SA_ONSTACK`/`SA_RESETHAND`, `sigsuspend`/`pselect`, `setsid`, `probar-senales-externas.py` y los 4 modos de `probar-shell-pty.py`. | 156 | 23/24 + 4/4 PTY |
-| `revalidacion_rust_colab.sh` | Revalidación integral 100 % Rust en Colab: 5 sondas `tools/macos/`, `probar-senales-externas.py`, `probar-sigint-info.py`, `probar-shell-pty.py` (4 modos), **`launchd` PID 1 real + `tools/shell_survey.sh` (`57/79 OK`, `0 colgadas`)**, `test/sud` y `test/run_add_arrays` (`llvmpipe`). | 157 + 1 | 23/24 + 4/4 PTY + `launchd` 57/79 |
+| `revalidacion_rust_colab.sh` | Revalidación integral 100 % Rust en Colab: 5 sondas `tools/macos/`, `probar-senales-externas.py`, `probar-sigint-info.py`, `probar-shell-pty.py` (4 modos), **`launchd` PID 1 real + `tools/shell_survey.sh` (`61/62 disponibles`, `17 NO DISP`, `0 ERR`, `0 colgadas`)**, `test/sud` y `test/run_add_arrays` (`llvmpipe`). | 157 + 1 | 23/24 + 4/4 PTY + `launchd` 61/62 |
 
 `trap_cruzado` falla con código 139 en todos los lotes; ya fallaba antes de la
 migración. El 23/24 es el resultado esperado, no una regresión.
@@ -81,7 +81,7 @@ comentarios, por lo que no cambia el comportamiento validado.
 
 ## Límites conocidos
 
-- Con la traducción de PID/TID en `/proc` sin `--mount-proc` y el respaldo `unshare --pid --fork --mount` en `tools/macos-shell.sh`, **`launchd` PID 1 y `tools/shell_survey.sh` sí corren y validan servicios en Colab** sobre Recovery (`57/79 OK`, `0 colgadas`).
+- Con la traducción de PID/TID en `/proc` sin `--mount-proc` y el respaldo `unshare --pid --fork --mount` en `tools/macos-shell.sh`, **`launchd` PID 1 y `tools/shell_survey.sh` sí corren y validan servicios en Colab** sobre Recovery (`61/62 disponibles OK`, `17 NO DISP`, `0 ERR`, `0 colgadas`).
 - Siguen fuera de alcance en Colab el **macOS completo** (instalador completo), el **escritorio gráfico** (`WindowServer` + `loginwindow`), la **GPU Intel real** (solo se valida cómputo Vulkan por software con `llvmpipe`) y pruebas de carga prolongada de varias horas.
 - Las sondas de equivalencia (`dsmos.sh`, `cred.sh`, `fileport.sh`,
   `sem_psynch.sh`, `cs.sh`, `fs2.sh`, `net.sh`) comparan contra el C original.
