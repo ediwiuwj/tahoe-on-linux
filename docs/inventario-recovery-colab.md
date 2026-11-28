@@ -38,12 +38,14 @@ Se identificó por qué fallaba el arranque previo con `launchd` en Colab:
 2. Sin `--mount-proc`, `/proc` seguía exponiendo los PID/TID del espacio de nombres exterior mientras `getpid()`/`gettid()` devolvían los internos (`1`, `2`, …), haciendo que `candado::zombi`, `port_ffi::proc_start`, `cs_ffi::proc_dir`, `sysctl_ffi`, `mach_ffi` y `main_ffi` abrieran `/proc/<pid_interno>` inexistente y recolectaran procesos vivos.
 3. Se añadió traducción transparente de PID/TID cuando `readlink("/proc/self") != getpid()` (`tahoe-run/nucleo/src/cs.rs`, `cs_ffi.rs`, `port_ffi.rs` con mapa atómico sin candados en `Shm`, `candado.rs`, `sysctl_ffi.rs`, `mach_ffi.rs`, `main_ffi.rs`, sin cambio ni coste en Linux normal con `--mount-proc`) y respaldo automático `unshare --pid --fork --mount` / `nsenter --mount --pid` en `tools/macos-shell.sh`.
 
-Con el binario 100 % Rust (`SHA-256: 0f631c0ccd76c3c4973ec800ffb1a38a0db2900169aa47a6e9d5b9c54369e501`, 0 avisos de compilación, log completo en `tools/colab/logs/revalidacion_rust_colab.out`) tras completar:
+Con el binario 100 % Rust (`SHA-256: 69f9cdf613aea5721828bdea31278e21c0fc5bb11c3d635f89b46f7cd9a7eef2`, 0 avisos de compilación, log completo en `tools/colab/logs/revalidacion_rust_colab.out`) tras completar:
 - ajuste de `tools/shell_survey.sh` (clasificación dinámica `NO DISP`, operaciones BSD reales en `sed`, `xargs`, `shutdown -k now` y `bless --getBoot`, y resumen final),
 - auditoría BSM en `cred.rs`/`cred_ffi.rs` (`getaudit_addr` con `AU_IPv4` y `audit(350)`),
-- syscalls y `sysctl` faltantes detectadas en el arranque de `launchd`: `chmod_extended(282)`, `fchmod_extended(283)`, `sync(36)`, `kdebug_trace(180)`, `sys_coalition_policy_set(556)` y `sysctl hw.product`:
+- syscalls y `sysctl` faltantes detectadas en el arranque de `launchd`: `chmod_extended(282)`, `fchmod_extended(283)`, `sync(36)`, `kdebug_trace(180)`, `sys_coalition_policy_set(556)` y `sysctl hw.product`,
+- limpieza integral de `/dev/shm` (`ports_cleanup()` + `TAHOE_PORTS_CREATOR_PID` tras `execve`, `stop_launchd()` en `tools/macos-shell.sh`, y nueva herramienta `tools/diag/shm_fugas.py`):
 
-- **`cargo test --lib` (`nucleo`):** **157/157 aprobadas**.
+- **`cargo test --lib` (`nucleo`):** **158/158 aprobadas**.
+- **Memoria y `/dev/shm`:** RSS estable durante carga bajo `launchd` y **`tools/diag/shm_fugas.py --verificar-limpio`: 0 archivos activos, 0 huérfanos (0,0 MB)** tras detener `launchd`.
 - **Sondas Mach-O (`tools/macos/bin/`):** **5/5 aprobadas** (`machprobe`, `signalprobe`, `signaljumpprobe`, `spawnprobe`, `decmpfs`).
 - **Señales externas y PTY:** `probar-senales-externas.py` **3/3**, `probar-sigint-info.py` **APROBADO**, `probar-shell-pty.py` **4/4 modos aprobados**, `probar-shell.py` **23/24** (solo `trap_cruzado(139)` — bug upstream demostrado en Apple Bash 3.2.57).
 - **Pruebas del anfitrión Rust:** `test/sud` (`intercepciones: 2`) y `test/run_add_arrays` (`1/1` unitaria + Vulkan `llvmpipe` `64/64 correctos`).

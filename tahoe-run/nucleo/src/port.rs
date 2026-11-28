@@ -285,6 +285,42 @@ fn parsear_u32_exacto(s: &[u8]) -> Option<u32> {
     Some(v as u32)
 }
 
+/// Comprueba si un nombre de entrada dentro de `/dev/shm` pertenece a la sesión identificada por
+/// `tag` (`tahoe-ports-<tag>`, `tahoe.<tag>.*`, `tahoe-me-<tag>-*`, `tahoe-fb-<tag>`,
+/// `tahoe-fbcursor-<tag>`, `tahoe-surfaces-<tag>`, `tahoe-hid-<tag>`, `tahoe-input-<tag>` o
+/// `tahoe-surf-*-<tag>`).
+pub fn archivo_shm_del_arranque(nombre: &[u8], tag: &[u8]) -> bool {
+    if tag.is_empty() || nombre.is_empty() {
+        return false;
+    }
+    if let Some(rest) = nombre.strip_prefix(b"tahoe.") {
+        return rest.starts_with(tag) && rest.get(tag.len()) == Some(&b'.');
+    }
+    if let Some(rest) = nombre.strip_prefix(b"tahoe-me-") {
+        return rest.starts_with(tag) && rest.get(tag.len()) == Some(&b'-');
+    }
+    for pref in [
+        b"tahoe-ports-".as_slice(),
+        b"tahoe-fb-".as_slice(),
+        b"tahoe-fbcursor-".as_slice(),
+        b"tahoe-surfaces-".as_slice(),
+        b"tahoe-hid-".as_slice(),
+        b"tahoe-input-".as_slice(),
+    ] {
+        if let Some(rest) = nombre.strip_prefix(pref) {
+            if rest == tag {
+                return true;
+            }
+        }
+    }
+    if let Some(rest) = nombre.strip_prefix(b"tahoe-surf-") {
+        if let Some(antes) = rest.strip_suffix(tag) {
+            return antes.ends_with(b"-");
+        }
+    }
+    false
+}
+
 /// Extrae secuencias de texto ASCII imprimible (>= 3 caracteres) separadas por `'|'` de un datagrama
 /// ASL recibido en `/var/run/syslog`. Devuelve el número de bytes escritos (sin contar el NUL final).
 pub fn extraer_syslog_imprimible(datos: &[u8], out: &mut [u8]) -> usize {
@@ -618,5 +654,26 @@ mod tests {
         assert_eq!(u32::from_le_bytes([m[0], m[1], m[2], m[3]]), 0x11);
         assert_eq!(u32::from_le_bytes([m[4], m[5], m[6], m[7]]), 48);
         assert_eq!(u32::from_le_bytes([m[8], m[9], m[10], m[11]]), 0x2503);
+    }
+
+    #[test]
+    fn archivo_shm_del_arranque_coincide_todos() {
+        let tag = b"6b0a41b81a24bb68";
+        assert!(archivo_shm_del_arranque(b"tahoe-ports-6b0a41b81a24bb68", tag));
+        assert!(archivo_shm_del_arranque(b"tahoe.6b0a41b81a24bb68.fid", tag));
+        assert!(archivo_shm_del_arranque(b"tahoe.6b0a41b81a24bb68.instlogd", tag));
+        assert!(archivo_shm_del_arranque(b"tahoe-me-6b0a41b81a24bb68-4099", tag));
+        assert!(archivo_shm_del_arranque(b"tahoe-fb-6b0a41b81a24bb68", tag));
+        assert!(archivo_shm_del_arranque(b"tahoe-fbcursor-6b0a41b81a24bb68", tag));
+        assert!(archivo_shm_del_arranque(b"tahoe-surfaces-6b0a41b81a24bb68", tag));
+        assert!(archivo_shm_del_arranque(b"tahoe-surf-42-6b0a41b81a24bb68", tag));
+        assert!(archivo_shm_del_arranque(b"tahoe-hid-6b0a41b81a24bb68", tag));
+        assert!(archivo_shm_del_arranque(b"tahoe-input-6b0a41b81a24bb68", tag));
+        // No coincide con otra sesión ni con banderas globales.
+        assert!(!archivo_shm_del_arranque(b"tahoe-ports-otro", tag));
+        assert!(!archivo_shm_del_arranque(b"tahoe-me-otro-4099", tag));
+        assert!(!archivo_shm_del_arranque(b"tahoe-tsc-hz", tag));
+        assert!(!archivo_shm_del_arranque(b"tahoe-mach-trace", tag));
+        assert!(!archivo_shm_del_arranque(b"tahoe.6b0a41b81a24bb68.fid", b""));
     }
 }

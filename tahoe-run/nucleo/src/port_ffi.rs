@@ -657,8 +657,7 @@ pub extern "C" fn ports_cleanup() {
     // SAFETY: `path` está terminado en NUL.
     unsafe { unlink(path.as_ptr().cast()) };
 
-    let mut pref = [0u8; 48];
-    let plen = copiar_cstr(&mut pref, &[b"tahoe.", cstr_bytes(&tag), b"."]);
+    let tag_bytes = cstr_bytes(&tag);
     // SAFETY: cadena literal NUL-terminada.
     let dfd = unsafe { open(c"/dev/shm".as_ptr(), O_RDONLY | O_DIRECTORY | O_CLOEXEC) };
     if dfd < 0 {
@@ -679,7 +678,7 @@ pub extern "C" fn ports_cleanup() {
             }
             let name_slice = &dbuf[pos + 19..pos + reclen];
             let nm = cstr_bytes(name_slice);
-            if nm.starts_with(&pref[..plen]) {
+            if crate::port::archivo_shm_del_arranque(nm, tag_bytes) {
                 let mut full = [0u8; 320];
                 copiar_cstr(&mut full, &[b"/dev/shm/", nm]);
                 // SAFETY: `full` termina en NUL.
@@ -814,10 +813,30 @@ fn shm_init() -> *mut Shm {
             addr_of_mut!((*s).magic).write(SHM_MAGIC);
             setenv(c"TAHOE_PORTS".as_ptr(), shm_path.as_ptr().cast(), 1);
             setenv(c"TAHOE_PORTS_OWNER".as_ptr(), tag.as_ptr().cast(), 1);
+            let mut pbuf = [0u8; 20];
+            let ps = formatear_u64_dec(pid_actual().max(0) as u64, &mut pbuf);
+            let mut pcstr = [0u8; 24];
+            copiar_cstr(&mut pcstr, &[ps]);
+            setenv(c"TAHOE_PORTS_CREATOR_PID".as_ptr(), pcstr.as_ptr().cast(), 1);
             atexit(ports_cleanup);
         }
     } else {
         env_owner_tag(&mut tag);
+        // Si el proceso heredó `TAHOE_PORTS` tras un `execve` (mismo PID que el creador,
+        // no un hijo de `fork`), conserva la responsabilidad de limpiar `/dev/shm` al salir.
+        // SAFETY: literal NUL-terminado.
+        let cp = unsafe { getenv(c"TAHOE_PORTS_CREATOR_PID".as_ptr()) };
+        if !cp.is_null() {
+            // SAFETY: `getenv` devuelve una cadena C válida.
+            let cb = unsafe { CStr::from_ptr(cp) }.to_bytes();
+            let mut pbuf = [0u8; 20];
+            let ps = formatear_u64_dec(pid_actual().max(0) as u64, &mut pbuf);
+            if cb == ps {
+                IS_CREATOR.store(true, Ordering::Release);
+                // SAFETY: registra manejador `atexit` válido.
+                unsafe { atexit(ports_cleanup) };
+            }
+        }
     }
     {
         let mut meta = SHM_META.bloquear();

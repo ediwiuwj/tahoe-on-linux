@@ -116,11 +116,17 @@ STARTED=
 stop_launchd() {
 	[ -n "$STARTED" ] || return
 	kill -9 "$L" $(pgrep -P "$U" 2>/dev/null) 2>/dev/null   # al morir el PID 1 del espacio, el núcleo termina a todos sus procesos
+	wait "$U" 2>/dev/null
 	[ -n "$VIEW" ] && kill "$VIEW" 2>/dev/null
 	[ -n "$GPU_SRV" ] && kill "$GPU_SRV" 2>/dev/null && rm -f "$TAHOE_GPU_SOCK"
-	if [ -n "$REGION" ]; then                         # memoria de vídeo y superficies de este arranque (RAM en /dev/shm)
+	if [ -n "$REGION" ]; then                         # región de puertos, shm de servicios, memory_entry y vídeo de este arranque
 		local id=${REGION#/dev/shm/tahoe-ports-}
-		rm -f "/dev/shm/tahoe-fb-$id" "/dev/shm/tahoe-fbcursor-$id" "/dev/shm/tahoe-surfaces-$id" /dev/shm/tahoe-surf-*-"$id"
+		rm -f "$REGION" \
+			"/dev/shm/tahoe.$id."* \
+			"/dev/shm/tahoe-me-$id-"* \
+			"/dev/shm/tahoe-fb-$id" "/dev/shm/tahoe-fbcursor-$id" \
+			"/dev/shm/tahoe-surfaces-$id" "/dev/shm/tahoe-surf-"*-"$id" \
+			"/dev/shm/tahoe-hid-$id" "/dev/shm/tahoe-input-$id"
 	fi
 	touch /dev/shm/tahoe-guard-stop; wait "$GUARD" 2>/dev/null
 	rm -f /dev/shm/tahoe-guard-stop

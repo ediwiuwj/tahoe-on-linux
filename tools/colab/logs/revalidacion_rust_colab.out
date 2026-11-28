@@ -1,79 +1,78 @@
-PACKAGE: label=revalidacion_rust_colab head=184ddb7 dirty=7 sha256=ce14ce56ecfe7b07d5c90bf2ffb7d279b2d764a50b815eb27e55a425973522ba size=428883
+PACKAGE: label=revalidacion_rust_colab head=0d8d0bd dirty=8 sha256=bcc4d0759e2bf045cced7db5b4002c6e320d57208a5ba3c7d49df1e3ebbe6e34 size=432267
 === 1. BUILD tahoe-run ===
--rwxr-xr-x 1 root root 8569552 Nov 28 02:42 tahoe-run
-0f631c0ccd76c3c4973ec800ffb1a38a0db2900169aa47a6e9d5b9c54369e501  /content/work-migracion/tahoe-run/tahoe-run
+-rwxr-xr-x 1 root root 8587616 Nov 28 02:59 tahoe-run
+69f9cdf613aea5721828bdea31278e21c0fc5bb11c3d635f89b46f7cd9a7eef2  /content/work-migracion/tahoe-run/tahoe-run
 === 2. CARGO TEST nucleo ===
    Compiling nucleo v0.1.0 (/content/work-migracion/tahoe-run/nucleo)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.62s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.85s
      Running unittests src/lib.rs (work-migracion/tahoe-run/nucleo/target/debug/deps/nucleo-7b36bf18e2cbfc44)
 
-running 157 tests
-test archivos::tests::conserva_modo_y_descarta_bits_no_reconocidos ... ok
-test archivos::tests::acceso_combina_eaccess_y_ambos_aliases_nofollow ... ok
+running 158 tests
 test archivos::tests::combina_flags_y_respeta_alias ... ok
 test archivos::tests::eventos_poll_en_ambos_sentidos ... ok
-test archivos::tests::plazo_pselect_conserva_redondeo_y_limites ... ok
-test archivos::tests::opciones_at_preservan_descriptores_y_ambos_aliases ... ok
 test archivos::tests::fcntl_conserva_el_modo_solo_en_lectura ... ok
+test archivos::tests::conserva_modo_y_descarta_bits_no_reconocidos ... ok
+test archivos::tests::acceso_combina_eaccess_y_ambos_aliases_nofollow ... ok
+test archivos::tests::opciones_at_preservan_descriptores_y_ambos_aliases ... ok
+test archivos::tests::plazo_pselect_conserva_redondeo_y_limites ... ok
 test archivos::tests::renombrar_ignora_opciones_no_emuladas ... ok
-test cred::tests::roundtrip_tahoe_cred_y_spawn_asid ... ok
-test cred::tests::identitysvc_opcodes_y_permisos ... ok
 test cred::tests::auditoria_layout_y_permisos ... ok
+test cred::tests::identitysvc_opcodes_y_permisos ... ok
 test cred::tests::transiciones_gid_y_grupos ... ok
-test cs::tests::parseo_nspid_y_thread_self ... ok
-test cs::tests::proc_stat_y_cmdline ... ok
 test cs::tests::fat_y_load_commands ... ok
-test cred::tests::transiciones_setuid_seteuid_y_setreuid ... ok
+test cs::tests::parseo_nspid_y_thread_self ... ok
+test cred::tests::roundtrip_tahoe_cred_y_spawn_asid ... ok
+test cs::tests::proc_stat_y_cmdline ... ok
 test cs::tests::superblob_codedirectory_y_limites ... ok
 test cs::tests::vectores_fips_sha1_y_sha256 ... ok
+test cred::tests::transiciones_setuid_seteuid_y_setreuid ... ok
 test desborde::tests::ruta ... ok
 test dsmos::tests::constantes_pi_extremos ... ok
 test dsmos::tests::inspeccion_desplazamientos_y_errores ... ok
 test dsmos::tests::vector_estandar_blowfish ... ok
 test dsmos::tests::descifrado_multipagina_y_cola_no_multiplo_de_8 ... ok
-test entrega_senal::conversion_tests::elegir_senal_general_y_pila_alterna ... ok
 test entrega_senal::conversion_tests::contexto_normal_y_rechazos ... ok
+test entrega_senal::conversion_tests::elegir_senal_general_y_pila_alterna ... ok
 test entrega_senal::conversion_tests::fp_offsets_y_reservados ... ok
-test entrega_senal::conversion_tests::frontera_por_valor_y_xstate_inicial ... ok
-test entrega_senal::conversion_tests::mascaras_y_senales_no_bloqueables ... ok
-test entrega_senal::conversion_tests::pendientes_y_prioridad ... ok
-test entrega_senal::tests::fp_legacy_y_truncados ... ok
-test entrega_senal::tests::redzone_y_alineacion ... ok
-test entrega_senal::tests::xstate_no_se_trunca ... ok
-test errno::tests::conserva_los_valores_sin_mapeo ... ok
 test desborde::tests::guardar_leer_y_borrar ... ok
+test entrega_senal::conversion_tests::frontera_por_valor_y_xstate_inicial ... ok
+test entrega_senal::conversion_tests::pendientes_y_prioridad ... ok
+test entrega_senal::tests::redzone_y_alineacion ... ok
+test entrega_senal::tests::fp_legacy_y_truncados ... ok
+test errno::tests::conserva_los_valores_sin_mapeo ... ok
+test entrega_senal::tests::xstate_no_se_trunca ... ok
 test errno::tests::errores_comunes_y_limites ... ok
 test fileport::tests::formato_socket_abstracto_y_truncado ... ok
 test fs2::tests::resolve_skip_casos ... ok
-test fs2::tests::uuid_y_flock_y_tiempos ... ok
 test fs2::tests::setattrlist_completo_y_errores ... ok
+test fs2::tests::uuid_y_flock_y_tiempos ... ok
 test fs::tests::dispositivos_alias_metal_y_discos ... ok
 test fs::tests::firmlinks_mountinfo_xattr_y_dirent ... ok
+test entrega_senal::conversion_tests::mascaras_y_senales_no_bloqueables ... ok
 test fs::tests::getattrlist_pack_y_mwl_fixups ... ok
+test fileport::tests::insercion_busqueda_y_reemplazo_circular ... ok
 test iokit::tests::guid_efi_edid_y_gpu_env ... ok
-test iokit::tests::herencia_planos_cursor_y_claves ... ok
 test iokit::tests::mach_auxiliares_stat_maps_vm_copy_y_extract_right ... ok
 test kqueue::tests::roundtrip_tres_layouts_kevent ... ok
-test fileport::tests::insercion_busqueda_y_reemplazo_circular ... ok
 test kqueue::tests::timer_y_plazo_casos_borde ... ok
 test kqueue::tests::user_fflags_senales_y_workloop_ctl ... ok
-test mach_cola::tests::full_timeout_kernel_once_error ... ok
 test mach_cola::tests::abi_and_limits ... ok
+test iokit::tests::herencia_planos_cursor_y_claves ... ok
 test mach_cola::tests::empty_enqueue_unlink_recycle ... ok
+test mach_cola::tests::full_timeout_kernel_once_error ... ok
 test mach_cola::tests::limits_and_nonempty_links ... ok
-test mach_derechos::tests::memory_lifetime_and_type ... ok
 test mach_derechos::tests::once_consumption_regrant_and_ffi ... ok
-test mach_derechos::tests::saturation_missing_slots_and_noops ... ok
-test mach_mig::tests::derecho_de_puerto ... ok
+test mach_derechos::tests::memory_lifetime_and_type ... ok
 test mach_derechos::tests::references_edges_and_ownership ... ok
+test mach_derechos::tests::saturation_missing_slots_and_noops ... ok
 test mach_mig::tests::memoria_y_puertos_ool ... ok
 test mach_mig::tests::simple_y_error_firmado ... ok
-test mach_mig::tests::id_no_desborda ... ok
 test mach_notificacion::tests::arm_rearm_sync_and_replace ... ok
+test mach_mig::tests::derecho_de_puerto ... ok
+test mach_mig::tests::id_no_desborda ... ok
 test mach_notificacion::tests::destroyed_restores_service_guard_and_dead_entry ... ok
 test mach_notificacion::tests::errors_limits_and_dead_names ... ok
 test mach_notificacion::tests::ffi_roundtrip_and_explicit_limit ... ok
-test mach_notificacion::tests::no_senders_consumes_only_without_holders ... ok
 test mach_notificacion::tests::notification_wire_layouts ... ok
 test mach_planificacion::tests::estados ... ok
 test mach_planificacion::tests::prioridades ... ok
@@ -85,88 +84,90 @@ test mach_puerto::tests::guards_every_transition_and_rejection_preserves_port ..
 test mach_puerto::tests::insert_duplicate_capacity_and_wrap ... ok
 test mach_puerto::tests::largest_snapshot_moves_all_32_memberships_and_ffi_roundtrip ... ok
 test mach_puerto::tests::missing_wrong_type_and_batch_bounds_are_atomic ... ok
-test mach_puerto::tests::remove_compacts_first_last_duplicates_and_zero_boundary ... ok
 test mach_puerto::tests::move_all_to_target_null_stale_and_same_target ... ok
+test mach_puerto::tests::remove_compacts_first_last_duplicates_and_zero_boundary ... ok
 test mach_puerto::tests::self_membership_uses_one_object_and_sequential_counts ... ok
 test mach_puerto::tests::zero_guard_can_be_guarded_again_as_in_original_c ... ok
 test mach_recepcion::tests::abi ... ok
+test mach_notificacion::tests::no_senders_consumes_only_without_holders ... ok
+test candado::pruebas::exclusion_entre_procesos ... ok
+test mach_recepcion::tests::cabeceras_y_disposiciones ... ok
 test mach_recepcion::tests::grande_solo_modifica_identidad ... ok
 test mach_recepcion::tests::trailers_bytes_y_opciones ... ok
-test mach_semaforo::tests::destroy_wakes_and_invalidates ... ok
-test mach_recepcion::tests::cabeceras_y_disposiciones ... ok
 test mach_semaforo::tests::all_only_existing_waiters ... ok
-test mach_semaforo::tests::wait_single ... ok
-test mach_semaforo::tests::psem_nombre_y_banderas ... ok
 test mach_semaforo::tests::timeout_and_errors ... ok
+test mach_semaforo::tests::destroy_wakes_and_invalidates ... ok
+test mach_semaforo::tests::psem_nombre_y_banderas ... ok
+test mach_semaforo::tests::wait_single ... ok
 test marco_senal::tests::layouts ... ok
 test main_ffi::tests::tls_restorer_y_logf_variadica ... ok
-test marco_senal::tests::marco_limites_y_token ... ok
 test marco_senal::tests::roundtrip_y_offsets ... ok
+test marco_senal::tests::marco_limites_y_token ... ok
 test marcos_activos::tests::anidados_no_se_retiran ... ok
-test marco_senal::tests::todos_los_truncados_sin_escritura_parcial ... ok
 test marcos_activos::tests::metadatos_invalidos_no_autorizan_retirada ... ok
 test marcos_activos::tests::reuso_invalida_solo_el_prefijo_necesario ... ok
 test mensaje::tests::interfaz_c ... ok
 test mensaje::tests::mensaje_simple_sin_descriptores ... ok
-test mensaje::tests::puerto_con_guarda_no_es_memoria ... ok
 test mensaje::tests::mensajes_mal_formados ... ok
-test net::tests::sockaddr_unix_inet_inet6_y_errores ... ok
+test mensaje::tests::puerto_con_guarda_no_es_memoria ... ok
+test mensaje::tests::puerto_memoria_y_puertos ... ok
 test net::tests::icmp_cabecera_checksum_y_kev_vendor ... ok
 test net::tests::termios_ida_y_vuelta ... ok
-test mensaje::tests::puerto_memoria_y_puertos ... ok
-test port::tests::bucket_y_nombres_muertos ... ok
+test net::tests::sockaddr_unix_inet_inet6_y_errores ... ok
+test port::tests::archivo_shm_del_arranque_coincide_todos ... ok
+test marco_senal::tests::todos_los_truncados_sin_escritura_parcial ... ok
 test port::tests::atributos_de_puerto ... ok
+test port::tests::bucket_y_nombres_muertos ... ok
 test port::tests::proc_stat_y_status ... ok
+test port::tests::tipos_y_referencias_de_puerto ... ok
 test proc::tests::rlimit_itimer_wait4_y_meminfo ... ok
 test proc::tests::shebang_macho_stubs_y_shm ... ok
-test proc::tests::workqueue_prioridades_y_diagnostico ... ok
 test port::tests::syslog_entorno_rmap_y_sockets ... ok
-test port::tests::tipos_y_referencias_de_puerto ... ok
-test psynch::tests::cv_signal_y_broadcast_no_acumulan_sin_waiters ... ok
-test candado::pruebas::exclusion_entre_procesos ... ok
-test psynch::tests::mutex_handoff_preserva_entregas_previas ... ok
+test proc::tests::workqueue_prioridades_y_diagnostico ... ok
 test psynch::tests::plazo_cvwait_casos_borde ... ok
 test red::tests::bits_desconocidos_no_se_filtran ... ok
+test psynch::tests::mutex_handoff_preserva_entregas_previas ... ok
+test psynch::tests::cv_signal_y_broadcast_no_acumulan_sin_waiters ... ok
 test red::tests::familia_ipv6_y_valores_sin_conversion ... ok
 test red::tests::opciones_sol_socket_y_huecos ... ok
 test red::tests::todas_las_combinaciones_conocidas ... ok
-test runtime::tests::fat_macho_subcache_y_passwd ... ok
-test runtime::tests::rebase_chain_v2_reubica_cadena_y_respeta_cero ... ok
-test runtime::tests::patch_cpu_sidt_y_resolve_skip ... ok
 test runtime::tests::bsdinfo_y_proc_stat_coinciden_con_xnu ... ok
 test runtime::tests::emulate_sidt_decodifica_rsp_rbp_y_rip_rel ... ok
-test rwlock::pruebas::desbloqueo_antes_que_el_escritor_prepost ... ok
+test runtime::tests::fat_macho_subcache_y_passwd ... ok
+test runtime::tests::patch_cpu_sidt_y_resolve_skip ... ok
+test runtime::tests::rebase_chain_v2_reubica_cadena_y_respeta_cero ... ok
 test rwlock::pruebas::colas_sin_uso_se_liberan_a_los_10_s ... ok
-test rwlock::pruebas::escritor_espera_y_el_desbloqueo_se_lo_da ... ok
-test rwlock::pruebas::lector_antes_que_escritor_solo_entra_el_lector ... ok
-test rwlock::pruebas::la_cola_se_ordena_por_secuencia ... ok
+test rwlock::pruebas::desbloqueo_antes_que_el_escritor_prepost ... ok
 test rwlock::pruebas::desbloqueo_espurio_se_ignora ... ok
-test rwlock::pruebas::lectores_sin_escritores_entran_todos_y_se_solapan ... ok
+test rwlock::pruebas::escritor_espera_y_el_desbloqueo_se_lo_da ... ok
+test candado::pruebas::exclusion_entre_hilos ... ok
 test rwlock::pruebas::secuencias_circulares ... ok
-test rwlock::pruebas::reinicio_del_cerrojo_borra_preposts ... ok
+test rwlock::pruebas::lector_antes_que_escritor_solo_entra_el_lector ... ok
 test senales::tests::atrapables_reiniciables_y_mascaras ... ok
-test senales::tests::parada_y_continuacion ... ok
-test senales::tests::terminacion_y_core ... ok
-test senales::tests::salidas_normales ... ok
-test spawn::tests::cuenta_no_se_trunca ... ok
-test spawn::tests::layout_ffi ... ok
-test rwlock::pruebas::varias_direcciones_y_tabla_llena ... ok
 test senales::tests::limites_y_senales ... ok
+test rwlock::pruebas::lectores_sin_escritores_entran_todos_y_se_solapan ... ok
+test senales::tests::parada_y_continuacion ... ok
+test rwlock::pruebas::la_cola_se_ordena_por_secuencia ... ok
+test rwlock::pruebas::reinicio_del_cerrojo_borra_preposts ... ok
+test senales::tests::salidas_normales ... ok
+test spawn::tests::layout_ffi ... ok
+test senales::tests::terminacion_y_core ... ok
+test spawn::tests::cuenta_no_se_trunca ... ok
 test spawn::tests::plan_fds_altos_y_repetidos ... ok
-test spawn::tests::ruta_y_flags ... ok
 test spawn::tests::plan_limite_de_acciones ... ok
-test stat_darwin::tests::statfs_reserva_campos_y_termina_nombres ... ok
+test spawn::tests::ruta_y_flags ... ok
 test spawn::tests::tipos_y_descriptores ... ok
 test stat_darwin::tests::layout_y_campos_reservados ... ok
+test stat_darwin::tests::statfs_reserva_campos_y_termina_nombres ... ok
 test sysctl::tests::parsers_proc_loadavg_swap_y_route ... ok
 test sysctl::tests::smbios_y_boot_session ... ok
 test sysctl::tests::recorrido_completo_de_mib_en_orden_estricto ... ok
-test candado::pruebas::exclusion_entre_hilos ... ok
+test rwlock::pruebas::varias_direcciones_y_tabla_llena ... ok
 test candado::pruebas::espera_con_aviso_y_con_plazo ... ok
 test candado::pruebas::dueno_muerto_se_recupera ... ok
 test candado::pruebas::dueno_zombi_se_recupera ... ok
 
-test result: ok. 157 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+test result: ok. 158 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
 
 === 3. SUBSYSTEM TEST IN RECOVERY ===
 --- 3a. Compilar y ejecutar sondas Mach-O (tools/macos/) ---
@@ -212,19 +213,19 @@ warning: 1 warning emitted
 bin/spawnprobe
 tahoe-run: caché mapeada en 0x7ff800000000
 tahoe-run: commpage listo (tsc ~ 2250 MHz, 8 cpus)
-tahoe-run: <181605> cargado dyld                         mh=0x7ff000000000 entrada=0x7ff000004e50 tipo=7
-tahoe-run: <181605> cargado machprobe                    mh=0x100000000 entrada=0x100000480 tipo=2
-tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefd7e0)
+tahoe-run: <213419> cargado dyld                         mh=0x7ff000000000 entrada=0x7ff000004e50 tipo=7
+tahoe-run: <213419> cargado machprobe                    mh=0x100000000 entrada=0x100000480 tipo=2
+tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefd6f0)
     open("/content/work-migracion/tools/macos/bin/machprobe") -> -1 No such file or directory
     open("/content/work-migracion/tools/macos/bin") -> -1 No such file or directory
     __mac_syscall("Sandbox", llamada=2) -> aceptada
     __mac_syscall("AMFI", llamada=90) -> aceptada
     __mac_syscall("Sandbox", llamada=2) -> aceptada
     open("/content/work-migracion/tools/macos/bin/machprobe") -> -1 No such file or directory
-    bootstrap <181605>: nulo 0x0 (propio=0x0 registrado=de la región, launchd registró 0x0)
+    bootstrap <213419>: nulo 0x0 (propio=0x0 registrado=de la región, launchd registró 0x0)
     open("/content/work-migracion/tools/macos/bin/machprobe") -> -1 No such file or directory
     open("/content/work-migracion/tools/macos/bin") -> -1 No such file or directory
-    [syslog] `0Ki|t/:}|{LLDLUU1D|2M!2|gom|bundle /content/work-migracion/tools/macos/bin/machprobe missing from disk and dyld shared cache|com.apple.xpc.bundle|
+    [syslog] t/:}|{LLDLUU1D|2M!2|gom|bundle /content/work-migracion/tools/macos/bin/machprobe missing from disk and dyld shared cache|com.apple.xpc.bundle|
     open("/var/db/ConfigurationProfiles/Settings/com.apple.InternalDiagnostics.plist") -> -1 No such file or directory
     open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
     open("/System/Library/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
@@ -247,26 +248,26 @@ tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefd7e0)
     open("/Library/Preferences/FeatureFlags/Global.plist") -> -1 No such file or directory
     open("/Library/Preferences/FeatureFlags/Profiles.plist") -> -1 No such file or directory
     open("/Library/Preferences/FeatureFlags/Settings.plist") -> -1 No such file or directory
-    insert_member <181605>: 0x2c03 en 0x2d03 -> 17
-    puerto 0x2c03 destruido por pid 181605 (cola=0)
-    puerto 0x2d03 destruido por pid 181605 (cola=0)
+    insert_member <213419>: 0x2c03 en 0x2d03 -> 17
+    puerto 0x2c03 destruido por pid 213419 (cola=0)
+    puerto 0x2d03 destruido por pid 213419 (cola=0)
 MACH_PUERTOS_SEMAFOROS_OK
-    fin <181605> [machprobe] exit(0) cpu=0.04s llamadas bsd=186 mach=122 manejador=0.03s
+    fin <213419> [machprobe] exit(0) cpu=0.04s llamadas bsd=191 mach=122 manejador=0.03s
 tahoe-run: caché mapeada en 0x7ff800000000
 tahoe-run: commpage listo (tsc ~ 2250 MHz, 8 cpus)
-tahoe-run: <181608> cargado dyld                         mh=0x7ff000000000 entrada=0x7ff000004e50 tipo=7
-tahoe-run: <181608> cargado signalprobe                  mh=0x100000000 entrada=0x1000005f0 tipo=2
-tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefd7d0)
+tahoe-run: <213422> cargado dyld                         mh=0x7ff000000000 entrada=0x7ff000004e50 tipo=7
+tahoe-run: <213422> cargado signalprobe                  mh=0x100000000 entrada=0x1000005f0 tipo=2
+tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefd6f0)
     open("/content/work-migracion/tools/macos/bin/signalprobe") -> -1 No such file or directory
     open("/content/work-migracion/tools/macos/bin") -> -1 No such file or directory
     __mac_syscall("Sandbox", llamada=2) -> aceptada
     __mac_syscall("AMFI", llamada=90) -> aceptada
     __mac_syscall("Sandbox", llamada=2) -> aceptada
     open("/content/work-migracion/tools/macos/bin/signalprobe") -> -1 No such file or directory
-    bootstrap <181608>: nulo 0x0 (propio=0x0 registrado=de la región, launchd registró 0x0)
+    bootstrap <213422>: nulo 0x0 (propio=0x0 registrado=de la región, launchd registró 0x0)
     open("/content/work-migracion/tools/macos/bin/signalprobe") -> -1 No such file or directory
     open("/content/work-migracion/tools/macos/bin") -> -1 No such file or directory
-    [syslog] JpGk|t/:}|{LLD|UU1D|gom|bundle /content/work-migracion/tools/macos/bin/signalprobe missing from disk and dyld shared cache|com.apple.xpc.bundle|
+    [syslog] t/:}|{LLD|UU1D|gom|bundle /content/work-migracion/tools/macos/bin/signalprobe missing from disk and dyld shared cache|com.apple.xpc.bundle|
     open("/var/db/ConfigurationProfiles/Settings/com.apple.InternalDiagnostics.plist") -> -1 No such file or directory
     open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
     open("/System/Library/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
@@ -290,22 +291,22 @@ tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefd7d0)
     open("/Library/Preferences/FeatureFlags/Profiles.plist") -> -1 No such file or directory
     open("/Library/Preferences/FeatureFlags/Settings.plist") -> -1 No such file or directory
 SENALES_MASCARAS_SIGINFO_OK
-    fin <181608> [signalprobe] exit(0) cpu=0.03s llamadas bsd=203 mach=101 manejador=0.02s
+    fin <213422> [signalprobe] exit(0) cpu=0.03s llamadas bsd=203 mach=101 manejador=0.02s
 tahoe-run: caché mapeada en 0x7ff800000000
 tahoe-run: commpage listo (tsc ~ 2250 MHz, 8 cpus)
-tahoe-run: <181611> cargado dyld                         mh=0x7ff000000000 entrada=0x7ff000004e50 tipo=7
-tahoe-run: <181611> cargado signaljumpprobe              mh=0x100000000 entrada=0x100000560 tipo=2
-tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefd7d0)
+tahoe-run: <213425> cargado dyld                         mh=0x7ff000000000 entrada=0x7ff000004e50 tipo=7
+tahoe-run: <213425> cargado signaljumpprobe              mh=0x100000000 entrada=0x100000560 tipo=2
+tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefd6e0)
     open("/content/work-migracion/tools/macos/bin/signaljumpprobe") -> -1 No such file or directory
     open("/content/work-migracion/tools/macos/bin") -> -1 No such file or directory
     __mac_syscall("Sandbox", llamada=2) -> aceptada
     __mac_syscall("AMFI", llamada=90) -> aceptada
     __mac_syscall("Sandbox", llamada=2) -> aceptada
     open("/content/work-migracion/tools/macos/bin/signaljumpprobe") -> -1 No such file or directory
-    bootstrap <181611>: nulo 0x0 (propio=0x0 registrado=de la región, launchd registró 0x0)
+    bootstrap <213425>: nulo 0x0 (propio=0x0 registrado=de la región, launchd registró 0x0)
     open("/content/work-migracion/tools/macos/bin/signaljumpprobe") -> -1 No such file or directory
     open("/content/work-migracion/tools/macos/bin") -> -1 No such file or directory
-    [syslog] <a&m|t/:}|{LLD|UU1D|gom|bundle /content/work-migracion/tools/macos/bin/signaljumpprobe missing from disk and dyld shared cache|com.apple.xpc.bundle|
+    [syslog] t/:}|{LLD|UU1D|gom|bundle /content/work-migracion/tools/macos/bin/signaljumpprobe missing from disk and dyld shared cache|com.apple.xpc.bundle|
     open("/var/db/ConfigurationProfiles/Settings/com.apple.InternalDiagnostics.plist") -> -1 No such file or directory
     open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
     open("/System/Library/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
@@ -329,19 +330,19 @@ tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefd7d0)
     open("/Library/Preferences/FeatureFlags/Profiles.plist") -> -1 No such file or directory
     open("/Library/Preferences/FeatureFlags/Settings.plist") -> -1 No such file or directory
 SIGLONGJMP_REPETIDO_OK veces=24 internas=12
-    fin <181611> [signaljumpprobe] exit(0) cpu=0.03s llamadas bsd=344 mach=101 manejador=0.02s
+    fin <213425> [signaljumpprobe] exit(0) cpu=0.03s llamadas bsd=344 mach=101 manejador=0.02s
 tahoe-run: caché mapeada en 0x7ff800000000
 tahoe-run: commpage listo (tsc ~ 2250 MHz, 8 cpus)
-tahoe-run: <181614> cargado dyld                         mh=0x7ff000000000 entrada=0x7ff000004e50 tipo=7
-tahoe-run: <181614> cargado spawnprobe                   mh=0x100000000 entrada=0x100000430 tipo=2
-tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefd7d0)
+tahoe-run: <213428> cargado dyld                         mh=0x7ff000000000 entrada=0x7ff000004e50 tipo=7
+tahoe-run: <213428> cargado spawnprobe                   mh=0x100000000 entrada=0x100000430 tipo=2
+tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefd6f0)
     open("/content/work-migracion/tools/macos/bin/spawnprobe") -> -1 No such file or directory
     open("/content/work-migracion/tools/macos/bin") -> -1 No such file or directory
     __mac_syscall("Sandbox", llamada=2) -> aceptada
     __mac_syscall("AMFI", llamada=90) -> aceptada
     __mac_syscall("Sandbox", llamada=2) -> aceptada
     open("/content/work-migracion/tools/macos/bin/spawnprobe") -> -1 No such file or directory
-    bootstrap <181614>: nulo 0x0 (propio=0x0 registrado=de la región, launchd registró 0x0)
+    bootstrap <213428>: nulo 0x0 (propio=0x0 registrado=de la región, launchd registró 0x0)
     open("/content/work-migracion/tools/macos/bin/spawnprobe") -> -1 No such file or directory
     open("/content/work-migracion/tools/macos/bin") -> -1 No such file or directory
     [syslog] t/:}|{LLDsUU1D|({J2|gom|bundle /content/work-migracion/tools/macos/bin/spawnprobe missing from disk and dyld shared cache|com.apple.xpc.bundle|
@@ -367,17 +368,17 @@ tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefd7d0)
     open("/Library/Preferences/FeatureFlags/Global.plist") -> -1 No such file or directory
     open("/Library/Preferences/FeatureFlags/Profiles.plist") -> -1 No such file or directory
     open("/Library/Preferences/FeatureFlags/Settings.plist") -> -1 No such file or directory
-    posix_spawn <181614>("/usr/bin/true") attr_flags=0x0 ad=0,0,418,7e8d5f808c00,0,0
+    posix_spawn <213428>("/usr/bin/true") attr_flags=0x0 ad=0,0,418,79394b808c00,0,0
 tahoe-run: caché mapeada en 0x7ff800000000
 tahoe-run: commpage listo (tsc ~ 2250 MHz, 8 cpus)
-tahoe-run: <181617> cargado dyld                         mh=0x7ff000000000 entrada=0x7ff000004e50 tipo=7
-tahoe-run: <181617> cargado true                         mh=0x100000000 entrada=0x100000388 tipo=2
+tahoe-run: <213431> cargado dyld                         mh=0x7ff000000000 entrada=0x7ff000004e50 tipo=7
+tahoe-run: <213431> cargado true                         mh=0x100000000 entrada=0x100000388 tipo=2
 tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfeffd60)
     __mac_syscall("Sandbox", llamada=2) -> aceptada
     __mac_syscall("AMFI", llamada=90) -> aceptada
     __mac_syscall("Sandbox", llamada=2) -> aceptada
     __mac_syscall("Sandbox", llamada=2) -> aceptada
-    bootstrap <181617>: nulo 0x0 (propio=0x0 registrado=de la región, launchd registró 0x0)
+    bootstrap <213431>: nulo 0x0 (propio=0x0 registrado=de la región, launchd registró 0x0)
     open("/usr/bin/Info.plist") -> -1 No such file or directory
     open("/var/db/ConfigurationProfiles/Settings/com.apple.InternalDiagnostics.plist") -> -1 No such file or directory
     open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
@@ -401,25 +402,25 @@ tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfeffd60)
     open("/Library/Preferences/FeatureFlags/Global.plist") -> -1 No such file or directory
     open("/Library/Preferences/FeatureFlags/Profiles.plist") -> -1 No such file or directory
     open("/Library/Preferences/FeatureFlags/Settings.plist") -> -1 No such file or directory
-    fin <181617> [true] exit(0) cpu=0.01s llamadas bsd=202 mach=95 manejador=0.00s
-    posix_spawn <181614>("/bin/sh") attr_flags=0x4000 ad=f8,600003e00000,418,7e8d5f808c00,0,0
-    [syslog] 0AF|t/:}|gom|assertion failed: 25G83: libxpc.dylib + 188720 [19C9DA96-742F-3A7D-A22D-E1DF683CE47B]: 0x9|com.apple.os_debug_log|
+    fin <213431> [true] exit(0) cpu=0.01s llamadas bsd=197 mach=95 manejador=0.00s
+    posix_spawn <213428>("/bin/sh") attr_flags=0x4000 ad=f8,600003e00000,418,79394b808c00,0,0
+    [syslog] I7O|0AF|t/:}|gom|assertion failed: 25G83: libxpc.dylib + 188720 [19C9DA96-742F-3A7D-A22D-E1DF683CE47B]: 0x9|com.apple.os_debug_log|
     [syslog] 0AF|t/:}|gom|assertion failed: 25G83: libxpc.dylib + 188720 [19C9DA96-742F-3A7D-A22D-E1DF683CE47B]: 0x9|com.apple.os_debug_log|
 SPAWN_FD_ALTO_OK
 SPAWN_SIN_TRUNCAR_OK
-    fin <181614> [spawnprobe] exit(0) cpu=0.04s llamadas bsd=2239 mach=102 manejador=0.05s
+    fin <213428> [spawnprobe] exit(0) cpu=0.04s llamadas bsd=2239 mach=102 manejador=0.06s
 tahoe-run: caché mapeada en 0x7ff800000000
 tahoe-run: commpage listo (tsc ~ 2250 MHz, 8 cpus)
-tahoe-run: <181622> cargado dyld                         mh=0x7ff000000000 entrada=0x7ff000004e50 tipo=7
-tahoe-run: <181622> cargado decmpfs                      mh=0x100000000 entrada=0x100000670 tipo=2
-tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefd7a0)
+tahoe-run: <213433> cargado dyld                         mh=0x7ff000000000 entrada=0x7ff000004e50 tipo=7
+tahoe-run: <213433> cargado decmpfs                      mh=0x100000000 entrada=0x100000670 tipo=2
+tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefd6b0)
     open("/content/work-migracion/tools/macos/bin/decmpfs") -> -1 No such file or directory
     open("/content/work-migracion/tools/macos/bin") -> -1 No such file or directory
     __mac_syscall("Sandbox", llamada=2) -> aceptada
     __mac_syscall("AMFI", llamada=90) -> aceptada
     __mac_syscall("Sandbox", llamada=2) -> aceptada
     open("/content/work-migracion/tools/macos/bin/decmpfs") -> -1 No such file or directory
-    bootstrap <181622>: nulo 0x0 (propio=0x0 registrado=de la región, launchd registró 0x0)
+    bootstrap <213433>: nulo 0x0 (propio=0x0 registrado=de la región, launchd registró 0x0)
     open("/content/work-migracion/tools/macos/bin/decmpfs") -> -1 No such file or directory
     open("/content/work-migracion/tools/macos/bin") -> -1 No such file or directory
     [syslog] t/:}|{LLD|UU1D|c)2|gom|bundle /content/work-migracion/tools/macos/bin/decmpfs missing from disk and dyld shared cache|com.apple.xpc.bundle|
@@ -445,7 +446,7 @@ tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefd7a0)
     open("/Library/Preferences/FeatureFlags/Global.plist") -> -1 No such file or directory
     open("/Library/Preferences/FeatureFlags/Profiles.plist") -> -1 No such file or directory
     open("/Library/Preferences/FeatureFlags/Settings.plist") -> -1 No such file or directory
-    fin <181622> [decmpfs] exit(0) cpu=0.03s llamadas bsd=193 mach=101 manejador=0.02s
+    fin <213433> [decmpfs] exit(0) cpu=0.03s llamadas bsd=188 mach=101 manejador=0.02s
 descomprimidos 0, con error 0
 --- 3b. Señales externas (probar-senales-externas.py y probar-sigint-info.py) ---
 {"senal": "INT", "enviado": true, "aprobado": true, "retorno": 0}
@@ -460,7 +461,11 @@ PTY Ctrl-C: APROBADO
 PTY Ctrl-C foreground: APROBADO
 PTY Ctrl-Z/jobs/bg/fg: APROBADO
 --- 3d. Arranque de launchd real + tools/shell_survey.sh (79 órdenes) ---
-launchd arrancado (pid 181791 en Linux); esperando 16 s a los servicios...
+Limpieza /dev/shm: eliminados 1036 archivos huérfanos (755.3 MB reales liberados); sesiones vivas intactas=0
+Procesos tahoe-run: 0  PSS_total=0.0 MB  VmRSS_suma=0.0 MB  sesiones_activas=0
+/dev/shm activos:      0 archivos | real=    0.0 MB | aparente=     0.0 MB
+/dev/shm huérfanos:    0 archivos | real=    0.0 MB | aparente=     0.0 MB
+launchd arrancado (pid 213602 en Linux); esperando 16 s a los servicios...
 (launchd listo tras 0 s)
 OK        sw_vers                                  
 OK        uname -a                                 
@@ -468,7 +473,7 @@ OK        id
 OK        whoami                                   
 OK        hostname                                 
 OK        date                                     
-SEÑAL 6  uptime                                   dyld[1752]: Library not loaded: /usr/lib/libsbuf.dylib
+SEÑAL 6  uptime                                   dyld[1731]: Library not loaded: /usr/lib/libsbuf.dylib
 OK        ls -la /                                 
 OK        ps ax                                    
 NO DISP   top -l 1 -n 5                            no instalado: top
@@ -545,7 +550,7 @@ Resumen: 61 OK, 17 NO DISP, 0 ERR, 0 COLGADA, 1 SEÑAL (total 79; 61/62 disponib
 --- Resumen de shell_survey.sh con launchd ---
 SURVEY_LAUNCHD_SUMMARY: total=79 disponibles=62 ok=61 no_disp=17 err=0 colgadas=0 senal=1
 --- 3d-bis. Comandos avanzados bajo launchd (diskutil apfs, security/llaveros, launchctl, hw.product, log show) ---
-launchd arrancado (pid 188737 en Linux); esperando 16 s a los servicios...
+launchd arrancado (pid 220885 en Linux); esperando 16 s a los servicios...
 [sysctl hw.product]
 hw.product=MacBookPro16,1
 [launchctl list]
@@ -554,36 +559,40 @@ LAUNCHCTL_SERVICES: total=169 running=62 nonzero=[com.apple.cmio.registerassista
 APFS Container (1 found)
     APFS Container Reference:     disk1
     Size (Capacity Ceiling):      242486079488 B (242.5 GB)
-    Capacity In Use By Volumes:   4814475264 B (4.8 GB) (2.0% used)
+    Capacity In Use By Volumes:   4819021824 B (4.8 GB) (2.0% used)
     +-> Volume disk1s1 B0070000-0000-4000-8000-000000000001
 [security llavero de usuario]
 [security llavero del sistema]
--rw-r--r--  1 root  wheel  20460 Nov 28 02:43 /Library/Keychains/System.keychain
--r--------  1 root  wheel     48 Nov 28 02:43 /var/db/SystemKey
+-rw-r--r--  1 root  wheel  20460 Nov 28 03:00 /Library/Keychains/System.keychain
+-r--------  1 root  wheel     48 Nov 28 03:00 /var/db/SystemKey
 sys_unlock_u_rc=0
 sys_add_pw_rc=0
 sys_find_pw=syspass123 rc=0
 [log show --last 1m]
-real 1.28
-user 0.12
-sys 0.10
+real 1.33
+user 0.16
+sys 0.12
 SEC3_SISTEMA_LAUNCHD_OK
 --- [FALTA] restantes en arranque launchd ---
      61   [FALTA] <PID> bsd 501 necp_open
      20   [FALTA] <PID> bsd 245 ffsctl
       6   [FALTA] <PID> bsd 502 necp_client_action
       5   [FALTA] <PID> bsd 522 necp_session_open
+--- 3d-ter. Verificar cero fugas de /dev/shm tras detener launchd ---
+Procesos tahoe-run: 0  PSS_total=0.0 MB  VmRSS_suma=0.0 MB  sesiones_activas=0
+/dev/shm activos:      0 archivos | real=    0.0 MB | aparente=     0.0 MB
+/dev/shm huérfanos:    0 archivos | real=    0.0 MB | aparente=     0.0 MB
 --- 3e. Pruebas del anfitrión Rust (test/sud y test/run_add_arrays) ---
    Compiling libc v0.2.191
    Compiling sud-syscall-dispatch v0.1.0 (/content/work-migracion/test/sud)
-    Finished `release` profile [optimized] target(s) in 1.32s
+    Finished `release` profile [optimized] target(s) in 1.36s
      Running `work-migracion/test/sud/target/release/sud-syscall-dispatch`
 getpid Darwin: 4242; syscall desconocida: -38; intercepciones: 2
-   Compiling ash v0.38.0+1.3.281
    Compiling cfg-if v1.0.5
+   Compiling ash v0.38.0+1.3.281
    Compiling libloading v0.8.9
    Compiling run-add-arrays v0.1.0 (/content/work-migracion/test/run_add_arrays)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.19s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.94s
      Running unittests src/main.rs (work-migracion/test/run_add_arrays/target/debug/deps/run_add_arrays-449d4350b59a6062)
 
 running 1 test
@@ -591,11 +600,11 @@ test tests::spirv_y_verificacion ... ok
 
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-   Compiling cfg-if v1.0.5
    Compiling ash v0.38.0+1.3.281
+   Compiling cfg-if v1.0.5
    Compiling libloading v0.8.9
    Compiling run-add-arrays v0.1.0 (/content/work-migracion/test/run_add_arrays)
-    Finished `release` profile [optimized] target(s) in 11.13s
+    Finished `release` profile [optimized] target(s) in 11.83s
      Running `work-migracion/test/run_add_arrays/target/release/run-add-arrays /content/work-migracion/test/add_arrays.vulkan1.2.spv`
 GPU: llvmpipe (LLVM 20.1.2, 256 bits) (Vulkan 1.4)  shaderInt64=1
 pipeline de cómputo creado

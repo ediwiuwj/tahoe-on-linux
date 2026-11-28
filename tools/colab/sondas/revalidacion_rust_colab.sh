@@ -34,13 +34,14 @@ python3 "$WORK/tools/probar-shell-pty.py" --root "$ROOT" --run "$RUN" --salida "
 rm -rf "$OUT_PTY"
 
 echo "--- 3d. Arranque de launchd real + tools/shell_survey.sh (79 órdenes) ---"
-# Limpiar cualquier launchd huérfano previo
+# Limpiar cualquier launchd huérfano previo y residuos de corridas anteriores en /dev/shm
 for p in $(pgrep -x tahoe-run 2>/dev/null || true); do
     if [ "$(awk '/^NSpid/{print $NF}' /proc/$p/status 2>/dev/null)" = 1 ]; then
         kill -9 "$p" 2>/dev/null || true
     fi
 done
 sleep 0.5
+python3 "$WORK/tools/diag/shm_fugas.py" --limpiar
 
 SURVEY_OUT="/tmp/reval-survey-$$.txt"
 SURVEY_LOG="/tmp/reval-launchd-$$.log"
@@ -143,6 +144,9 @@ echo "SEC3_SISTEMA_LAUNCHD_OK"
 echo "--- [FALTA] restantes en arranque launchd ---"
 grep '\[FALTA\]' "$SEC3_LOG" | sed -E 's/<[0-9:]+>/<PID>/g; s/\(.*//g' | sort | uniq -c | sort -rn | head -n 15 || true
 rm -f "$SEC3_LOG"
+
+echo "--- 3d-ter. Verificar cero fugas de /dev/shm tras detener launchd ---"
+python3 "$WORK/tools/diag/shm_fugas.py" --verificar-limpio
 
 echo "--- 3e. Pruebas del anfitrión Rust (test/sud y test/run_add_arrays) ---"
 cargo run --release --locked --manifest-path "$WORK/test/sud/Cargo.toml"
