@@ -1,0 +1,900 @@
+=== 1. BUILD tahoe-run ===
+-rwxr-xr-x 1 root root 8461112 Nov 28 01:09 tahoe-run
+23d1f66fc6ce41e8fec2ccc1b99f36ae2dd34e5a2bd9bf2261c3db3ec333038a  /content/work-migracion/tahoe-run/tahoe-run
+=== 2. CARGO TEST nucleo ===
+   Compiling nucleo v0.1.0 (/content/work-migracion/tahoe-run/nucleo)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.17s
+     Running unittests src/lib.rs (work-migracion/tahoe-run/nucleo/target/debug/deps/nucleo-7b36bf18e2cbfc44)
+
+running 156 tests
+test archivos::tests::combina_flags_y_respeta_alias ... ok
+test archivos::tests::acceso_combina_eaccess_y_ambos_aliases_nofollow ... ok
+test archivos::tests::eventos_poll_en_ambos_sentidos ... ok
+test archivos::tests::conserva_modo_y_descarta_bits_no_reconocidos ... ok
+test archivos::tests::opciones_at_preservan_descriptores_y_ambos_aliases ... ok
+test archivos::tests::fcntl_conserva_el_modo_solo_en_lectura ... ok
+test archivos::tests::plazo_pselect_conserva_redondeo_y_limites ... ok
+test archivos::tests::renombrar_ignora_opciones_no_emuladas ... ok
+test cred::tests::auditoria_layout_y_permisos ... ok
+test cred::tests::identitysvc_opcodes_y_permisos ... ok
+test cred::tests::roundtrip_tahoe_cred_y_spawn_asid ... ok
+test cred::tests::transiciones_gid_y_grupos ... ok
+test cs::tests::fat_y_load_commands ... ok
+test cred::tests::transiciones_setuid_seteuid_y_setreuid ... ok
+test cs::tests::proc_stat_y_cmdline ... ok
+test cs::tests::superblob_codedirectory_y_limites ... ok
+test cs::tests::vectores_fips_sha1_y_sha256 ... ok
+test desborde::tests::ruta ... ok
+test dsmos::tests::constantes_pi_extremos ... ok
+test dsmos::tests::descifrado_multipagina_y_cola_no_multiplo_de_8 ... ok
+test dsmos::tests::inspeccion_desplazamientos_y_errores ... ok
+test desborde::tests::guardar_leer_y_borrar ... ok
+test entrega_senal::conversion_tests::elegir_senal_general_y_pila_alterna ... ok
+test dsmos::tests::vector_estandar_blowfish ... ok
+test entrega_senal::conversion_tests::contexto_normal_y_rechazos ... ok
+test entrega_senal::conversion_tests::fp_offsets_y_reservados ... ok
+test entrega_senal::conversion_tests::frontera_por_valor_y_xstate_inicial ... ok
+test entrega_senal::conversion_tests::mascaras_y_senales_no_bloqueables ... ok
+test entrega_senal::conversion_tests::pendientes_y_prioridad ... ok
+test entrega_senal::tests::fp_legacy_y_truncados ... ok
+test entrega_senal::tests::redzone_y_alineacion ... ok
+test errno::tests::errores_comunes_y_limites ... ok
+test entrega_senal::tests::xstate_no_se_trunca ... ok
+test errno::tests::conserva_los_valores_sin_mapeo ... ok
+test fileport::tests::formato_socket_abstracto_y_truncado ... ok
+test fs2::tests::resolve_skip_casos ... ok
+test fs2::tests::setattrlist_completo_y_errores ... ok
+test fs2::tests::uuid_y_flock_y_tiempos ... ok
+test fs::tests::dispositivos_alias_metal_y_discos ... ok
+test fs::tests::firmlinks_mountinfo_xattr_y_dirent ... ok
+test fs::tests::getattrlist_pack_y_mwl_fixups ... ok
+test fileport::tests::insercion_busqueda_y_reemplazo_circular ... ok
+test iokit::tests::herencia_planos_cursor_y_claves ... ok
+test iokit::tests::guid_efi_edid_y_gpu_env ... ok
+test iokit::tests::mach_auxiliares_stat_maps_vm_copy_y_extract_right ... ok
+test kqueue::tests::roundtrip_tres_layouts_kevent ... ok
+test kqueue::tests::timer_y_plazo_casos_borde ... ok
+test kqueue::tests::user_fflags_senales_y_workloop_ctl ... ok
+test mach_cola::tests::empty_enqueue_unlink_recycle ... ok
+test mach_cola::tests::limits_and_nonempty_links ... ok
+test mach_derechos::tests::memory_lifetime_and_type ... ok
+test mach_cola::tests::abi_and_limits ... ok
+test mach_cola::tests::full_timeout_kernel_once_error ... ok
+test mach_derechos::tests::references_edges_and_ownership ... ok
+test mach_derechos::tests::once_consumption_regrant_and_ffi ... ok
+test mach_derechos::tests::saturation_missing_slots_and_noops ... ok
+test mach_mig::tests::id_no_desborda ... ok
+test mach_mig::tests::derecho_de_puerto ... ok
+test mach_mig::tests::memoria_y_puertos_ool ... ok
+test mach_notificacion::tests::arm_rearm_sync_and_replace ... ok
+test mach_mig::tests::simple_y_error_firmado ... ok
+test mach_notificacion::tests::destroyed_restores_service_guard_and_dead_entry ... ok
+test mach_notificacion::tests::errors_limits_and_dead_names ... ok
+test mach_notificacion::tests::ffi_roundtrip_and_explicit_limit ... ok
+test mach_notificacion::tests::no_senders_consumes_only_without_holders ... ok
+test mach_planificacion::tests::estados ... ok
+test mach_planificacion::tests::prioridades ... ok
+test mach_planificacion::tests::tiempo ... ok
+test mach_puerto::tests::create_clears_previous_rights_and_keeps_wait_sequence ... ok
+test mach_notificacion::tests::notification_wire_layouts ... ok
+test mach_puerto::tests::destruction_requires_live_owned_unguarded_port ... ok
+test mach_puerto::tests::extract_counts_underflow_and_absence ... ok
+test mach_puerto::tests::guards_every_transition_and_rejection_preserves_port ... ok
+test mach_puerto::tests::insert_duplicate_capacity_and_wrap ... ok
+test mach_puerto::tests::move_all_to_target_null_stale_and_same_target ... ok
+test mach_puerto::tests::largest_snapshot_moves_all_32_memberships_and_ffi_roundtrip ... ok
+test mach_puerto::tests::missing_wrong_type_and_batch_bounds_are_atomic ... ok
+test mach_puerto::tests::remove_compacts_first_last_duplicates_and_zero_boundary ... ok
+test mach_recepcion::tests::abi ... ok
+test mach_puerto::tests::self_membership_uses_one_object_and_sequential_counts ... ok
+test mach_puerto::tests::zero_guard_can_be_guarded_again_as_in_original_c ... ok
+test mach_recepcion::tests::grande_solo_modifica_identidad ... ok
+test mach_recepcion::tests::trailers_bytes_y_opciones ... ok
+test mach_semaforo::tests::all_only_existing_waiters ... ok
+test mach_semaforo::tests::destroy_wakes_and_invalidates ... ok
+test mach_semaforo::tests::psem_nombre_y_banderas ... ok
+test mach_semaforo::tests::timeout_and_errors ... ok
+test mach_semaforo::tests::wait_single ... ok
+test main_ffi::tests::tls_restorer_y_logf_variadica ... ok
+test marco_senal::tests::layouts ... ok
+test candado::pruebas::exclusion_entre_procesos ... ok
+test marco_senal::tests::marco_limites_y_token ... ok
+test marcos_activos::tests::anidados_no_se_retiran ... ok
+test marcos_activos::tests::metadatos_invalidos_no_autorizan_retirada ... ok
+test marcos_activos::tests::reuso_invalida_solo_el_prefijo_necesario ... ok
+test marco_senal::tests::roundtrip_y_offsets ... ok
+test marco_senal::tests::todos_los_truncados_sin_escritura_parcial ... ok
+test mach_recepcion::tests::cabeceras_y_disposiciones ... ok
+test mensaje::tests::puerto_con_guarda_no_es_memoria ... ok
+test mensaje::tests::puerto_memoria_y_puertos ... ok
+test net::tests::icmp_cabecera_checksum_y_kev_vendor ... ok
+test net::tests::sockaddr_unix_inet_inet6_y_errores ... ok
+test net::tests::termios_ida_y_vuelta ... ok
+test port::tests::atributos_de_puerto ... ok
+test port::tests::bucket_y_nombres_muertos ... ok
+test port::tests::proc_stat_y_status ... ok
+test port::tests::syslog_entorno_rmap_y_sockets ... ok
+test port::tests::tipos_y_referencias_de_puerto ... ok
+test proc::tests::rlimit_itimer_wait4_y_meminfo ... ok
+test mensaje::tests::interfaz_c ... ok
+test mensaje::tests::mensaje_simple_sin_descriptores ... ok
+test mensaje::tests::mensajes_mal_formados ... ok
+test proc::tests::shebang_macho_stubs_y_shm ... ok
+test proc::tests::workqueue_prioridades_y_diagnostico ... ok
+test psynch::tests::cv_signal_y_broadcast_no_acumulan_sin_waiters ... ok
+test psynch::tests::mutex_handoff_preserva_entregas_previas ... ok
+test red::tests::bits_desconocidos_no_se_filtran ... ok
+test psynch::tests::plazo_cvwait_casos_borde ... ok
+test red::tests::familia_ipv6_y_valores_sin_conversion ... ok
+test red::tests::opciones_sol_socket_y_huecos ... ok
+test runtime::tests::fat_macho_subcache_y_passwd ... ok
+test red::tests::todas_las_combinaciones_conocidas ... ok
+test runtime::tests::bsdinfo_y_proc_stat_coinciden_con_xnu ... ok
+test runtime::tests::emulate_sidt_decodifica_rsp_rbp_y_rip_rel ... ok
+test runtime::tests::rebase_chain_v2_reubica_cadena_y_respeta_cero ... ok
+test runtime::tests::patch_cpu_sidt_y_resolve_skip ... ok
+test rwlock::pruebas::desbloqueo_antes_que_el_escritor_prepost ... ok
+test rwlock::pruebas::escritor_espera_y_el_desbloqueo_se_lo_da ... ok
+test rwlock::pruebas::colas_sin_uso_se_liberan_a_los_10_s ... ok
+test rwlock::pruebas::desbloqueo_espurio_se_ignora ... ok
+test rwlock::pruebas::reinicio_del_cerrojo_borra_preposts ... ok
+test candado::pruebas::exclusion_entre_hilos ... ok
+test rwlock::pruebas::la_cola_se_ordena_por_secuencia ... ok
+test rwlock::pruebas::lector_antes_que_escritor_solo_entra_el_lector ... ok
+test rwlock::pruebas::secuencias_circulares ... ok
+test rwlock::pruebas::lectores_sin_escritores_entran_todos_y_se_solapan ... ok
+test senales::tests::atrapables_reiniciables_y_mascaras ... ok
+test senales::tests::parada_y_continuacion ... ok
+test senales::tests::limites_y_senales ... ok
+test senales::tests::salidas_normales ... ok
+test senales::tests::terminacion_y_core ... ok
+test spawn::tests::cuenta_no_se_trunca ... ok
+test spawn::tests::layout_ffi ... ok
+test spawn::tests::plan_fds_altos_y_repetidos ... ok
+test spawn::tests::plan_limite_de_acciones ... ok
+test spawn::tests::ruta_y_flags ... ok
+test spawn::tests::tipos_y_descriptores ... ok
+test stat_darwin::tests::layout_y_campos_reservados ... ok
+test stat_darwin::tests::statfs_reserva_campos_y_termina_nombres ... ok
+test sysctl::tests::parsers_proc_loadavg_swap_y_route ... ok
+test sysctl::tests::smbios_y_boot_session ... ok
+test sysctl::tests::recorrido_completo_de_mib_en_orden_estricto ... ok
+test rwlock::pruebas::varias_direcciones_y_tabla_llena ... ok
+test candado::pruebas::espera_con_aviso_y_con_plazo ... ok
+test candado::pruebas::dueno_muerto_se_recupera ... ok
+test candado::pruebas::dueno_zombi_se_recupera ... ok
+
+test result: ok. 156 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+
+=== 3. SUBSYSTEM TEST IN RECOVERY ===
+--- 3a. Compilar y ejecutar sondas Mach-O base (tools/macos/) ---
+warning: invoking `"xcrun" "--sdk" "macosx" "--show-sdk-path"` to find MacOSX.sdk failed: No such file or directory (os error 2)
+  |
+  = note: the SDK is needed by the linker to know where to find symbols in system libraries and for embedding the SDK version in the final object file
+  = help: pass the path of an Xcode installation via the DEVELOPER_DIR environment variable, or an SDK with the SDKROOT environment variable
+
+warning: 1 warning emitted
+
+bin/decmpfs
+warning: invoking `"xcrun" "--sdk" "macosx" "--show-sdk-path"` to find MacOSX.sdk failed: No such file or directory (os error 2)
+  |
+  = note: the SDK is needed by the linker to know where to find symbols in system libraries and for embedding the SDK version in the final object file
+  = help: pass the path of an Xcode installation via the DEVELOPER_DIR environment variable, or an SDK with the SDKROOT environment variable
+
+warning: 1 warning emitted
+
+bin/machprobe
+warning: invoking `"xcrun" "--sdk" "macosx" "--show-sdk-path"` to find MacOSX.sdk failed: No such file or directory (os error 2)
+  |
+  = note: the SDK is needed by the linker to know where to find symbols in system libraries and for embedding the SDK version in the final object file
+  = help: pass the path of an Xcode installation via the DEVELOPER_DIR environment variable, or an SDK with the SDKROOT environment variable
+
+warning: 1 warning emitted
+
+bin/signaljumpprobe
+warning: invoking `"xcrun" "--sdk" "macosx" "--show-sdk-path"` to find MacOSX.sdk failed: No such file or directory (os error 2)
+  |
+  = note: the SDK is needed by the linker to know where to find symbols in system libraries and for embedding the SDK version in the final object file
+  = help: pass the path of an Xcode installation via the DEVELOPER_DIR environment variable, or an SDK with the SDKROOT environment variable
+
+warning: 1 warning emitted
+
+bin/signalprobe
+warning: invoking `"xcrun" "--sdk" "macosx" "--show-sdk-path"` to find MacOSX.sdk failed: No such file or directory (os error 2)
+  |
+  = note: the SDK is needed by the linker to know where to find symbols in system libraries and for embedding the SDK version in the final object file
+  = help: pass the path of an Xcode installation via the DEVELOPER_DIR environment variable, or an SDK with the SDKROOT environment variable
+
+warning: 1 warning emitted
+
+bin/spawnprobe
+tahoe-run: caché mapeada en 0x7ff800000000
+tahoe-run: commpage listo (tsc ~ 2250 MHz, 8 cpus)
+tahoe-run: <15254> cargado dyld                         mh=0x7ff000000000 entrada=0x7ff000004e50 tipo=7
+tahoe-run: <15254> cargado signalprobe                  mh=0x100000000 entrada=0x1000005f0 tipo=2
+tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefa190)
+    open("/content/work-migracion/tools/macos/bin/signalprobe") -> -1 No such file or directory
+    open("/content/work-migracion/tools/macos/bin") -> -1 No such file or directory
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("AMFI", llamada=90) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    open("/content/work-migracion/tools/macos/bin/signalprobe") -> -1 No such file or directory
+    bootstrap <15254>: nulo 0x0 (propio=0x0 registrado=de la región, launchd registró 0x0)
+    open("/content/work-migracion/tools/macos/bin/signalprobe") -> -1 No such file or directory
+    open("/content/work-migracion/tools/macos/bin") -> -1 No such file or directory
+    [syslog] NzwN|t/:}|{LLD|UU1D|gom|bundle /content/work-migracion/tools/macos/bin/signalprobe missing from disk and dyld shared cache|com.apple.xpc.bundle|
+    open("/var/db/ConfigurationProfiles/Settings/com.apple.InternalDiagnostics.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Global.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Settings.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Global.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Settings.plist") -> -1 No such file or directory
+SENALES_MASCARAS_SIGINFO_OK
+    fin <15254> [signalprobe] exit(0) cpu=0.03s llamadas bsd=213 mach=101 manejador=0.02s
+tahoe-run: caché mapeada en 0x7ff800000000
+tahoe-run: commpage listo (tsc ~ 2250 MHz, 8 cpus)
+tahoe-run: <15257> cargado dyld                         mh=0x7ff000000000 entrada=0x7ff000004e50 tipo=7
+tahoe-run: <15257> cargado signaljumpprobe              mh=0x100000000 entrada=0x100000560 tipo=2
+tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefa190)
+    open("/content/work-migracion/tools/macos/bin/signaljumpprobe") -> -1 No such file or directory
+    open("/content/work-migracion/tools/macos/bin") -> -1 No such file or directory
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("AMFI", llamada=90) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    open("/content/work-migracion/tools/macos/bin/signaljumpprobe") -> -1 No such file or directory
+    bootstrap <15257>: nulo 0x0 (propio=0x0 registrado=de la región, launchd registró 0x0)
+    open("/content/work-migracion/tools/macos/bin/signaljumpprobe") -> -1 No such file or directory
+    open("/content/work-migracion/tools/macos/bin") -> -1 No such file or directory
+    [syslog] yTP|t/:}|{LLD|UU1D|gom|bundle /content/work-migracion/tools/macos/bin/signaljumpprobe missing from disk and dyld shared cache|com.apple.xpc.bundle|
+    open("/var/db/ConfigurationProfiles/Settings/com.apple.InternalDiagnostics.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Global.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Settings.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Global.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Settings.plist") -> -1 No such file or directory
+SIGLONGJMP_REPETIDO_OK veces=24 internas=12
+    fin <15257> [signaljumpprobe] exit(0) cpu=0.03s llamadas bsd=344 mach=101 manejador=0.02s
+tahoe-run: caché mapeada en 0x7ff800000000
+tahoe-run: commpage listo (tsc ~ 2250 MHz, 8 cpus)
+tahoe-run: <15260> cargado dyld                         mh=0x7ff000000000 entrada=0x7ff000004e50 tipo=7
+tahoe-run: <15260> cargado spawnprobe                   mh=0x100000000 entrada=0x100000430 tipo=2
+tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefa190)
+    open("/content/work-migracion/tools/macos/bin/spawnprobe") -> -1 No such file or directory
+    open("/content/work-migracion/tools/macos/bin") -> -1 No such file or directory
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("AMFI", llamada=90) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    open("/content/work-migracion/tools/macos/bin/spawnprobe") -> -1 No such file or directory
+    bootstrap <15260>: nulo 0x0 (propio=0x0 registrado=de la región, launchd registró 0x0)
+    open("/content/work-migracion/tools/macos/bin/spawnprobe") -> -1 No such file or directory
+    open("/content/work-migracion/tools/macos/bin") -> -1 No such file or directory
+    [syslog] D.R|t/:}|{LLDsUU1D|({J2|gom|bundle /content/work-migracion/tools/macos/bin/spawnprobe missing from disk and dyld shared cache|com.apple.xpc.bundle|
+    open("/var/db/ConfigurationProfiles/Settings/com.apple.InternalDiagnostics.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Global.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Settings.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Global.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    posix_spawn <15260>("/usr/bin/true") attr_flags=0x0 ad=0,0,418,7fb0cc808c00,0,0
+tahoe-run: caché mapeada en 0x7ff800000000
+tahoe-run: commpage listo (tsc ~ 2250 MHz, 8 cpus)
+tahoe-run: <15263> cargado dyld                         mh=0x7ff000000000 entrada=0x7ff000004e50 tipo=7
+tahoe-run: <15263> cargado true                         mh=0x100000000 entrada=0x100000388 tipo=2
+tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfeffd60)
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("AMFI", llamada=90) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    bootstrap <15263>: nulo 0x0 (propio=0x0 registrado=de la región, launchd registró 0x0)
+    open("/usr/bin/Info.plist") -> -1 No such file or directory
+    open("/var/db/ConfigurationProfiles/Settings/com.apple.InternalDiagnostics.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Global.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Settings.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Global.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    fin <15263> [true] exit(0) cpu=0.01s llamadas bsd=202 mach=95 manejador=0.00s
+    posix_spawn <15260>("/bin/sh") attr_flags=0x4000 ad=f8,600003e00000,418,7fb0cc808c00,0,0
+    [syslog] 0AF|t/:}|gom|assertion failed: 25G83: libxpc.dylib + 188720 [19C9DA96-742F-3A7D-A22D-E1DF683CE47B]: 0x9|com.apple.os_debug_log|
+    [syslog] 0AF|t/:}|gom|assertion failed: 25G83: libxpc.dylib + 188720 [19C9DA96-742F-3A7D-A22D-E1DF683CE47B]: 0x9|com.apple.os_debug_log|
+SPAWN_FD_ALTO_OK
+SPAWN_SIN_TRUNCAR_OK
+    fin <15260> [spawnprobe] exit(0) cpu=0.04s llamadas bsd=2239 mach=102 manejador=0.05s
+tahoe-run: caché mapeada en 0x7ff800000000
+tahoe-run: commpage listo (tsc ~ 2250 MHz, 8 cpus)
+tahoe-run: <15265> cargado dyld                         mh=0x7ff000000000 entrada=0x7ff000004e50 tipo=7
+tahoe-run: <15265> cargado machprobe                    mh=0x100000000 entrada=0x100000480 tipo=2
+tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefa1a0)
+    open("/content/work-migracion/tools/macos/bin/machprobe") -> -1 No such file or directory
+    open("/content/work-migracion/tools/macos/bin") -> -1 No such file or directory
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("AMFI", llamada=90) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    open("/content/work-migracion/tools/macos/bin/machprobe") -> -1 No such file or directory
+    bootstrap <15265>: nulo 0x0 (propio=0x0 registrado=de la región, launchd registró 0x0)
+    open("/content/work-migracion/tools/macos/bin/machprobe") -> -1 No such file or directory
+    open("/content/work-migracion/tools/macos/bin") -> -1 No such file or directory
+    [syslog] %AV|t/:}|{LLDLUU1D|2M!2|gom|bundle /content/work-migracion/tools/macos/bin/machprobe missing from disk and dyld shared cache|com.apple.xpc.bundle|
+    open("/var/db/ConfigurationProfiles/Settings/com.apple.InternalDiagnostics.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Global.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Settings.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Global.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    insert_member <15265>: 0x2c03 en 0x2d03 -> 17
+    puerto 0x2c03 destruido por pid 15265 (cola=0)
+    puerto 0x2d03 destruido por pid 15265 (cola=0)
+MACH_PUERTOS_SEMAFOROS_OK
+    fin <15265> [machprobe] exit(0) cpu=0.03s llamadas bsd=186 mach=122 manejador=0.02s
+--- 3b. Señales externas desde Linux (probar-senales-externas.py) ---
+{"senal": "INT", "enviado": true, "aprobado": true, "retorno": 0}
+{"senal": "USR1", "enviado": true, "aprobado": true, "retorno": 0}
+{"senal": "USR2", "enviado": true, "aprobado": true, "retorno": 0}
+--- 3c. PTY interactivo: espera, Ctrl-C prompt, Ctrl-C foreground y Ctrl-Z/jobs/bg/fg ---
+PTY y espera interactiva: APROBADO
+PTY Ctrl-C: APROBADO
+PTY Ctrl-C foreground: APROBADO
+PTY Ctrl-Z/jobs/bg/fg: APROBADO
+--- 3d. Sonda Mach-O avanzada: bucle CPU sin syscalls, EINTR/SA_RESTART, SIGCHLD, SIGPIPE, SA_ONSTACK, SA_RESETHAND, sigsuspend, kill(0), multihilo ---
+warning: variable does not need to be mutable
+   --> /tmp/probe_senales_avanzado.rs:408:13
+    |
+408 |         let mut block_usr1: u32 = 1u32 << (SIGUSR1 - 1);
+    |             ----^^^^^^^^^^
+    |             |
+    |             help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: direct cast of function item into an integer
+   --> /tmp/probe_senales_avanzado.rs:237:25
+    |
+237 |         tramp: my_tramp as usize as u64,
+    |                         ^^^^^^^^
+    |
+    = note: `#[warn(function_casts_as_integer)]` on by default
+help: first cast to a pointer `as *const ()`
+    |
+237 |         tramp: my_tramp as *const () as usize as u64,
+    |                         ++++++++++++
+
+warning: invoking `"xcrun" "--sdk" "macosx" "--show-sdk-path"` to find MacOSX.sdk failed: No such file or directory (os error 2)
+  |
+  = note: the SDK is needed by the linker to know where to find symbols in system libraries and for embedding the SDK version in the final object file
+  = help: pass the path of an Xcode installation via the DEVELOPER_DIR environment variable, or an SDK with the SDKROOT environment variable
+
+warning: 3 warnings emitted
+
+tahoe-run: caché mapeada en 0x7ff800000000
+tahoe-run: commpage listo (tsc ~ 2250 MHz, 8 cpus)
+tahoe-run: <15353> cargado dyld                         mh=0x7ff000000000 entrada=0x7ff000004e50 tipo=7
+tahoe-run: <15353> cargado probe_senales_avanzado       mh=0x100000000 entrada=0x1000006a0 tipo=2
+tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefa1e0)
+    open("/tmp/probe_senales_avanzado") -> -1 No such file or directory
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("AMFI", llamada=90) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    open("/private/tmp/probe_senales_avanzado") -> -1 No such file or directory
+    bootstrap <15353>: nulo 0x0 (propio=0x0 registrado=de la región, launchd registró 0x0)
+    open("/tmp/probe_senales_avanzado") -> -1 No such file or directory
+    [syslog] t/:}|{LLD|UU1D|gom|bundle /tmp/probe_senales_avanzado missing from disk and dyld shared cache|com.apple.xpc.bundle|
+    open("/var/db/ConfigurationProfiles/Settings/com.apple.InternalDiagnostics.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Global.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Settings.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Global.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    fin <15356> [probe_senales_avanzado] exit(0) cpu=0.00s llamadas bsd=206 mach=99 manejador=0.12s
+    fin <15357> [probe_senales_avanzado] exit(7) cpu=0.00s llamadas bsd=213 mach=99 manejador=0.17s
+    fin <15358> [probe_senales_avanzado] exit(0) cpu=0.00s llamadas bsd=261 mach=99 manejador=0.17s
+RECOVERY_SENALES_TRABAJOS_OK
+    fin <15353> [probe_senales_avanzado] exit(0) cpu=0.07s llamadas bsd=262 mach=99 manejador=0.17s
+--- 3e. Pruebas extra en Bash de Recovery (SIGHUP/SIGTERM/SIGPIPE/jobs/pipelines) ---
+tahoe-run: caché mapeada en 0x7ff800000000
+tahoe-run: commpage listo (tsc ~ 2250 MHz, 8 cpus)
+tahoe-run: <15360> cargado dyld                         mh=0x7ff000000000 entrada=0x7ff000004e50 tipo=7
+tahoe-run: <15360> cargado bash                         mh=0x100000000 entrada=0x1000006e0 tipo=2
+tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefa190)
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("AMFI", llamada=90) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    bootstrap <15360>: nulo 0x0 (propio=0x0 registrado=de la región, launchd registró 0x0)
+    open("/bin/Info.plist") -> -1 No such file or directory
+    open("/var/db/ConfigurationProfiles/Settings/com.apple.InternalDiagnostics.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Global.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Settings.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Global.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    open("/dev/tty") -> -1 No such device or address
+    fin <15360> [bash] exit(0) cpu=0.03s llamadas bsd=283 mach=98 manejador=0.02s
+tahoe-run: caché mapeada en 0x7ff800000000
+tahoe-run: commpage listo (tsc ~ 2250 MHz, 8 cpus)
+tahoe-run: <15364> cargado dyld                         mh=0x7ff000000000 entrada=0x7ff000004e50 tipo=7
+tahoe-run: <15364> cargado bash                         mh=0x100000000 entrada=0x1000006e0 tipo=2
+tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefa190)
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("AMFI", llamada=90) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    bootstrap <15364>: nulo 0x0 (propio=0x0 registrado=de la región, launchd registró 0x0)
+    open("/bin/Info.plist") -> -1 No such file or directory
+    open("/var/db/ConfigurationProfiles/Settings/com.apple.InternalDiagnostics.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Global.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Settings.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Global.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    open("/dev/tty") -> -1 No such device or address
+    fin <15364> [bash] exit(0) cpu=0.03s llamadas bsd=283 mach=98 manejador=0.02s
+tahoe-run: caché mapeada en 0x7ff800000000
+tahoe-run: commpage listo (tsc ~ 2250 MHz, 8 cpus)
+tahoe-run: <15368> cargado dyld                         mh=0x7ff000000000 entrada=0x7ff000004e50 tipo=7
+tahoe-run: <15368> cargado bash                         mh=0x100000000 entrada=0x1000006e0 tipo=2
+tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefa170)
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("AMFI", llamada=90) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    bootstrap <15368>: nulo 0x0 (propio=0x0 registrado=de la región, launchd registró 0x0)
+    open("/bin/Info.plist") -> -1 No such file or directory
+    open("/var/db/ConfigurationProfiles/Settings/com.apple.InternalDiagnostics.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Global.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Settings.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Global.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    open("/dev/tty") -> -1 No such device or address
+tahoe-run: caché mapeada en 0x7ff800000000
+tahoe-run: commpage listo (tsc ~ 2250 MHz, 8 cpus)
+tahoe-run: <15372> cargado dyld                         mh=0x7ff000000000 entrada=0x7ff000004e50 tipo=7
+tahoe-run: <15372> cargado sleep                        mh=0x100000000 entrada=0x100000558 tipo=2
+tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefa100)
+tahoe-run: caché mapeada en 0x7ff800000000
+tahoe-run: commpage listo (tsc ~ 2250 MHz, 8 cpus)
+tahoe-run: <15373> cargado dyld                         mh=0x7ff000000000 entrada=0x7ff000004e50 tipo=7
+tahoe-run: <15373> cargado sleep                        mh=0x100000000 entrada=0x100000558 tipo=2
+tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefa100)
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("AMFI", llamada=90) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("AMFI", llamada=90) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    bootstrap <15372>: nulo 0x0 (propio=0x0 registrado=de la región, launchd registró 0x0)
+    open("/bin/Info.plist") -> -1 No such file or directory
+    open("/var/db/ConfigurationProfiles/Settings/com.apple.InternalDiagnostics.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/GlobalDisclosures.plist") -> -1 No such file or directory
+    bootstrap <15373>: nulo 0x0 (propio=0x0 registrado=de la región, launchd registró 0x0)
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/bin/Info.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    open("/var/db/ConfigurationProfiles/Settings/com.apple.InternalDiagnostics.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Global.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Settings.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Global.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Global.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Settings.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Global.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    fin <15372> [sleep] exit(0) cpu=0.02s llamadas bsd=201 mach=96 manejador=0.10s
+[1]-  Done                    /bin/sleep 0.1
+    fin <15373> [sleep] exit(0) cpu=0.02s llamadas bsd=206 mach=96 manejador=0.10s
+[2]+  Done                    /bin/sleep 0.1
+    fin <15368> [bash] exit(0) cpu=0.03s llamadas bsd=345 mach=100 manejador=0.15s
+tahoe-run: caché mapeada en 0x7ff800000000
+tahoe-run: commpage listo (tsc ~ 2250 MHz, 8 cpus)
+tahoe-run: <15374> cargado dyld                         mh=0x7ff000000000 entrada=0x7ff000004e50 tipo=7
+tahoe-run: <15374> cargado bash                         mh=0x100000000 entrada=0x1000006e0 tipo=2
+tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefa160)
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("AMFI", llamada=90) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    bootstrap <15374>: nulo 0x0 (propio=0x0 registrado=de la región, launchd registró 0x0)
+    open("/bin/Info.plist") -> -1 No such file or directory
+    open("/var/db/ConfigurationProfiles/Settings/com.apple.InternalDiagnostics.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Global.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Settings.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Global.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    open("/dev/tty") -> -1 No such device or address
+tahoe-run: caché mapeada en 0x7ff800000000
+tahoe-run: commpage listo (tsc ~ 2250 MHz, 8 cpus)
+tahoe-run: <15378> cargado dyld                         mh=0x7ff000000000 entrada=0x7ff000004e50 tipo=7
+tahoe-run: <15378> cargado bash                         mh=0x100000000 entrada=0x1000006e0 tipo=2
+tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefa0c0)
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("AMFI", llamada=90) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    bootstrap <15378>: nulo 0x0 (propio=0x0 registrado=de la región, launchd registró 0x0)
+    open("/bin/Info.plist") -> -1 No such file or directory
+    open("/var/db/ConfigurationProfiles/Settings/com.apple.InternalDiagnostics.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Global.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Settings.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Global.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    open("/dev/tty") -> -1 No such device or address
+    fin <15378> [bash] exit(0) cpu=0.02s llamadas bsd=265 mach=98 manejador=0.00s
+    fin <15374> [bash] exit(0) cpu=0.03s llamadas bsd=287 mach=99 manejador=0.05s
+tahoe-run: caché mapeada en 0x7ff800000000
+tahoe-run: commpage listo (tsc ~ 2250 MHz, 8 cpus)
+tahoe-run: <15379> cargado dyld                         mh=0x7ff000000000 entrada=0x7ff000004e50 tipo=7
+tahoe-run: <15379> cargado bash                         mh=0x100000000 entrada=0x1000006e0 tipo=2
+tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefa160)
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("AMFI", llamada=90) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    bootstrap <15379>: nulo 0x0 (propio=0x0 registrado=de la región, launchd registró 0x0)
+    open("/bin/Info.plist") -> -1 No such file or directory
+    open("/var/db/ConfigurationProfiles/Settings/com.apple.InternalDiagnostics.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Global.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Settings.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Global.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    open("/dev/tty") -> -1 No such device or address
+    fin <15383> [bash] exit(0) cpu=0.00s llamadas bsd=293 mach=115 manejador=0.02s
+tahoe-run: caché mapeada en 0x7ff800000000
+tahoe-run: commpage listo (tsc ~ 2250 MHz, 8 cpus)
+tahoe-run: <15384> cargado dyld                         mh=0x7ff000000000 entrada=0x7ff000004e50 tipo=7
+tahoe-run: <15384> cargado tr                           mh=0x100000000 entrada=0x100001434 tipo=2
+tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefa100)
+tahoe-run: caché mapeada en 0x7ff800000000
+tahoe-run: commpage listo (tsc ~ 2250 MHz, 8 cpus)
+tahoe-run: caché mapeada en 0x7ff800000000
+tahoe-run: <15385> cargado dyld                         mh=0x7ff000000000 entrada=0x7ff000004e50 tipo=7
+tahoe-run: commpage listo (tsc ~ 2250 MHz, 8 cpus)
+tahoe-run: <15385> cargado sed                          mh=0x100000000 entrada=0x10000227c tipo=2
+tahoe-run: <15386> cargado dyld                         mh=0x7ff000000000 entrada=0x7ff000004e50 tipo=7
+tahoe-run: <15386> cargado cat                          mh=0x100000000 entrada=0x100000558 tipo=2
+tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefa0f0)
+tahoe-run: saltando a dyld (rip=0x7ff000004e50 rsp=0x7ff7bfefa120)
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("AMFI", llamada=90) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("AMFI", llamada=90) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("AMFI", llamada=90) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    __mac_syscall("Sandbox", llamada=2) -> aceptada
+    bootstrap <15384>: nulo 0x0 (propio=0x0 registrado=de la región, launchd registró 0x0)
+    open("/usr/bin/Info.plist") -> -1 No such file or directory
+    bootstrap <15385>: nulo 0x0 (propio=0x0 registrado=de la región, launchd registró 0x0)
+    bootstrap <15386>: nulo 0x0 (propio=0x0 registrado=de la región, launchd registró 0x0)
+    open("/bin/Info.plist") -> -1 No such file or directory
+    open("/usr/bin/Info.plist") -> -1 No such file or directory
+    open("/var/db/ConfigurationProfiles/Settings/com.apple.InternalDiagnostics.plist") -> -1 No such file or directory
+    open("/var/db/ConfigurationProfiles/Settings/com.apple.InternalDiagnostics.plist") -> -1 No such file or directory
+    open("/var/db/ConfigurationProfiles/Settings/com.apple.InternalDiagnostics.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/GlobalDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/AppleInternal/Library/FeatureFlags/GlobalDisclosureOverrides.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/ProfilesDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/SettingsDisclosures.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Global.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Settings.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Global.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Global.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Profiles.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Settings.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Global.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Global.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Profiles.plist") -> -1 No such file or directory
+    open("/System/Library/FeatureFlags/Unified/Settings.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Domain/Libsystem.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Global.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Profiles.plist") -> -1 No such file or directory
+    open("/Library/Preferences/FeatureFlags/Settings.plist") -> -1 No such file or directory
+    fin <15384> [tr] exit(0) cpu=0.02s llamadas bsd=235 mach=96 manejador=0.00s
+    fin <15385> [sed] exit(0) cpu=0.02s llamadas bsd=236 mach=96 manejador=0.00s
+    fin <15386> [cat] exit(0) cpu=0.02s llamadas bsd=216 mach=96 manejador=0.00s
+    fin <15379> [bash] exit(0) cpu=0.03s llamadas bsd=308 mach=102 manejador=0.05s
+BASH_SENALES_EXTRA_OK
+=== 4. SHELL REGRESSION SUITE (24 casos) ===
+{"caso": "builtin", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "version", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "proceso", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "tuberia", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "sustitucion", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "subshell", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "wait", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "redireccion", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "rm_disponible", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "crear_borrar", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "append", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "descriptor", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "pipe_estado", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "cadena_pipes", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "directorio_temporal", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "directorio", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "trap", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "trap_continuacion", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "trap_usr2", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "trap_dos_senales", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "trap_orden_inverso", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "trap_cruzado", "aprobado": false, "retorno": 139, "timeout": false}
+{"caso": "perl_basico", "aprobado": true, "retorno": 0, "timeout": false}
+{"caso": "trap_repetido", "aprobado": true, "retorno": 0, "timeout": false}
+SHELL_SUMMARY: 23/24 aprobados; fallos: ['trap_cruzado(139)']
+VALIDATION_STATUS=OK label=senales_trabajos
+

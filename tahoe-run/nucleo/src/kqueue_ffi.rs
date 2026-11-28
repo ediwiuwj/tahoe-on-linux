@@ -207,6 +207,23 @@ const SIG_MAX_FDS: usize = 16;
 static SIG_FDS: [[AtomicI32; SIG_MAX_FDS]; 65] = [const { [const { AtomicI32::new(0) }; SIG_MAX_FDS] }; 65];
 static SIG_INSTALLED: Cerrojo<[bool; 65]> = Cerrojo::nuevo([false; 65]);
 
+/// Reenvía una señal de Linux a los eventfds activos de `EVFILT_SIGNAL` (seguro en manejadores
+/// asíncronos de señal; sin bloqueos). Llamado tanto desde `sig_forward` como desde el colector
+/// de señales de `proc_ffi` para evitar pisarse en `rt_sigaction`.
+#[no_mangle]
+pub extern "C" fn kq_signal_notify(sig: c_int) {
+    if (0..65).contains(&sig) {
+        let one = 1u64.to_ne_bytes();
+        for slot in &SIG_FDS[sig as usize] {
+            let f = slot.load(Ordering::Relaxed);
+            if f > 0 {
+                // SAFETY: `write` es async-signal-safe y `one` tiene 8 bytes válidos.
+                let _ = unsafe { write(f, one.as_ptr(), 8) };
+            }
+        }
+    }
+}
+
 /// Manejador de señales de Linux para `EVFILT_SIGNAL`.
 ///
 /// Puede ejecutarse mientras corre código de macOS (con el filtro SUD activo): habilita
@@ -219,21 +236,16 @@ extern "C" fn sig_forward(sig: c_int) {
     // SAFETY: `__errno_location` es válido por hilo y seguro en manejador de señales.
     let err_ptr = unsafe { __errno_location() };
     let saved_errno = unsafe { *err_ptr };
-    if (0..65).contains(&sig) {
-        let one = 1u64.to_ne_bytes();
-        for slot in &SIG_FDS[sig as usize] {
-            let f = slot.load(Ordering::Relaxed);
-            if f > 0 {
-                // SAFETY: `write` es async-signal-safe y `one` tiene 8 bytes válidos.
-                let _ = unsafe { write(f, one.as_ptr(), 8) };
-            }
-        }
-    }
+    kq_signal_notify(sig);
     // SAFETY: restauramos el `errno` original y el selector SUD antes de volver al invitado.
     unsafe {
         *err_ptr = saved_errno;
         tahoe_selector_set(prev);
     }
+}
+
+extern "C" {
+    fn emu_signal_has_guest_handler(linux_sig: c_int) -> c_int;
 }
 
 fn signal_source(ls: c_int) -> c_int {
@@ -251,7 +263,10 @@ fn signal_source(ls: c_int) -> c_int {
             break;
         }
     }
-    if ok && !inst[ls as usize] {
+    // Si el invitado ya instaló un manejador con `sigaction`, ese colector ya llama a
+    // `kq_signal_notify(ls)`: no sobrescribir `rt_sigaction`.
+    let already_guest = unsafe { emu_signal_has_guest_handler(ls) } != 0;
+    if ok && !inst[ls as usize] && !already_guest {
         inst[ls as usize] = true;
         // SAFETY: `tahoe_restorer_addr` devuelve la dirección estática de `tahoe_restorer`,
         // y `ks` es una estructura `KernelSigaction` válida para `SYS_rt_sigaction` (sigset de 8 B).

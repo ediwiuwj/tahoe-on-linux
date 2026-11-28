@@ -69,6 +69,7 @@ El script hace, en este orden:
 | `proc.sh` | `proc`, hilos, señales, `posix_spawn`, `rlimit`, `rusage`, `ptrace` y `umask`. | 145 | 23/24 |
 | `mach_iokit.sh` | ABI Mach/IOKit, `ioreg` real, `machprobe`, `spawnprobe` y 29 comprobaciones MIG/IOKit. | 148 | 23/24 |
 | `runtime_rust.sh` | Binario 100 % Rust (`EXEC` estático), ABI Linux, 5 sondas `tools/macos/`, 25 comprobaciones del núcleo, `sw_vers`, `ps`, `ioreg`, `test/sud` y `test/run_add_arrays` (`llvmpipe`). | 154 + 1 | 23/24 |
+| `senales_trabajos.sh` | Señales atrapables generales, entrega en bucle CPU sin syscalls, `EINTR`/`SA_RESTART`, `SIGCHLD`/`SIGPIPE`, `SA_ONSTACK`/`SA_RESETHAND`, `sigsuspend`/`pselect`, `setsid`, `probar-senales-externas.py` y los 4 modos de `probar-shell-pty.py`. | 156 | 23/24 + 4/4 PTY |
 
 `trap_cruzado` falla con código 139 en todos los lotes; ya fallaba antes de la
 migración. El 23/24 es el resultado esperado, no una regresión.

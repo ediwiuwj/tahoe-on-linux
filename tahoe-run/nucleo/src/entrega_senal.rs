@@ -47,6 +47,19 @@ pub fn reservar_pila(rsp: u64, tam_marco: u64) -> Result<u64, Error> {
     (base & !15).checked_sub(8).ok_or(Error::Desborde)
 }
 
+/// Reserva un marco de señal dentro de la pila alterna `[alt_sp, alt_sp + alt_size)` cuando la
+/// señal se instaló con `SA_ONSTACK`. Devuelve `(sp_entrada, techo_marco)` con `sp % 16 == 8`.
+pub fn reservar_pila_alterna(alt_sp: u64, alt_size: u64, tam_marco: u64) -> Result<(u64, u64), Error> {
+    let top = alt_sp.checked_add(alt_size).ok_or(Error::Desborde)?;
+    let techo = top & !15;
+    let base = techo.checked_sub(tam_marco).ok_or(Error::Desborde)?;
+    let sp = (base & !15).checked_sub(8).ok_or(Error::Desborde)?;
+    if sp < alt_sp || techo > top {
+        return Err(Error::Desborde);
+    }
+    Ok((sp, techo))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,6 +239,17 @@ pub fn nucleo_senal_elegible(pendientes: u32, mascara: u32, permitidas: u32) -> 
     listas & listas.wrapping_neg()
 }
 
+/// Selecciona el número de señal Darwin (`1..=31`) de menor índice entre todas las señales
+/// pendientes, no bloqueadas y permitidas. Devuelve `None` si no hay ninguna elegible.
+pub fn elegir_senal(pendientes: u32, mascara: u32, permitidas: u32) -> Option<i32> {
+    let listas = pendientes & !mascara & permitidas;
+    if listas == 0 {
+        None
+    } else {
+        Some(listas.trailing_zeros() as i32 + 1)
+    }
+}
+
 /// Resultado empaquetado: máscara en 32 bits bajos, errno en altos.
 pub fn nucleo_senal_mascara(old: u32, set: u32, how: u64, has_set: u32) -> u64 {
     let next = if has_set == 0 { old } else {
@@ -319,5 +343,22 @@ mod conversion_tests {
         assert_eq!(nucleo_senal_decodificar(bad, m, 0x2000).error, 22);
         bad = bytes; bad.mc[184+35] = 0x80; // MXCSR reservado
         assert_eq!(nucleo_senal_decodificar(bad, m, 0x2000).error, 22);
+    }
+    #[test]
+    fn elegir_senal_general_y_pila_alterna() {
+        let permitidas = crate::senales::mask_senales_atrapables();
+        // SIGCHLD (20) y SIGUSR1 (30) pendientes: elige la menor (20).
+        let pend = (1u32 << 19) | (1u32 << 29);
+        assert_eq!(elegir_senal(pend, 0, permitidas), Some(20));
+        // Con SIGCHLD bloqueada, elige SIGUSR1 (30).
+        assert_eq!(elegir_senal(pend, 1u32 << 19, permitidas), Some(30));
+        // Señales reservadas (SIGKILL=9, SIGSYS=12) nunca se eligen.
+        assert_eq!(elegir_senal((1u32 << 8) | (1u32 << 11), 0, permitidas), None);
+
+        let (sp, techo) = reservar_pila_alterna(0x2000_0000, 16384, 56 + 104 + 712).unwrap();
+        assert_eq!(sp % 16, 8);
+        assert!(sp >= 0x2000_0000 && techo <= 0x2000_0000 + 16384);
+        assert!(sp + 56 + 104 + 712 <= techo);
+        assert_eq!(reservar_pila_alterna(0x2000_0000, 512, 872), Err(Error::Desborde));
     }
 }

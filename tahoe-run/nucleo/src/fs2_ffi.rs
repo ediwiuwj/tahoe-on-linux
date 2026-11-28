@@ -16,8 +16,8 @@ use super::fs2::{
 };
 use super::poll_ffi::nucleo_poll;
 use super::runtime_ffi::{
-    Ctx, D_EFAULT, D_EINVAL, D_ENOATTR, D_ESRCH, __errno_location, err_darwin, escribir_invitado,
-    getpid, leer_invitado, leer_u32, logf_, reg_bsd, safe_read, safe_string,
+    Ctx, D_EFAULT, D_EINTR, D_EINVAL, D_ENOATTR, D_ESRCH, __errno_location, err_darwin,
+    escribir_invitado, getpid, leer_invitado, leer_u32, logf_, reg_bsd, safe_read, safe_string,
 };
 
 const AT_FDCWD_LINUX: c_int = -100;
@@ -569,9 +569,20 @@ unsafe extern "C" fn bsd_select(c: *mut Ctx) -> c_long {
 }
 
 unsafe extern "C" fn bsd_pselect(c: *mut Ctx) -> c_long {
+    extern "C" {
+        fn emu_signal_temp_mask_enter(mask: u32) -> c_int;
+    }
     let a5 = unsafe { (*c).a[5] };
-    if a5 != 0 && leer_u32(a5).is_err() {
-        return -D_EFAULT;
+    if a5 != 0 {
+        let mask = match leer_u32(a5) {
+            Ok(v) => v,
+            Err(e) => return e,
+        };
+        // SAFETY: instala temporalmente la máscara Darwin solicitada por `pselect`; el epílogo de
+        // señales la restaura al terminar la syscall (o al volver del manejador).
+        if unsafe { emu_signal_temp_mask_enter(mask) } != 0 {
+            return -D_EINTR;
+        }
     }
     unsafe { do_select(c, true) }
 }

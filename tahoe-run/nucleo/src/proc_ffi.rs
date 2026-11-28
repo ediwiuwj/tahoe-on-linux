@@ -26,15 +26,15 @@ use super::proc::{
     PP_EVENT_MANAGER, WQ_EVENT_MANAGER, WQ_OVERCOMMIT, en_lista_stubs, es_llamada_plausible,
     itimerval_a_darwin, itimerval_desde_darwin, linux_rlimit, macho_tiene_x86_64, names_match_bytes,
     normalizar_prioridad, parsear_meminfo_porcentaje, parsear_shebang, prio_from_kev, prio_from_pp,
-    ptrace_permitido, rlimit_a_darwin, rlimit_desde_darwin, sanear_nombre_shm, signal_slot,
+    ptrace_permitido, rlimit_a_darwin, rlimit_desde_darwin, sanear_nombre_shm,
     wait4_opciones_a_linux, wq_flags_inicio,
 };
 use super::runtime_ffi::{
     Cerrojo, Ctx, D_EAGAIN, D_EFAULT, D_EINTR, D_EINVAL, D_ENOENT, D_ENOMEM, D_ENOSYS, D_ENOTSUP,
-    D_ENOTTY, D_EPERM, D_ETIMEDOUT, FD_INTERNAL_BASE, KO_AUDIT_SESSION, __errno_location, access,
-    alloc_port, err_darwin, escribir_invitado, escribir_u32, escribir_u64, getpid, kobj_lookup,
-    leer_invitado, leer_u32, leer_u64, logf_, mach_trace, reg_bsd, safe_read, safe_string,
-    trace_all, wl_trace_on,
+    D_ENOTTY, D_EPERM, D_ETIMEDOUT, FD_INTERNAL_BASE, KO_AUDIT_SESSION, KO_THREAD,
+    __errno_location, access, alloc_port, err_darwin, escribir_invitado, escribir_u32,
+    escribir_u64, getpid, kobj_lookup, leer_invitado, leer_u32, leer_u64, logf_, mach_trace,
+    reg_bsd, safe_read, safe_string, trace_all, wl_trace_on,
 };
 use super::senales;
 use super::spawn::{self, Accion as SpawnAccion, BytesAccion};
@@ -72,23 +72,26 @@ const FUTEX_WAIT_PRIVATE: c_int = 128;
 const FUTEX_WAKE_PRIVATE: c_int = 129;
 
 const POSIX_SPAWN_SETPGROUP: i16 = 0x02;
+const POSIX_SPAWN_SETSIGDEF: i16 = 0x04;
+const POSIX_SPAWN_SETSID: i16 = 0x80;
 const PTHREAD_CREATE_DETACHED: c_int = 1;
 
 const POLLIN: i16 = 0x001;
 
-const SIGINT: c_int = 2;
 const SIGTRAP: c_int = 5;
 const SIGABRT: c_int = 6;
-const SIGUSR1: c_int = 10;
 const SIGSEGV: c_int = 11;
-const SIGUSR2: c_int = 12;
 const SIGRTMIN_LINUX: c_int = 34;
 
 const SI_USER: c_int = 0;
+const SI_TKILL: c_int = -6;
 const SI_KERNEL: c_int = 0x80;
 
+const SA_NOCLDSTOP_LINUX: c_ulong = 0x1;
+const SA_NOCLDWAIT_LINUX: c_ulong = 0x2;
+
 const SYS_RT_SIGACTION: c_long = 13;
-const SYS_PAUSE: c_long = 34;
+const SYS_RT_SIGPROCMASK: c_long = 14;
 const SYS_SOCKET: c_long = 41;
 const SYS_CONNECT: c_long = 42;
 const SYS_FORK: c_long = 57;
@@ -99,6 +102,7 @@ const SYS_SETPGID: c_long = 109;
 const SYS_SETSID: c_long = 112;
 const SYS_GETPGID: c_long = 121;
 const SYS_GETSID: c_long = 124;
+const SYS_RT_SIGSUSPEND: c_long = 130;
 const SYS_PRCTL: c_long = 157;
 const SYS_ARCH_PRCTL: c_long = 158;
 const SYS_GETTID: c_long = 186;
@@ -142,12 +146,14 @@ const SIGNAL_REGS: [usize; 18] = [
 
 const SIGNAL_FRAMES_MAX: usize = 8;
 const SIGNAL_XSTATE_MAX: usize = 64 * 1024;
-const DARWIN_USR1_BIT: u32 = 1 << 29;
-const DARWIN_USR2_BIT: u32 = 1 << 30;
-const DARWIN_INT_BIT: u32 = 1 << 1;
-const SIGNAL_SUPPORTED_BITS: u32 = DARWIN_INT_BIT | DARWIN_USR1_BIT | DARWIN_USR2_BIT;
-const SIGNAL_SUPPORTED_FLAGS: u32 = 0x2 | 0x40 | 0x400;
-const SIGNAL_EXTERNAL_KERNEL: u64 = 1u64 << 63;
+const SIGNAL_SUPPORTED_BITS: u32 = senales::mask_senales_atrapables();
+// Banderas SA_* de Darwin soportadas: ONSTACK(0x1), RESTART(0x2), RESETHAND(0x4),
+// NOCLDSTOP(0x8), NODEFER(0x10), NOCLDWAIT(0x20), SIGINFO(0x40), USERTRAMP(0x100),
+// 64REGSET(0x200), VALIDATE_SIGRETURN_FROM_SIGTRAMP(0x400).
+const SIGNAL_SUPPORTED_FLAGS: u32 = 0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x20 | 0x40 | 0x100 | 0x200 | 0x400;
+const SIGNAL_EXTERNAL_VALID: u64 = 1u64 << 63;
+const SIGNAL_EXTERNAL_KERNEL_FLAG: u64 = 1u64 << 62;
+const SIGNAL_EXTERNAL_KERNEL: u64 = SIGNAL_EXTERNAL_VALID | SIGNAL_EXTERNAL_KERNEL_FLAG;
 
 const UC_SET_ALT_STACK: u32 = 0x4000_0000;
 const UC_RESET_ALT_STACK: u32 = 0x8000_0000;
@@ -291,16 +297,22 @@ extern "C" {
     fn emu_signal_ruid(c: *mut Ctx) -> u32;
     fn tahoe_selector_get() -> c_char;
     fn tahoe_selector_set(v: c_char);
+    fn tahoe_ts_ptr_get() -> *mut c_void;
+    fn tahoe_ts_ptr_set(p: *mut c_void);
+    fn tahoe_restorer_addr() -> *mut c_void;
+    fn tahoe_g_thread_port_get() -> u32;
     fn tahoe_t_cur_get() -> *mut Ctx;
     fn tahoe_t_cur_set(p: *mut Ctx);
     fn tahoe_g_watch_set(v: c_int);
     fn tahoe_g_watch_get() -> c_int;
     fn tahoe_sigaction(sig: c_int, h: extern "C" fn(c_int, *mut c_void, *mut c_void)) -> c_int;
-    fn tahoe_usr_sigaction(
+    fn tahoe_guest_sigaction(
         sig: c_int,
         h: extern "C" fn(c_int, *mut c_void, *mut c_void),
         disp: c_int,
+        extra_flags: c_ulong,
     ) -> c_int;
+    fn kq_signal_notify(sig: c_int);
     fn enter_guest_thread(
         entry: u64,
         stack: u64,
@@ -339,7 +351,6 @@ extern "C" {
     fn setitimer(which: c_int, nv: *const LinuxITimerVal, ov: *mut LinuxITimerVal) -> c_int;
     fn setpriority(which: c_int, who: c_uint, prio: c_int) -> c_int;
     fn getpriority(which: c_int, who: c_uint) -> c_int;
-    fn signal(sig: c_int, handler: usize) -> usize;
     fn _exit(code: c_int) -> !;
     fn mmap(addr: *mut u8, len: usize, prot: c_int, flags: c_int, fd: c_int, off: i64) -> *mut u8;
     fn munmap(addr: *mut c_void, len: usize) -> c_int;
@@ -347,6 +358,7 @@ extern "C" {
     fn nanosleep(req: *const Timespec, rem: *mut Timespec) -> c_int;
     fn poll(fds: *mut PollFd, nfds: c_ulong, timeout: c_int) -> c_int;
     fn getenv(name: *const c_char) -> *const c_char;
+    fn unsetenv(name: *const c_char) -> c_int;
     fn strerror(e: c_int) -> *const c_char;
     fn malloc(sz: usize) -> *mut c_void;
     fn calloc(nmemb: usize, sz: usize) -> *mut c_void;
@@ -391,6 +403,7 @@ extern "C" {
     fn posix_spawnattr_destroy(at: *mut PosixSpawnAttr) -> c_int;
     fn posix_spawnattr_setflags(at: *mut PosixSpawnAttr, flags: i16) -> c_int;
     fn posix_spawnattr_setpgroup(at: *mut PosixSpawnAttr, pg: c_int) -> c_int;
+    fn posix_spawnattr_setsigdefault(at: *mut PosixSpawnAttr, sigdefault: *const c_void) -> c_int;
     fn posix_spawn(
         pid: *mut c_int,
         path: *const c_char,
@@ -563,6 +576,7 @@ struct ThreadState {
     signal_generation: u64,
     signal_pending: u32,
     pthread_mask: u32,
+    temp_mask_saved: Option<u32>,
     alt_sp: u64,
     alt_size: u64,
     alt_flags: i32,
@@ -617,6 +631,7 @@ fn thread_state() -> &'static mut ThreadState {
         (*mem).alt_flags = 4; // SS_DISABLE
         (*mem).brk_step = -1;
         pthread_setspecific(k, mem.cast());
+        tahoe_ts_ptr_set(mem.cast());
         &mut *mem
     }
 }
@@ -652,15 +667,41 @@ static SIGTAB: Cerrojo<[SignalAction; 32]> = Cerrojo::nuevo([SignalAction {
     mask: 0,
     flags: 0,
 }; 32]);
+// Espejo atómico sin candado de `SIGTAB` para lectura async-signal-safe desde
+// `signal_collect_guest` (actualizado siempre bajo `SIGTAB`).
+static SIG_HANDLER: [AtomicU64; 32] = [const { AtomicU64::new(0) }; 32];
+static SIG_TRAMP: [AtomicU64; 32] = [const { AtomicU64::new(0) }; 32];
+static SIG_MASK_FLAGS: [AtomicU64; 32] = [const { AtomicU64::new(0) }; 32];
 static SIGNAL_SECRET: AtomicU64 = AtomicU64::new(0);
 static SIGNAL_THREADS: AtomicU32 = AtomicU32::new(0);
-// Solo se consulta cuando `SIGNAL_THREADS == 1` (proceso monohilo); atómicos sin bloqueo
-// seguros dentro del manejador asíncrono de señal `signal_collect_usr`.
-static SIGNAL_EXTERNAL: [AtomicU64; 3] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
+// Cola atómica por señal Darwin (1..=31) para señales externas que llegan mientras el hilo
+// estaba dentro de una syscall del anfitrión o con la señal enmascarada.
+static SIGNAL_EXTERNAL: [AtomicU64; 32] = [const { AtomicU64::new(0) }; 32];
 
-fn signal_action_snapshot(s: usize) -> SignalAction {
-    let tab = SIGTAB.bloquear();
-    tab[s]
+fn sigtab_publish(s: usize, act: SignalAction) {
+    if s < 32 {
+        SIG_TRAMP[s].store(act.tramp, Ordering::Relaxed);
+        SIG_MASK_FLAGS[s].store(
+            u64::from(act.mask) | (u64::from(act.flags) << 32),
+            Ordering::Relaxed,
+        );
+        SIG_HANDLER[s].store(act.handler, Ordering::Release);
+    }
+}
+
+fn signal_action_atomic(s: usize) -> SignalAction {
+    if s >= 32 {
+        return SignalAction::default();
+    }
+    let handler = SIG_HANDLER[s].load(Ordering::Acquire);
+    let tramp = SIG_TRAMP[s].load(Ordering::Relaxed);
+    let mf = SIG_MASK_FLAGS[s].load(Ordering::Relaxed);
+    SignalAction {
+        handler,
+        tramp,
+        mask: mf as u32,
+        flags: (mf >> 32) as u32,
+    }
 }
 
 #[no_mangle]
@@ -668,40 +709,125 @@ pub extern "C" fn darwin_sig_to_linux(s: c_int) -> c_int {
     senales::nucleo_senal_linux(s)
 }
 
-extern "C" fn signal_collect_usr(sig: c_int, si: *mut c_void, _unused: *mut c_void) {
-    if (sig != SIGUSR1 && sig != SIGUSR2 && sig != SIGINT) || si.is_null() {
-        return;
+/// Indica a `kqueue_ffi` si el invitado ya instaló un manejador con `sigaction` para `linux_sig`.
+#[no_mangle]
+pub extern "C" fn emu_signal_has_guest_handler(linux_sig: c_int) -> c_int {
+    let d = senales::senal_a_darwin(linux_sig);
+    if !senales::es_senal_atrapable(d) {
+        return 0;
     }
-    // SAFETY: en Linux x86_64 `siginfo_t` tiene `si_code` en +8, `si_pid` en +16 y `si_uid` en +20.
-    let (si_code, si_pid, si_uid) = unsafe {
-        let base = si.cast::<u8>();
-        (
-            base.add(8).cast::<c_int>().read(),
-            base.add(16).cast::<c_int>().read(),
-            base.add(20).cast::<u32>().read(),
-        )
+    c_int::from(SIG_HANDLER[d as usize].load(Ordering::Acquire) > 1)
+}
+
+/// Colector async-signal-safe de todas las señales atrapables del invitado (`SIGHUP`, `SIGINT`,
+/// `SIGQUIT`, `SIGPIPE`, `SIGALRM`, `SIGTERM`, `SIGTSTP`, `SIGCONT`, `SIGCHLD`, `SIGTTIN`,
+/// `SIGTTOU`, `SIGWINCH`, `SIGUSR1`, `SIGUSR2`, etc.).
+///
+/// - Si la señal interrumpió directamente código invitado (`prev_sel == 1`, incluso en un bucle
+///   de CPU puro sin syscalls) y no está enmascarada, construye el marco Darwin directamente
+///   sobre `uc` y salta a `_sigtramp` al volver por `tahoe_restorer`.
+/// - Si interrumpió una syscall del anfitrión (`prev_sel == 0`) o estaba enmascarada, la registra
+///   en `SIGNAL_EXTERNAL[darwin_sig]` (o en `ts.signal_pending` si fue `SI_TKILL`) para que el
+///   epílogo de `on_sigsys` la entregue con la semántica exacta de `EINTR`/`SA_RESTART`.
+extern "C" fn signal_collect_guest(sig: c_int, si: *mut c_void, uc: *mut c_void) {
+    // SAFETY: manipula el byte TLS del hilo actual y lee `errno` de forma async-signal-safe.
+    let (prev_sel, err_ptr, saved_errno) = unsafe {
+        let p = tahoe_selector_get();
+        tahoe_selector_set(0);
+        let ep = __errno_location();
+        (p, ep, *ep)
     };
-    let value = if sig == SIGINT && si_code == SI_KERNEL {
-        SIGNAL_EXTERNAL_KERNEL
-    } else {
-        if si_code != SI_USER || (sig == SIGINT && si_pid <= 0) {
-            return;
+    // SAFETY: `kq_signal_notify` es lock-free y seguro en manejadores de señal.
+    unsafe { kq_signal_notify(sig) };
+
+    let d = senales::senal_a_darwin(sig);
+    if senales::es_senal_atrapable(d) && !si.is_null() {
+        // SAFETY: en Linux x86_64 `siginfo_t` tiene `si_code` en +8, `si_pid` en +16 y `si_uid` en +20.
+        let (si_code, si_pid, si_uid) = unsafe {
+            let base = si.cast::<u8>();
+            (
+                base.add(8).cast::<c_int>().read(),
+                base.add(16).cast::<c_int>().read(),
+                base.add(20).cast::<u32>().read(),
+            )
+        };
+        let is_user_info = si_code == SI_USER
+            || si_code == SI_TKILL
+            || (d == 20 && (1..=6).contains(&si_code));
+        let value = if is_user_info && si_code != SI_KERNEL {
+            SIGNAL_EXTERNAL_VALID
+                | ((u64::from((si_pid as u32) & 0x3fff_ffff)) << 32)
+                | u64::from(si_uid)
+        } else {
+            SIGNAL_EXTERNAL_KERNEL
+        };
+        let bit = 1u32 << (d - 1);
+        let action = signal_action_atomic(d as usize);
+
+        let mut delivered = false;
+        if prev_sel != 0 && !uc.is_null() && action.handler > 1 {
+            // SAFETY: `tahoe_ts_ptr_get` lee el campo `.tbss` del hilo sin llamar a glibc;
+            // `uc_gregs_ptr` lee `RIP` del contexto interrumpido.
+            let (ts_raw, rip, restorer_start) = unsafe {
+                (
+                    tahoe_ts_ptr_get().cast::<ThreadState>(),
+                    uc_gregs_ptr(uc).add(REG_RIP).read(),
+                    tahoe_restorer_addr() as usize as u64,
+                )
+            };
+            let in_restorer = rip >= restorer_start && rip < restorer_start.wrapping_add(16);
+            if !ts_raw.is_null() && !in_restorer {
+                // SAFETY: propiedad exclusiva del hilo actual (no reentrante porque `ks.mask`
+                // bloquea las señales atrapables durante `signal_collect_guest`).
+                let ts = unsafe { &mut *ts_raw };
+                if (ts.pthread_mask & bit) == 0
+                    && !ts.signal_frames.is_null()
+                    && !ts.signal_scratch.is_null()
+                    && signal_deliver_uc(uc, ts, d, bit, value, None) == 0
+                {
+                    delivered = true;
+                }
+            }
         }
-        (1u64 << 63) | ((u64::from(si_pid as u32)) << 32) | u64::from(si_uid)
-    };
-    let slot = if sig == SIGINT {
-        2
-    } else if sig == SIGUSR2 {
-        1
-    } else {
-        0
-    };
-    let _ = SIGNAL_EXTERNAL[slot].compare_exchange(0, value, Ordering::Relaxed, Ordering::Relaxed);
+        if !delivered && action.handler > 1 {
+            if si_code == SI_TKILL {
+                // SAFETY: `tahoe_ts_ptr_get` lee `.tbss` del hilo actual sin candados.
+                let ts_raw = unsafe { tahoe_ts_ptr_get().cast::<ThreadState>() };
+                if !ts_raw.is_null() {
+                    // SAFETY: propiedad exclusiva del hilo actual.
+                    unsafe { (*ts_raw).signal_pending |= bit };
+                } else {
+                    let _ = SIGNAL_EXTERNAL[d as usize].compare_exchange(
+                        0,
+                        value,
+                        Ordering::SeqCst,
+                        Ordering::Relaxed,
+                    );
+                }
+            } else {
+                let _ = SIGNAL_EXTERNAL[d as usize].compare_exchange(
+                    0,
+                    value,
+                    Ordering::SeqCst,
+                    Ordering::Relaxed,
+                );
+            }
+        }
+    }
+
+    // SAFETY: restaura `errno` y el selector SUD original antes de volver por `tahoe_restorer`.
+    unsafe {
+        *err_ptr = saved_errno;
+        tahoe_selector_set(prev_sel);
+    }
 }
 
 #[no_mangle]
 pub extern "C" fn emu_signal_thread_enter() {
     let ts = thread_state();
+    // SAFETY: publica `ts` en `.tbss` para acceso lock-free desde `signal_collect_guest`.
+    unsafe { tahoe_ts_ptr_set((ts as *mut ThreadState).cast()) };
+    let _ = ensure_signal_buffers(ts);
     if !ts.signal_registered {
         ts.signal_registered = true;
         SIGNAL_THREADS.fetch_add(1, Ordering::SeqCst);
@@ -713,14 +839,19 @@ pub extern "C" fn emu_signal_thread_done() {
     let Some(ts) = thread_state_opt() else {
         return;
     };
+    // SAFETY: limpia el puntero `.tbss` antes de liberar los búferes del hilo.
+    unsafe { tahoe_ts_ptr_set(ptr::null_mut()) };
     if ts.signal_registered {
         ts.signal_registered = false;
-        SIGNAL_THREADS.fetch_sub(1, Ordering::SeqCst);
-    }
-    for slot in &SIGNAL_EXTERNAL {
-        slot.store(0, Ordering::SeqCst);
+        let prev = SIGNAL_THREADS.fetch_sub(1, Ordering::SeqCst);
+        if prev <= 1 {
+            for slot in &SIGNAL_EXTERNAL {
+                slot.store(0, Ordering::SeqCst);
+            }
+        }
     }
     ts.signal_pending = 0;
+    ts.temp_mask_saved = None;
     ts.signal_depth = 0;
     ts.alt_sp = 0;
     ts.alt_size = 0;
@@ -837,9 +968,34 @@ fn ensure_signal_buffers(ts: &mut ThreadState) -> bool {
     true
 }
 
-fn signal_deliver(c: *mut Ctx, signo: i32, bit: u32, external: u64) -> c_long {
-    let ts = thread_state();
-    let action = signal_action_snapshot(signo as usize);
+fn signal_external_bits() -> u32 {
+    let mut bits = 0u32;
+    for s in 1..32i32 {
+        if senales::es_senal_atrapable(s)
+            && SIGNAL_EXTERNAL[s as usize].load(Ordering::Acquire) != 0
+        {
+            bits |= 1u32 << (s - 1);
+        }
+    }
+    bits
+}
+
+fn signal_pending_ready(ts: &ThreadState, mask: u32) -> u32 {
+    (ts.signal_pending | signal_external_bits()) & SIGNAL_SUPPORTED_BITS & !mask
+}
+
+/// Construye el marco de señal Darwin en la pila del invitado (o en la pila alterna si aplica
+/// `SA_ONSTACK`) y redirige `uc` hacia `_sigtramp`. Seguro tanto desde `on_sigsys` como desde
+/// `signal_collect_guest` (cuando `ts` ya tiene `signal_frames`/`signal_scratch` reservados).
+fn signal_deliver_uc(
+    uc: *mut c_void,
+    ts: &mut ThreadState,
+    signo: i32,
+    bit: u32,
+    external: u64,
+    ctx_for_ruid: Option<*mut Ctx>,
+) -> c_long {
+    let action = signal_action_atomic(signo as usize);
     if action.handler == 1 {
         if external == 0 {
             ts.signal_pending &= !bit;
@@ -854,14 +1010,30 @@ fn signal_deliver(c: *mut Ctx, signo: i32, bit: u32, external: u64) -> c_long {
     {
         return -D_ENOTSUP;
     }
-    // SAFETY: `c` y `(*c).uc` son válidos dentro del manejador SIGSYS.
-    let uc = unsafe { (*c).uc };
-    // SAFETY: `uc` válido.
+    // SAFETY: `uc` es válido (de `on_sigsys` o `signal_collect_guest`).
     let g = unsafe { uc_gregs_ptr(uc) };
     // SAFETY: `REG_RSP < 23`.
     let rsp = unsafe { g.add(REG_RSP).read() };
-    let sp = entrega_senal::nucleo_senal_pila(rsp, 56 + 104 + 712);
-    if sp == 0 || rsp >= 0x0000_8000_0000_0000 {
+
+    let use_alt = (action.flags & 0x1) != 0 // SA_ONSTACK
+        && (ts.alt_flags & 4) == 0          // !SS_DISABLE
+        && (ts.alt_flags & 1) == 0          // !SS_ONSTACK
+        && ts.alt_sp != 0
+        && ts.alt_size >= 2048;
+
+    let (sp, frame_top) = if use_alt {
+        match entrega_senal::reservar_pila_alterna(ts.alt_sp, ts.alt_size, 56 + 104 + 712) {
+            Ok(pair) => pair,
+            Err(_) => return -D_EFAULT,
+        }
+    } else {
+        let s = entrega_senal::nucleo_senal_pila(rsp, 56 + 104 + 712);
+        if s == 0 || rsp >= 0x0000_8000_0000_0000 {
+            return -D_EFAULT;
+        }
+        (s, rsp - 128)
+    };
+    if sp == 0 || frame_top >= 0x0000_8000_0000_0000 {
         return -D_EFAULT;
     }
 
@@ -872,7 +1044,7 @@ fn signal_deliver(c: *mut Ctx, signo: i32, bit: u32, external: u64) -> c_long {
         rangos.extremos[i * 2] = fr.inicio;
         rangos.extremos[i * 2 + 1] = fr.fin;
     }
-    let keep_u32 = marcos_activos::conservar(rangos, ts.signal_depth as u32, sp, rsp - 128);
+    let keep_u32 = marcos_activos::conservar(rangos, ts.signal_depth as u32, sp, frame_top);
     if keep_u32 == u32::MAX {
         return -D_EINVAL;
     }
@@ -880,13 +1052,15 @@ fn signal_deliver(c: *mut Ctx, signo: i32, bit: u32, external: u64) -> c_long {
     if keep >= SIGNAL_FRAMES_MAX {
         return -D_EAGAIN;
     }
-    if !ensure_signal_buffers(ts) {
-        return -D_ENOMEM;
+    if ts.signal_frames.is_null() || ts.signal_scratch.is_null() {
+        if ctx_for_ruid.is_none() || !ensure_signal_buffers(ts) {
+            return -D_ENOMEM;
+        }
     }
-    // SAFETY: `ensure_signal_buffers` garantizó que `signal_scratch` no es nulo.
+    // SAFETY: `signal_scratch` está garantizado no nulo.
     let f = unsafe { &mut *ts.signal_scratch };
     f.inicio = sp;
-    f.fin = rsp - 128;
+    f.fin = frame_top;
     let fp_len = match signal_fp_read(uc, Some(&mut f.fp)) {
         Ok(n) => n,
         Err(e) => return e,
@@ -914,7 +1088,7 @@ fn signal_deliver(c: *mut Ctx, signo: i32, bit: u32, external: u64) -> c_long {
     };
     f.maquina.fp = entrega_senal::nucleo_senal_fp_inicial(PrefijoFp { bytes: prefix }, bv).bytes;
 
-    f.uctx = rsp - 128 - 56;
+    f.uctx = frame_top - 56;
     let sip = f.uctx - 104;
     f.mc = sip - 712;
     if ts.signal_generation == u64::MAX {
@@ -923,12 +1097,16 @@ fn signal_deliver(c: *mut Ctx, signo: i32, bit: u32, external: u64) -> c_long {
     ts.signal_generation += 1;
     f.token = f.uctx ^ secret ^ ts.signal_generation;
 
+    // Si venimos de `sigsuspend`/`pselect`, el `ucontext` guarda la máscara ORIGINAL previa a la
+    // espera para que `sigreturn` la restaure al volver del manejador.
+    let saved_mask = ts.temp_mask_saved.take().unwrap_or(ts.pthread_mask);
+    let old_onstack = i32::from((ts.alt_flags & 1) != 0);
     let uc_meta = Ucontext64 {
-        onstack: i32::from((ts.alt_flags & 1) != 0),
-        sigmask: ts.pthread_mask,
-        stack_sp: sp,
-        stack_size: 0,
-        stack_flags: ts.alt_flags & 1,
+        onstack: old_onstack,
+        sigmask: saved_mask,
+        stack_sp: if use_alt { ts.alt_sp } else { sp },
+        stack_size: if use_alt { ts.alt_size } else { 0 },
+        stack_flags: if use_alt { 1 } else { ts.alt_flags & 1 },
         stack_relleno: 0,
         link: 0,
         mcsize: 712,
@@ -937,12 +1115,18 @@ fn signal_deliver(c: *mut Ctx, signo: i32, bit: u32, external: u64) -> c_long {
     let bytes = entrega_senal::nucleo_senal_codificar(uc_meta, f.maquina);
 
     let mut info = [0u8; 104];
-    let is_kernel = signo == 2 && external == SIGNAL_EXTERNAL_KERNEL;
-    let code: i32 = if is_kernel { 0 } else { 0x10001 };
+    let is_kernel = (external & SIGNAL_EXTERNAL_KERNEL_FLAG) != 0;
+    let code: i32 = if is_kernel {
+        0
+    } else if signo == 20 {
+        1 // CLD_EXITED
+    } else {
+        0x10001 // SI_USER de Darwin
+    };
     let pid: i32 = if is_kernel {
         0
     } else if external != 0 {
-        ((external >> 32) & 0x7fff_ffff) as i32
+        ((external >> 32) & 0x3fff_ffff) as i32
     } else {
         pid_actual()
     };
@@ -950,9 +1134,12 @@ fn signal_deliver(c: *mut Ctx, signo: i32, bit: u32, external: u64) -> c_long {
         0
     } else if external != 0 {
         external as u32
-    } else {
-        // SAFETY: `c` es válido.
+    } else if let Some(c) = ctx_for_ruid {
+        // SAFETY: `c` es válido cuando se llama desde `on_sigsys`.
         unsafe { emu_signal_ruid(c) }
+    } else {
+        // SAFETY: `cred_euid` no requiere contexto.
+        unsafe { cred_euid() }
     };
     // SAFETY: `REG_RIP < 18`.
     let rip = unsafe { g.add(REG_RIP).read() };
@@ -995,10 +1182,27 @@ fn signal_deliver(c: *mut Ctx, signo: i32, bit: u32, external: u64) -> c_long {
     if external == 0 {
         ts.signal_pending &= !bit;
     }
-    ts.pthread_mask |= action.mask | bit;
+    if use_alt {
+        ts.alt_flags |= 1;
+    }
+    // SA_NODEFER (0x10): si no está activo, se bloquea la propia señal durante el manejador.
+    let self_block = if (action.flags & 0x10) != 0 { 0 } else { bit };
+    ts.pthread_mask |= action.mask | self_block;
     ts.pthread_mask &= !((1u32 << 8) | (1u32 << 16));
 
-    // SAFETY: modifica los registros de retorno de `ucontext_t` del SIGSYS actual.
+    // SA_RESETHAND (0x4): restablecer a SIG_DFL al entregar.
+    if (action.flags & 0x4) != 0 {
+        sigtab_publish(signo as usize, SignalAction::default());
+        let ls = darwin_sig_to_linux(signo);
+        if ls > 0 {
+            // SAFETY: restablece a SIG_DFL en Linux sin bloquear candados.
+            unsafe {
+                let _ = tahoe_guest_sigaction(ls, signal_collect_guest, 0, 0);
+            }
+        }
+    }
+
+    // SAFETY: modifica los registros de retorno de `ucontext_t` del marco actual.
     unsafe {
         g.add(REG_RIP).write(action.tramp);
         g.add(REG_RSP).write(sp);
@@ -1014,27 +1218,50 @@ fn signal_deliver(c: *mut Ctx, signo: i32, bit: u32, external: u64) -> c_long {
     0
 }
 
+/// Instala temporalmente una máscara Darwin (usado por `pselect`) guardando la original para
+/// restaurarla tras `select`/epílogo. Devuelve 1 si ya hay una señal entregable pendiente.
+#[no_mangle]
+pub extern "C" fn emu_signal_temp_mask_enter(mask: u32) -> c_int {
+    let ts = thread_state();
+    let saved = ts.pthread_mask;
+    let clean = mask & !((1u32 << 8) | (1u32 << 16));
+    ts.temp_mask_saved = Some(saved);
+    ts.pthread_mask = clean;
+    c_int::from(signal_pending_ready(ts, clean) != 0)
+}
+
+/// Decide qué hacer cuando una syscall BSD devolvió `-D_EINTR`:
+/// - Devuelve `1` si la syscall debe reiniciarse (retrocediendo `RIP -= 2` antes del epílogo):
+///   ocurre si la señal pendiente elegible tiene `SA_RESTART` y la syscall es reiniciable, o si
+///   no hay ninguna señal invitada desbloqueada pendiente en una syscall reiniciable.
+/// - Devuelve `0` si la syscall debe retornar `-EINTR` al invitado.
+#[no_mangle]
+pub unsafe extern "C" fn emu_signal_eintr_action(_c: *mut Ctx, bsd_num: u32) -> c_int {
+    if !senales::es_syscall_reiniciable(bsd_num) {
+        return 0;
+    }
+    let ts = thread_state();
+    let ready = signal_pending_ready(ts, ts.pthread_mask);
+    let Some(signo) = entrega_senal::elegir_senal(ready, 0, SIGNAL_SUPPORTED_BITS) else {
+        // Interrupción espuria o por señal enmascarada: reintentar la syscall reiniciable.
+        return 1;
+    };
+    let act = signal_action_atomic(signo as usize);
+    c_int::from(act.handler > 1 && (act.flags & 0x2) != 0)
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn emu_signal_epilogue(c: *mut Ctx) -> c_long {
     let ts = thread_state();
-    let ext = [
-        SIGNAL_EXTERNAL[0].load(Ordering::SeqCst),
-        SIGNAL_EXTERNAL[1].load(Ordering::SeqCst),
-        SIGNAL_EXTERNAL[2].load(Ordering::SeqCst),
-    ];
-    let external_bits = if SIGNAL_THREADS.load(Ordering::SeqCst) == 1 {
-        (if ext[0] != 0 { DARWIN_USR1_BIT } else { 0 })
-            | (if ext[1] != 0 { DARWIN_USR2_BIT } else { 0 })
-            | (if ext[2] != 0 { DARWIN_INT_BIT } else { 0 })
-    } else {
-        0
-    };
-    let mut ready = (ts.signal_pending | external_bits) & SIGNAL_SUPPORTED_BITS & !ts.pthread_mask;
+    let mut ready = signal_pending_ready(ts, ts.pthread_mask);
     if ready == 0 {
+        if let Some(saved) = ts.temp_mask_saved.take() {
+            ts.pthread_mask = saved;
+        }
         return 0;
     }
     // SAFETY: `c` y `(*c).uc` son válidos.
-    let (nr, a0, a1, rax, efl) = unsafe {
+    let (nr, a0, a1, rax, efl, uc) = unsafe {
         let g = uc_gregs_ptr((*c).uc);
         (
             (*c).nr,
@@ -1042,37 +1269,40 @@ pub unsafe extern "C" fn emu_signal_epilogue(c: *mut Ctx) -> c_long {
             (*c).a[1],
             g.add(REG_RAX).read(),
             g.add(REG_EFL).read(),
+            (*c).uc,
         )
     };
     let is_kill = nr == ((2u64 << 24) | 37)
         && (a0 as i32) == pid_actual()
-        && (a1 == 2 || a1 == 30 || a1 == 31)
+        && senales::es_senal_atrapable(a1 as i32)
         && rax == 0
         && (efl & 1) == 0;
     if is_kill {
         let s = a1 as i32;
         ready &= 1u32 << (s - 1);
         if ready == 0 {
+            if let Some(saved) = ts.temp_mask_saved.take() {
+                ts.pthread_mask = saved;
+            }
             return 0;
         }
     }
-    let bit = entrega_senal::nucleo_senal_elegible(ready, 0, SIGNAL_SUPPORTED_BITS);
-    let signo = if bit == DARWIN_INT_BIT {
-        2
-    } else if bit == DARWIN_USR1_BIT {
-        30
-    } else {
-        31
+    let Some(signo) = entrega_senal::elegir_senal(ready, 0, SIGNAL_SUPPORTED_BITS) else {
+        if let Some(saved) = ts.temp_mask_saved.take() {
+            ts.pthread_mask = saved;
+        }
+        return 0;
     };
-    let slot = signal_slot(signo);
-    let external = if ts.signal_pending & bit != 0 {
+    let bit = 1u32 << (signo - 1);
+    let ext_val = SIGNAL_EXTERNAL[signo as usize].load(Ordering::SeqCst);
+    let external = if (ts.signal_pending & bit) != 0 {
         0
     } else {
-        ext[slot]
+        ext_val
     };
-    let err = signal_deliver(c, signo, bit, external);
+    let err = signal_deliver_uc(uc, ts, signo, bit, external, Some(c));
     if err == 0 && external != 0 {
-        let _ = SIGNAL_EXTERNAL[slot].compare_exchange(
+        let _ = SIGNAL_EXTERNAL[signo as usize].compare_exchange(
             external,
             0,
             Ordering::SeqCst,
@@ -1095,7 +1325,7 @@ unsafe extern "C" fn bsd_sigaction(c: *mut Ctx) -> c_long {
     }
     let mut tab = SIGTAB.bloquear();
     if old_addr != 0 {
-        let cur = tab[s as usize];
+        let cur = signal_action_atomic(s as usize);
         let mut old = [0u8; 16];
         old[0..8].copy_from_slice(&cur.handler.to_le_bytes());
         old[8..12].copy_from_slice(&cur.mask.to_le_bytes());
@@ -1117,33 +1347,51 @@ unsafe extern "C" fn bsd_sigaction(c: *mut Ctx) -> c_long {
             mask: u32::from_le_bytes([nw[16], nw[17], nw[18], nw[19]]),
             flags: u32::from_le_bytes([nw[20], nw[21], nw[22], nw[23]]),
         };
-        if s == 2 || s == 30 || s == 31 {
+        if senales::es_senal_atrapable(s) {
             if next.handler > 1
-                && (next.tramp == 0
-                    || (next.flags & !SIGNAL_SUPPORTED_FLAGS) != 0
-                    || SIGNAL_THREADS.load(Ordering::SeqCst) != 1)
+                && (next.tramp == 0 || (next.flags & !SIGNAL_SUPPORTED_FLAGS) != 0)
             {
                 return -D_ENOTSUP;
             }
-            let disp = if next.handler <= 1 {
-                next.handler as c_int
-            } else {
-                2
-            };
-            // SAFETY: registra `signal_collect_usr` mediante `tahoe_usr_sigaction`.
-            if unsafe { tahoe_usr_sigaction(darwin_sig_to_linux(s), signal_collect_usr, disp) } < 0
-            {
-                return err_darwin();
+            if next.handler > 1 {
+                let ts = thread_state();
+                let _ = ensure_signal_buffers(ts);
+            }
+            let ls = darwin_sig_to_linux(s);
+            if ls > 0 {
+                let disp = if next.handler <= 1 {
+                    next.handler as c_int
+                } else {
+                    2
+                };
+                let mut extra: c_ulong = 0;
+                if s == 20 {
+                    if (next.flags & 0x08) != 0 {
+                        extra |= SA_NOCLDSTOP_LINUX;
+                    }
+                    if (next.flags & 0x20) != 0 {
+                        extra |= SA_NOCLDWAIT_LINUX;
+                    }
+                }
+                if s == 6 && disp == 0 {
+                    // Conservar `on_sigabrt` como diagnóstico para `SIGABRT` en `SIG_DFL`.
+                    // SAFETY: `on_sigabrt` es estático.
+                    unsafe {
+                        let _ = tahoe_sigaction(SIGABRT, on_sigabrt);
+                    }
+                } else {
+                    // SAFETY: instala `SIG_DFL`, `SIG_IGN` o `signal_collect_guest` en Linux.
+                    if unsafe { tahoe_guest_sigaction(ls, signal_collect_guest, disp, extra) } < 0 {
+                        return err_darwin();
+                    }
+                }
             }
             if next.handler <= 1 {
-                SIGNAL_EXTERNAL[signal_slot(s)].store(0, Ordering::SeqCst);
+                SIGNAL_EXTERNAL[s as usize].store(0, Ordering::SeqCst);
             }
         }
         tab[s as usize] = next;
-        if (s == 18 || s == 21 || s == 22) && next.handler <= 1 {
-            // SAFETY: `SIG_DFL = 0`, `SIG_IGN = 1`.
-            unsafe { signal(darwin_sig_to_linux(s), if next.handler == 1 { 1 } else { 0 }) };
-        }
+        sigtab_publish(s as usize, next);
     }
     0
 }
@@ -1300,22 +1548,7 @@ unsafe extern "C" fn bsd_sigpending(c: *mut Ctx) -> c_long {
     // SAFETY: `c` es válido.
     let out_addr = unsafe { (*c).a[0] };
     let ts = thread_state();
-    let z = ts.signal_pending
-        | (if SIGNAL_EXTERNAL[0].load(Ordering::SeqCst) != 0 {
-            DARWIN_USR1_BIT
-        } else {
-            0
-        })
-        | (if SIGNAL_EXTERNAL[1].load(Ordering::SeqCst) != 0 {
-            DARWIN_USR2_BIT
-        } else {
-            0
-        })
-        | (if SIGNAL_EXTERNAL[2].load(Ordering::SeqCst) != 0 {
-            DARWIN_INT_BIT
-        } else {
-            0
-        });
+    let z = ts.signal_pending | signal_external_bits();
     if escribir_u32(out_addr, z).is_ok() {
         0
     } else {
@@ -1333,23 +1566,21 @@ unsafe extern "C" fn bsd_kill(c: *mut Ctx) -> c_long {
         let r = unsafe { syscall(SYS_KILL, target as c_long, 0 as c_long) };
         return if r < 0 { err_darwin() } else { 0 };
     }
-    let ls = darwin_sig_to_linux(s);
-    if ls <= 0 {
+    if !(1..32).contains(&s) {
         return -D_EINVAL;
     }
-    let action = if (1..32).contains(&s) {
-        signal_action_snapshot(s as usize)
-    } else {
-        SignalAction::default()
-    };
+    let ls = darwin_sig_to_linux(s);
+    if ls < 0 {
+        return -D_EINVAL;
+    }
+    let action = signal_action_atomic(s as usize);
     let me = pid_actual();
     if target == me {
         if action.handler == 1 {
             return 0;
         }
         if action.handler > 1 {
-            if (s != 2 && s != 30 && s != 31)
-                || SIGNAL_THREADS.load(Ordering::SeqCst) != 1
+            if !senales::es_senal_atrapable(s)
                 || SIGNAL_SECRET.load(Ordering::Acquire) == 0
                 || action.tramp == 0
                 || (action.flags & !SIGNAL_SUPPORTED_FLAGS) != 0
@@ -1362,14 +1593,16 @@ unsafe extern "C" fn bsd_kill(c: *mut Ctx) -> c_long {
             thread_state().signal_pending |= 1u32 << (s - 1);
             return 0;
         }
-    } else if action.handler > 1 {
-        // SAFETY: `getpgrp` no tiene precondiciones.
-        let pg = unsafe { getpgrp() };
-        if target == 0 || target == -1 || target == -pg {
-            return -D_ENOTSUP;
+        // Señales solo-Darwin (SIGEMT=7, SIGINFO=29) en SIG_DFL: SIGINFO se ignora en XNU.
+        if ls == 0 {
+            return 0;
         }
     }
-    // SAFETY: `SYS_kill` estándar.
+    if ls == 0 {
+        return 0;
+    }
+    // SAFETY: `SYS_kill` estándar (cubre procesos individuales y grupos `0`, `-1`, `-pg`; si
+    // alcanza al propio proceso con manejador instalado, `signal_collect_guest` la recoge).
     let r = unsafe { syscall(SYS_KILL, target as c_long, ls as c_long) };
     if target != me && matches!(s, 1 | 2 | 3 | 6 | 9 | 15) {
         // SAFETY: formato literal.
@@ -1390,19 +1623,56 @@ unsafe extern "C" fn bsd_kill(c: *mut Ctx) -> c_long {
 /// `c` es un puntero válido a `struct ctx`.
 unsafe extern "C" fn bsd_pthread_kill(c: *mut Ctx) -> c_long {
     // SAFETY: `c` es válido.
-    let (s, uc) = unsafe { ((*c).a[1] as i32, (*c).uc) };
+    let (target_port, s, uc) = unsafe { ((*c).a[0] as u32, (*c).a[1] as i32, (*c).uc) };
     if s == 0 {
         return 0;
     }
     if s <= 0 || s >= 32 {
         return -D_EINVAL;
     }
-    let action = signal_action_snapshot(s as usize);
+    let action = signal_action_atomic(s as usize);
     if action.handler == 1 {
         return 0;
     }
+    // Resolver el TID destino: puerto propio o 0 -> hilo actual; otro -> `KO_THREAD`.
+    // SAFETY: `tahoe_g_thread_port_get` lee el puerto del hilo actual.
+    let self_port = unsafe { tahoe_g_thread_port_get() };
+    let self_tid = tid_actual();
+    let target_tid = if target_port == 0 || target_port == self_port {
+        self_tid
+    } else {
+        let mut kt: c_int = 0;
+        let mut tid: i32 = 0;
+        // SAFETY: `kobj_lookup` escribe en `kt` y `tid`.
+        if unsafe { kobj_lookup(target_port, &mut kt, &mut tid) } != 0 && kt == KO_THREAD && tid > 0
+        {
+            c_long::from(tid)
+        } else {
+            self_tid
+        }
+    };
     if action.handler > 1 {
-        return -D_ENOTSUP;
+        if !senales::es_senal_atrapable(s)
+            || SIGNAL_SECRET.load(Ordering::Acquire) == 0
+            || action.tramp == 0
+            || (action.flags & !SIGNAL_SUPPORTED_FLAGS) != 0
+        {
+            return -D_ENOTSUP;
+        }
+        if target_tid == self_tid {
+            if let Err(e) = signal_fp_read(uc, None) {
+                return e;
+            }
+            thread_state().signal_pending |= 1u32 << (s - 1);
+            return 0;
+        }
+        let ls = darwin_sig_to_linux(s);
+        if ls <= 0 {
+            return -D_EINVAL;
+        }
+        // SAFETY: `SYS_tgkill` dirige la señal al hilo Linux destino (`signal_collect_guest`).
+        let r = unsafe { syscall(SYS_TGKILL, pid_actual() as c_long, target_tid, ls as c_long) };
+        return if r < 0 { err_darwin() } else { 0 };
     }
     if s == 6 {
         thread_state().guest_abort = true;
@@ -1413,10 +1683,10 @@ unsafe extern "C" fn bsd_pthread_kill(c: *mut Ctx) -> c_long {
     }
     let ls = darwin_sig_to_linux(s);
     if ls <= 0 {
-        return -D_EINVAL;
+        return if ls == 0 { 0 } else { -D_EINVAL };
     }
-    // SAFETY: `SYS_tgkill` al hilo actual.
-    let r = unsafe { syscall(SYS_TGKILL, pid_actual() as c_long, tid_actual(), ls as c_long) };
+    // SAFETY: `SYS_tgkill` al hilo destino.
+    let r = unsafe { syscall(SYS_TGKILL, pid_actual() as c_long, target_tid, ls as c_long) };
     if r < 0 { err_darwin() } else { 0 }
 }
 
@@ -2633,8 +2903,11 @@ unsafe extern "C" fn bsd_fork(c: *mut Ctx) -> c_long {
     if p == 0 {
         SIGNAL_THREADS.store(1, Ordering::SeqCst);
         let ts = thread_state();
+        // SAFETY: publica el puntero `ThreadState` en `.tbss` del hijo tras `fork`.
+        unsafe { tahoe_ts_ptr_set((ts as *mut ThreadState).cast()) };
         ts.signal_registered = true;
         ts.signal_pending = 0;
+        ts.temp_mask_saved = None;
         for slot in &SIGNAL_EXTERNAL {
             slot.store(0, Ordering::SeqCst);
         }
@@ -2778,6 +3051,11 @@ struct SpawnConfig {
     cloexec_default: bool,
     setpgroup: bool,
     pgroup: i32,
+    setsigdef: bool,
+    sigdefault: u32,
+    setsigmask: bool,
+    sigmask: u32,
+    setsid: bool,
     special_env: [[u8; 32]; 8],
     special_n: usize,
 }
@@ -2797,6 +3075,11 @@ impl SpawnConfig {
             cloexec_default: false,
             setpgroup: false,
             pgroup: 0,
+            setsigdef: false,
+            sigdefault: 0,
+            setsigmask: false,
+            sigmask: 0,
+            setsid: false,
             special_env: [[0; 32]; 8],
             special_n: 0,
         }
@@ -3366,6 +3649,19 @@ fn exec_common(
     unsafe { cred_env(b7.as_mut_ptr().cast(), b7.len()) };
     push_owned(dup_cstr_malloc(cstr_bytes(&b7)));
 
+    // Propagar la máscara de señales virtual a través de `execve`/`posix_spawn` (POSIX exige que
+    // `exec` conserve la máscara y `POSIX_SPAWN_SETSIGMASK` la fije explícitamente).
+    let child_sigmask = if cfg.setsigmask {
+        cfg.sigmask
+    } else {
+        thread_state().pthread_mask
+    };
+    if child_sigmask != 0 {
+        let mut sm_buf = [0u8; 20];
+        let sm_dec = formatear_u64_dec(u64::from(child_sigmask), &mut sm_buf);
+        push_owned(env_var_alloc(b"TAHOE_SIGMASK", sm_dec));
+    }
+
     for i in 0..cfg.special_n {
         push_owned(dup_cstr_malloc(cstr_bytes(&cfg.special_env[i])));
     }
@@ -3410,12 +3706,29 @@ fn exec_common(
             let mut at = PosixSpawnAttr([0; 336]);
             // SAFETY: inicializa `posix_spawnattr_t`.
             let mut host_err = unsafe { posix_spawnattr_init(&mut at) };
+            let mut lflags: i16 = 0;
+            if cfg.setpgroup {
+                lflags |= POSIX_SPAWN_SETPGROUP;
+            }
+            if cfg.setsigdef {
+                lflags |= POSIX_SPAWN_SETSIGDEF;
+            }
+            if cfg.setsid {
+                lflags |= POSIX_SPAWN_SETSID;
+            }
+            if host_err == 0 && lflags != 0 {
+                // SAFETY: `at` inicializado.
+                host_err = unsafe { posix_spawnattr_setflags(&mut at, lflags) };
+            }
             if host_err == 0 && cfg.setpgroup {
                 // SAFETY: `at` inicializado.
-                host_err = unsafe { posix_spawnattr_setflags(&mut at, POSIX_SPAWN_SETPGROUP) };
-                if host_err == 0 {
-                    host_err = unsafe { posix_spawnattr_setpgroup(&mut at, cfg.pgroup) };
-                }
+                host_err = unsafe { posix_spawnattr_setpgroup(&mut at, cfg.pgroup) };
+            }
+            if host_err == 0 && cfg.setsigdef {
+                let mut lset = [0u64; 16]; // sigset_t de glibc (128 bytes)
+                lset[0] = senales::darwin_mask_a_linux(cfg.sigdefault);
+                // SAFETY: `at` inicializado y `lset` tiene 128 bytes legibles.
+                host_err = unsafe { posix_spawnattr_setsigdefault(&mut at, lset.as_ptr().cast()) };
             }
             if host_err == 0 {
                 let pid_ptr = pidout.map_or(ptr::null_mut(), |p| p as *mut c_int);
@@ -3441,9 +3754,26 @@ fn exec_common(
         if action_err != 0 {
             action_err
         } else {
+            if cfg.setsid {
+                // SAFETY: `SYS_setsid` crea nueva sesión antes de `execve`.
+                unsafe { syscall(SYS_SETSID) };
+            }
             if cfg.setpgroup {
                 // SAFETY: fija el grupo de procesos antes de `execve`.
                 unsafe { setpgid(0, cfg.pgroup) };
+            }
+            if cfg.setsigdef {
+                for d in 1..32i32 {
+                    if (cfg.sigdefault & (1u32 << (d - 1))) != 0 && senales::es_senal_atrapable(d) {
+                        let ls = darwin_sig_to_linux(d);
+                        if ls > 0 {
+                            // SAFETY: restablece a `SIG_DFL` (0) en Linux antes de `execve`.
+                            unsafe {
+                                let _ = tahoe_guest_sigaction(ls, signal_collect_guest, 0, 0);
+                            }
+                        }
+                    }
+                }
             }
             // SAFETY: avisa a vigilantes `NOTE_EXEC` y ejecuta `execve`.
             unsafe {
@@ -3485,6 +3815,8 @@ unsafe extern "C" fn bsd_posix_spawn(c: *mut Ctx) -> c_long {
         unsafe { ((*c).a[0], (*c).a[1], (*c).a[2], (*c).a[3], (*c).a[4]) };
     let mut ad = [0u64; 6];
     let mut psa_flags: u16 = 0;
+    let mut psa_sigdefault: u32 = 0;
+    let mut psa_sigmask: u32 = 0;
     let mut psa_pgroup: i32 = 0;
     if ad_addr != 0 {
         let mut raw = [0u8; 48];
@@ -3506,6 +3838,12 @@ unsafe extern "C" fn bsd_posix_spawn(c: *mut Ctx) -> c_long {
             let mut fb = [0u8; 2];
             if leer_invitado(ad[1], &mut fb).is_ok() {
                 psa_flags = u16::from_le_bytes(fb);
+            }
+            if let Ok(sd) = leer_u32(ad[1].wrapping_add(4)) {
+                psa_sigdefault = sd;
+            }
+            if let Ok(sm) = leer_u32(ad[1].wrapping_add(8)) {
+                psa_sigmask = sm;
             }
             if let Ok(pg) = leer_u32(ad[1].wrapping_add(12)) {
                 psa_pgroup = pg as i32;
@@ -3594,6 +3932,11 @@ unsafe extern "C" fn bsd_posix_spawn(c: *mut Ctx) -> c_long {
     cfg.cloexec_default = (psa_flags & 0x4000) != 0;
     cfg.setpgroup = (psa_flags & 0x2) != 0;
     cfg.pgroup = psa_pgroup;
+    cfg.setsigdef = (psa_flags & 0x4) != 0;
+    cfg.sigdefault = psa_sigdefault;
+    cfg.setsigmask = (psa_flags & 0x8) != 0;
+    cfg.sigmask = psa_sigmask & !((1u32 << 8) | (1u32 << 16));
+    cfg.setsid = (psa_flags & 0x400) != 0;
 
     if (psa_flags & 0x40) != 0 {
         let r0 = exec_common(path_addr, argv_addr, envp_addr, false, None, &cfg);
@@ -4958,9 +5301,59 @@ unsafe extern "C" fn bsd_noop(_c: *mut Ctx) -> c_long {
 
 /// # Safety
 /// `c` es un puntero válido a `struct ctx`.
-unsafe extern "C" fn bsd_sigsuspend(_c: *mut Ctx) -> c_long {
-    // SAFETY: `SYS_pause`.
-    unsafe { syscall(SYS_PAUSE) };
+unsafe extern "C" fn bsd_sigsuspend(c: *mut Ctx) -> c_long {
+    // XNU: `int sigsuspend(sigset_t mask)` recibe la máscara de 32 bits por valor en `a[0]`.
+    // SAFETY: `c` es válido.
+    let tmp_mask = (unsafe { (*c).a[0] } as u32) & !((1u32 << 8) | (1u32 << 16));
+    let ts = thread_state();
+    let saved = ts.pthread_mask;
+    ts.pthread_mask = tmp_mask;
+    ts.temp_mask_saved = Some(saved);
+
+    let catchable_linux = senales::linux_mask_atrapables();
+    loop {
+        let mut old_lmask: u64 = 0;
+        // SAFETY: `SYS_rt_sigprocmask` (SIG_BLOCK = 0, sigsetsize = 8) cierra la ventana de carrera
+        // entre comprobar pendientes y dormir en `SYS_rt_sigsuspend`.
+        unsafe {
+            syscall(
+                SYS_RT_SIGPROCMASK,
+                0 as c_long,
+                &catchable_linux as *const u64,
+                &mut old_lmask as *mut u64,
+                8usize,
+            );
+        }
+        if signal_pending_ready(ts, tmp_mask) != 0 {
+            // SAFETY: restaura la máscara Linux antes de devolver `-EINTR` al epílogo.
+            unsafe {
+                syscall(
+                    SYS_RT_SIGPROCMASK,
+                    2 as c_long,
+                    &old_lmask as *const u64,
+                    ptr::null_mut::<c_void>(),
+                    8usize,
+                );
+            }
+            break;
+        }
+        let wait_lmask: u64 = old_lmask & !catchable_linux;
+        // SAFETY: `SYS_rt_sigsuspend` desbloquea atómicamente las señales atrapables y duerme
+        // hasta la llegada de una señal Linux.
+        unsafe {
+            syscall(SYS_RT_SIGSUSPEND, &wait_lmask as *const u64, 8usize);
+            syscall(
+                SYS_RT_SIGPROCMASK,
+                2 as c_long,
+                &old_lmask as *const u64,
+                ptr::null_mut::<c_void>(),
+                8usize,
+            );
+        }
+        if signal_pending_ready(ts, tmp_mask) != 0 {
+            break;
+        }
+    }
     -D_EINTR
 }
 
@@ -5190,6 +5583,56 @@ pub extern "C" fn emu_proc_init() {
     }
     SIGNAL_SECRET.store(u64::from_ne_bytes(secret_bytes), Ordering::Release);
     emu_signal_thread_enter();
+    // Heredar máscara virtual propagada por `execve` / `posix_spawn(POSIX_SPAWN_SETSIGMASK)`.
+    // SAFETY: `getenv`/`unsetenv` con literal NUL-terminado durante el arranque monohilo.
+    unsafe {
+        let sm = getenv(c"TAHOE_SIGMASK".as_ptr());
+        if !sm.is_null() {
+            if let Some(v) = parsear_i64_dec(CStr::from_ptr(sm).to_bytes()) {
+                thread_state().pthread_mask = (v as u32) & !((1u32 << 8) | (1u32 << 16));
+            }
+            unsetenv(c"TAHOE_SIGMASK".as_ptr());
+        }
+    }
+    // Heredar disposiciones `SIG_IGN` de Linux en `SIGTAB` (POSIX: `exec` preserva `SIG_IGN`).
+    {
+        let mut tab = SIGTAB.bloquear();
+        for d in 1..32i32 {
+            if !senales::es_senal_atrapable(d) {
+                continue;
+            }
+            let ls = darwin_sig_to_linux(d);
+            if ls <= 0 {
+                continue;
+            }
+            let mut old = KernelSigAction {
+                handler: ptr::null(),
+                flags: 0,
+                restorer: ptr::null(),
+                mask: 0,
+            };
+            // SAFETY: consulta la disposición actual en Linux (`sigsetsize = 8`).
+            let rc = unsafe {
+                syscall(
+                    SYS_RT_SIGACTION,
+                    ls as c_long,
+                    ptr::null::<c_void>(),
+                    &mut old as *mut KernelSigAction,
+                    8usize,
+                )
+            };
+            if rc == 0 && (old.handler as usize) == 1 {
+                let ign = SignalAction {
+                    handler: 1,
+                    tramp: 0,
+                    mask: 0,
+                    flags: 0,
+                };
+                tab[d as usize] = ign;
+                sigtab_publish(d as usize, ign);
+            }
+        }
+    }
     // SAFETY: registra `SIGABRT` y las syscalls BSD durante el arranque de `tahoe-run`.
     unsafe {
         tahoe_sigaction(SIGABRT, on_sigabrt);

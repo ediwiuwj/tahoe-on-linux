@@ -47,7 +47,7 @@ tar -C "$REPO" -czf "$TARBALL" \
     --exclude='tahoe-run/bf_pi.h' \
     --exclude='tools/macos/bin' \
     --exclude='tools/macos/obj' \
-    tahoe-run tools/probar-shell.py tools/macos test/sud test/run_add_arrays test/add_arrays.vulkan1.2.spv
+    tahoe-run tools/probar-shell.py tools/probar-shell-pty.py tools/probar-senales-externas.py tools/macos test/sud test/run_add_arrays test/add_arrays.vulkan1.2.spv
 
 SHA=$(sha256sum "$TARBALL" | awk '{print $1}')
 HEAD=$(git -C "$REPO" rev-parse --short HEAD)

@@ -34,8 +34,8 @@ use crate::runtime::{
 #[cfg(not(test))]
 use crate::runtime::NOCANCEL_ALIASES;
 use crate::runtime_ffi::{
-    Ctx, EmuFn, D_EBADF, D_EFAULT, D_EINVAL, D_ENOENT, D_ENOSYS, D_ENOTSUP, D_EPERM, D_ERANGE,
-    D_ESRCH, FD_INTERNAL_BASE, FD_INTERNAL_LIMIT,
+    Ctx, EmuFn, D_EBADF, D_EFAULT, D_EINTR, D_EINVAL, D_ENOENT, D_ENOSYS, D_ENOTSUP, D_EPERM,
+    D_ERANGE, D_ESRCH, FD_INTERNAL_BASE, FD_INTERNAL_LIMIT,
 };
 
 mod sysnames {
@@ -267,10 +267,11 @@ struct CoreTls {
     _pad1: u32,
     t_cur: *mut Ctx,
     alt_stack: *mut c_void,
+    ts_ptr: *mut c_void, // puntero a `ThreadState` de `proc_ffi`, legible sin candado en señales
 }
 
 const _: () = {
-    assert!(core::mem::size_of::<CoreTls>() == 32);
+    assert!(core::mem::size_of::<CoreTls>() == 40);
     assert!(core::mem::size_of::<StackT>() == 24);
     assert!(core::mem::size_of::<KernelSigaction>() == 32);
     assert!(core::mem::size_of::<CacheMapping>() == 32);
@@ -287,8 +288,8 @@ global_asm!(
 .section .tbss,"awT",@nobits
 .balign 8
 tahoe_tls_block:
-    .zero 32
-.size tahoe_tls_block, 32
+    .zero 40
+.size tahoe_tls_block, 40
 
 .text
 .globl tahoe_core_tls
@@ -485,6 +486,7 @@ extern "C" {
     fn emu_proc_init();
     fn emu_psynch_init();
     fn emu_sem_init();
+    fn emu_signal_eintr_action(c: *mut Ctx, bsd_num: u32) -> c_int;
     fn emu_signal_epilogue(c: *mut Ctx) -> c_long;
     fn emu_signal_mask(c: *mut Ctx) -> c_long;
     fn emu_signal_thread_done();
@@ -712,6 +714,20 @@ pub extern "C" fn tahoe_selector_set(v: c_char) {
     // SAFETY: `tahoe_core_tls` devuelve el bloque `.tbss` exclusivo del hilo actual.
     unsafe {
         (*tahoe_core_tls()).selector = v as i8;
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn tahoe_ts_ptr_get() -> *mut c_void {
+    // SAFETY: `tahoe_core_tls` devuelve el bloque `.tbss` exclusivo del hilo actual.
+    unsafe { (*tahoe_core_tls()).ts_ptr }
+}
+
+#[no_mangle]
+pub extern "C" fn tahoe_ts_ptr_set(p: *mut c_void) {
+    // SAFETY: `tahoe_core_tls` devuelve el bloque `.tbss` exclusivo del hilo actual.
+    unsafe {
+        (*tahoe_core_tls()).ts_ptr = p;
     }
 }
 
@@ -3165,6 +3181,7 @@ extern "C" fn on_sigsys(_sig: c_int, si: *mut c_void, v: *mut c_void) {
         };
         (*tls).t_cur = &mut c;
 
+        let orig_rax = c.nr;
         let cls = (c.nr >> 24) as u32;
         let mut num = (c.nr & 0x00ff_ffff) as u32;
         if cls == 2 && num == 0 {
@@ -3226,6 +3243,14 @@ extern "C" fn on_sigsys(_sig: c_int, si: *mut c_void, v: *mut c_void) {
                 // `sigreturn` ya restauró la CPU; no tocar RAX/CF/RDX.
             } else if c.raw_ret != 0 {
                 g.add(REG_RAX).write(r as u64);
+                g.add(REG_EFL).write(g.add(REG_EFL).read() & !1u64);
+            } else if r == -D_EINTR && emu_signal_eintr_action(&mut c, num) != 0 {
+                // Reinicio POSIX/XNU (`SA_RESTART` o señal bloqueada en syscall reiniciable):
+                // retrocedemos RIP 2 bytes (`syscall` = `0f 05`) y restauramos RAX original antes
+                // de que el epílogo de señales construya el marco; al hacer `sigreturn`, la CPU
+                // reejecutará la syscall transparentemente.
+                g.add(REG_RIP).write(g.add(REG_RIP).read().wrapping_sub(2));
+                g.add(REG_RAX).write(orig_rax);
                 g.add(REG_EFL).write(g.add(REG_EFL).read() & !1u64);
             } else if r < 0 && r > -4096 {
                 g.add(REG_RAX).write((-r) as u64);
@@ -3313,13 +3338,18 @@ extern "C" fn on_sigsys(_sig: c_int, si: *mut c_void, v: *mut c_void) {
 // Instalación de señales, hilos invitados y emulación de `SIDT` / `SIGILL`
 // =========================================================================
 
+/// Instala en Linux la disposición para cualquier señal atrapable del invitado (sin `SA_RESTART`
+/// en Linux para que las syscalls bloqueantes despierten y ejecuten el manejador invitado; el
+/// reinicio `SA_RESTART` se gestiona en `on_sigsys` tras `sigreturn`).
 #[no_mangle]
-pub extern "C" fn tahoe_usr_sigaction(
+pub extern "C" fn tahoe_guest_sigaction(
     sig: c_int,
     h: extern "C" fn(c_int, *mut c_void, *mut c_void),
     disposition: c_int,
+    extra_flags: c_ulong,
 ) -> c_int {
-    if sig != SIGUSR1 && sig != SIGUSR2 && sig != SIGINT {
+    // Nunca permitir que el invitado pise señales no atrapables ni las reservadas al emulador.
+    if sig <= 0 || sig >= 32 || matches!(sig, 4 | 7 | 9 | 11 | 19 | 31) {
         set_host_errno(EINVAL);
         return -1;
     }
@@ -3328,15 +3358,24 @@ pub extern "C" fn tahoe_usr_sigaction(
         1 => 1usize as *const c_void,       // SIG_IGN
         _ => h as *const () as *const c_void,
     };
-    let mask = (1u64 << (SIGUSR1 - 1)) | (1u64 << (SIGUSR2 - 1)) | (1u64 << (SIGINT - 1));
+    let mask = crate::senales::linux_mask_atrapables();
     let ks = KernelSigaction {
         handler,
-        flags: SA_SIGINFO | SA_ONSTACK | SA_RESTORER,
+        flags: SA_SIGINFO | SA_ONSTACK | SA_RESTORER | extra_flags,
         restorer: tahoe_restorer as *const () as *const c_void,
         mask: mask as c_ulong,
     };
     // SAFETY: `SYS_RT_SIGACTION` lee `ks` (32 B) con `sigsetsize = 8`.
     unsafe { syscall(SYS_RT_SIGACTION, sig, &ks as *const KernelSigaction, ptr::null::<c_void>(), 8usize) as c_int }
+}
+
+#[no_mangle]
+pub extern "C" fn tahoe_usr_sigaction(
+    sig: c_int,
+    h: extern "C" fn(c_int, *mut c_void, *mut c_void),
+    disposition: c_int,
+) -> c_int {
+    tahoe_guest_sigaction(sig, h, disposition, 0)
 }
 
 #[no_mangle]
