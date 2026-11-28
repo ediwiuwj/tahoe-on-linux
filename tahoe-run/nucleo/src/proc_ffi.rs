@@ -3621,7 +3621,7 @@ fn exec_common(
     let av0 = unsafe { CStr::from_ptr(av.read()) }.to_bytes();
     push_owned(env_var_alloc(b"TAHOE_ARGV0", av0));
 
-    const PROPAGAR: [&[u8]; 10] = [
+    const PROPAGAR: [&[u8]; 12] = [
         b"TAHOE_PORTS",
         b"TAHOE_PORTS_OWNER",
         b"TAHOE_LOGFILE",
@@ -3632,6 +3632,8 @@ fn exec_common(
         b"TAHOE_GPU",
         b"TAHOE_METAL",
         b"TAHOE_GPU_SOCK",
+        b"TAHOE_LINUX_ROOT",
+        b"TAHOE_VOLFILE",
     ];
     for key in PROPAGAR {
         let mut kc = [0u8; 32];

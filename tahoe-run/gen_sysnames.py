@@ -11,6 +11,9 @@ import sys
 
 rust_mode = False
 args = sys.argv[1:]
+if any(a in ('-h', '--help') for a in args):
+    print((__doc__ or '').strip())
+    sys.exit(0)
 if args and args[0] == '--rust':
     rust_mode = True
     args = args[1:]

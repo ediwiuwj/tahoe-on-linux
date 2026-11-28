@@ -28,6 +28,7 @@ pub const D_EEXIST: c_long = 17;
 pub const D_EINVAL: c_long = 22;
 pub const D_EMFILE: c_long = 24;
 pub const D_ENOTTY: c_long = 25;
+pub const D_EROFS: c_long = 30;
 pub const D_ERANGE: c_long = 34;
 pub const D_EAGAIN: c_long = 35;
 pub const D_EINPROGRESS: c_long = 36;

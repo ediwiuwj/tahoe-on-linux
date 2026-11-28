@@ -29,13 +29,15 @@
 case "${1:-}" in
 		-h|--help)
 			printf '%s\n' \
-				'Uso: tools/macos-shell.sh [--launchd] [--depurar] [--pantalla] [argumentos de Bash]' \
-				'  --launchd   Arranca o reutiliza los servicios de macOS.' \
-				'  --depurar   Evita el reinicio automático de Recovery ante ciertos fallos.' \
-				'  --pantalla  Abre el visor; implica --launchd.' \
-				'  -h, --help  Muestra esta ayuda.' \
-				'Variables: TAHOE_ROOT (Recovery extraída), TAHOE_RUN (ejecutable del emulador).' \
-				"Ejemplo: tools/macos-shell.sh -c 'sw_vers; id'"
+				'Uso: tools/macos-shell.sh [--launchd] [--depurar] [--pantalla] [--linux-rw|--sin-linux] [argumentos de Bash]' \
+				'  --launchd    Arranca o reutiliza los servicios de macOS.' \
+				'  --depurar    Evita el reinicio automático de Recovery ante ciertos fallos.' \
+				'  --pantalla   Abre el visor; implica --launchd.' \
+				'  --linux-rw   Expone la raíz de Linux en /Volumes/Linux en lectura/escritura (por omisión: solo lectura).' \
+				'  --sin-linux  Desactiva /Volumes/Linux y el disco puente disk2.' \
+				'  -h, --help   Muestra esta ayuda.' \
+				'Variables: TAHOE_ROOT (Recovery o macOS completo), TAHOE_RUN (emulador), TAHOE_LINUX_ROOT (ro|rw|off), TAHOE_VOLFILE.' \
+				"Ejemplo: tools/macos-shell.sh -c 'sw_vers; ls /Volumes/Linux'"
 			exit 0 ;;
 esac
 ROOT="${TAHOE_ROOT:-$HOME/macos26/base/macOS Base System}"
@@ -57,11 +59,13 @@ LOG="${TAHOE_LOGFILE:-/tmp/tahoe-shell-$USER.log}"
 # pasado TAHOE_LOG_MAX_MB (300) se vacía antes de arrancar. Lleno, /tmp daba «Disk quota exceeded» y no arrancaba nada.
 if [ -f "$LOG" ] && [ "$(stat -c %s "$LOG" 2>/dev/null || echo 0)" -gt $(( ${TAHOE_LOG_MAX_MB:-300} * 1024 * 1024 )) ]; then : > "$LOG"; fi
 
-WITH_LAUNCHD= DEBUG_ENV=()
-while [ "$1" = --launchd ] || [ "$1" = --depurar ] || [ "$1" = --pantalla ]; do
+WITH_LAUNCHD= DEBUG_ENV=() LINUX_ROOT_MODE="${TAHOE_LINUX_ROOT:-}"
+while [ "${1:-}" = --launchd ] || [ "${1:-}" = --depurar ] || [ "${1:-}" = --pantalla ] || [ "${1:-}" = --linux-rw ] || [ "${1:-}" = --sin-linux ]; do
 	[ "$1" = --launchd ] && WITH_LAUNCHD=1
 	[ "$1" = --pantalla ] && WITH_LAUNCHD=1 WITH_VIEW=1
 	[ "$1" = --depurar ] && DEBUG_ENV=(TAHOE_DEBUG_NOREBOOT=1)
+	[ "$1" = --linux-rw ] && LINUX_ROOT_MODE=rw
+	[ "$1" = --sin-linux ] && LINUX_ROOT_MODE=off
 	shift
 done
 [ $# -eq 0 ] && set -- -l
@@ -75,8 +79,10 @@ OSK_ENV=(); [ -r "$OSK" ] && OSK_ENV=(TAHOE_OSK_FILE="$(readlink -f "$OSK")")
 SMBIOS="${TAHOE_SMBIOS_FILE:-$HOME/.config/tahoe-run/smbios.json}"
 [ -r "$SMBIOS" ] && OSK_ENV+=(TAHOE_SMBIOS_FILE="$(readlink -f "$SMBIOS")")
 # Argumentos de arranque de macOS (NVRAM boot-args y kern.bootargs), p. ej. TAHOE_BOOTARGS="useIOP=0".
-[ -n "$TAHOE_BOOTARGS" ] && OSK_ENV+=(TAHOE_BOOTARGS="$TAHOE_BOOTARGS")
-[ -n "$TAHOE_GPU" ] && OSK_ENV+=(TAHOE_GPU="$TAHOE_GPU")          # otra identidad PCI para la GPU emulada
+[ -n "${TAHOE_BOOTARGS:-}" ] && OSK_ENV+=(TAHOE_BOOTARGS="$TAHOE_BOOTARGS")
+[ -n "${TAHOE_GPU:-}" ] && OSK_ENV+=(TAHOE_GPU="$TAHOE_GPU")          # otra identidad PCI para la GPU emulada
+[ -n "${LINUX_ROOT_MODE:-}" ] && OSK_ENV+=(TAHOE_LINUX_ROOT="$LINUX_ROOT_MODE")
+[ -n "${TAHOE_VOLFILE:-}" ] && OSK_ENV+=(TAHOE_VOLFILE="$(readlink -f "$TAHOE_VOLFILE")")
 # Driver Metal (tahoe-metal): carpeta del anfitrión con TahoeMetal.bundle; con ella macOS ve un IOAccelerator con ese driver.
 # Con él arranca también el servidor de GPU de Linux (tahoe-gpu servir, Vulkan), al que el driver manda los comandos por
 # el socket TAHOE_GPU_SOCK (por omisión /dev/shm/tahoe-gpu-<uid>.sock).

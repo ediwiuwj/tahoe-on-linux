@@ -14,9 +14,10 @@ use super::fs2::{
     ErrorSetattr, decodificar_select_plazo, decodificar_utimes, flock_a_linux, parsear_setattrlist,
     tahoe_resolve_skip, uuid_desde_machine_id,
 };
+use super::fs_ffi::{dfd_en_raiz_linux, linux_guest_es_ro, tahoe_linux_path};
 use super::poll_ffi::nucleo_poll;
 use super::runtime_ffi::{
-    Ctx, D_EFAULT, D_EINTR, D_EINVAL, D_ENOATTR, D_ESRCH, __errno_location, err_darwin,
+    Ctx, D_EFAULT, D_EINTR, D_EINVAL, D_ENOATTR, D_EROFS, D_ESRCH, __errno_location, err_darwin,
     escribir_invitado, getpid, leer_invitado, leer_u32, logf_, reg_bsd, safe_read, safe_string,
 };
 
@@ -171,9 +172,9 @@ fn fmt_i32(v: i32, buf: &mut [u8; 16]) -> &[u8] {
     &buf[k..]
 }
 
-/// Resuelve una ruta del invitado bajo `TAHOE_ROOT` (conservando passthrough, alias `/dev` y
-/// prefijo `/.resolve/`). Igual que `rpath` y `apath` de `emu_fs2.c`.
-fn resolver_ruta(addr: u64, out: &mut [u8; 4400]) -> Result<(), c_long> {
+/// Resuelve una ruta del invitado bajo `TAHOE_ROOT` (conservando passthrough, alias `/dev`,
+/// `/Volumes/Linux` y prefijo `/.resolve/`). Bloquea mutaciones sobre `/Volumes/Linux` en modo `ro`.
+fn resolver_ruta_dfd(dfd: c_int, addr: u64, out: &mut [u8; 4400]) -> Result<(), c_long> {
     let mut g = [0u8; 4096];
     // SAFETY: `safe_string` copia la cadena invitada con NUL final dentro de `g`.
     if unsafe { safe_string(addr, g.as_mut_ptr().cast(), g.len()) } != 0 {
@@ -183,6 +184,15 @@ fn resolver_ruta(addr: u64, out: &mut [u8; 4400]) -> Result<(), c_long> {
     let g_bytes = unsafe { CStr::from_ptr(g.as_ptr().cast()) }.to_bytes();
     let skip = tahoe_resolve_skip(g_bytes);
     let clean = &g_bytes[skip..];
+    if tahoe_linux_path(clean, out).is_some() {
+        if linux_guest_es_ro() {
+            return Err(-D_EROFS);
+        }
+        return Ok(());
+    }
+    if clean.first() != Some(&b'/') && linux_guest_es_ro() && dfd_en_raiz_linux(dfd) {
+        return Err(-D_EROFS);
+    }
     let mut g_limpia = [0u8; 4096];
     escribir_cstr(&mut g_limpia, &[clean]);
 
@@ -211,6 +221,10 @@ fn resolver_ruta(addr: u64, out: &mut [u8; 4400]) -> Result<(), c_long> {
         escribir_cstr(out, &[alias_bytes]);
     }
     Ok(())
+}
+
+fn resolver_ruta(addr: u64, out: &mut [u8; 4400]) -> Result<(), c_long> {
+    resolver_ruta_dfd(AT_FDCWD_LINUX, addr, out)
 }
 
 fn host_link_target(tgt: &[u8], out: &mut [u8; 4400]) {
@@ -306,6 +320,9 @@ unsafe extern "C" fn bsd_lchown(c: *mut Ctx) -> c_long {
 
 unsafe extern "C" fn bsd_fchflags(c: *mut Ctx) -> c_long {
     let (fd, v) = unsafe { ((*c).a[0] as c_int, (*c).a[1] as u32) };
+    if linux_guest_es_ro() && dfd_en_raiz_linux(fd) {
+        return -D_EROFS;
+    }
     // SAFETY: sin soporte de xattr se acepta igualmente, igual que `emu_fs2.c`.
     unsafe {
         let _ = fsetxattr(fd, c"user.tahoe.flags".as_ptr(), (&v as *const u32).cast(), 4, 0);
@@ -410,6 +427,9 @@ unsafe extern "C" fn bsd_symlink(c: *mut Ctx) -> c_long {
 
 unsafe extern "C" fn bsd_fchmod(c: *mut Ctx) -> c_long {
     let (fd, mode) = unsafe { ((*c).a[0] as c_int, (*c).a[1] as c_uint) };
+    if linux_guest_es_ro() && dfd_en_raiz_linux(fd) {
+        return -D_EROFS;
+    }
     ret_cint(unsafe { fchmod(fd, mode) })
 }
 
@@ -417,6 +437,9 @@ unsafe extern "C" fn bsd_fchmod_extended(c: *mut Ctx) -> c_long {
     let (fd, uid, gid, mode) = unsafe {
         ((*c).a[0] as c_int, (*c).a[1] as c_uint, (*c).a[2] as c_uint, (*c).a[3] as c_int)
     };
+    if linux_guest_es_ro() && dfd_en_raiz_linux(fd) {
+        return -D_EROFS;
+    }
     if uid != u32::MAX || gid != u32::MAX {
         let r = chown_result(unsafe { fchown(fd, uid, gid) });
         if r != 0 {
@@ -431,11 +454,17 @@ unsafe extern "C" fn bsd_fchmod_extended(c: *mut Ctx) -> c_long {
 
 unsafe extern "C" fn bsd_fchown(c: *mut Ctx) -> c_long {
     let (fd, uid, gid) = unsafe { ((*c).a[0] as c_int, (*c).a[1] as c_uint, (*c).a[2] as c_uint) };
+    if linux_guest_es_ro() && dfd_en_raiz_linux(fd) {
+        return -D_EROFS;
+    }
     chown_result(unsafe { fchown(fd, uid, gid) })
 }
 
 unsafe extern "C" fn bsd_ftruncate(c: *mut Ctx) -> c_long {
     let (fd, len) = unsafe { ((*c).a[0] as c_int, (*c).a[1] as i64) };
+    if linux_guest_es_ro() && dfd_en_raiz_linux(fd) {
+        return -D_EROFS;
+    }
     ret_cint(unsafe { ftruncate(fd, len) })
 }
 
@@ -722,6 +751,9 @@ unsafe extern "C" fn bsd_setattrlist(c: *mut Ctx) -> c_long {
 
 unsafe extern "C" fn bsd_fsetattrlist(c: *mut Ctx) -> c_long {
     let (fd, a1, a2, a3) = unsafe { ((*c).a[0] as i32, (*c).a[1], (*c).a[2], (*c).a[3]) };
+    if linux_guest_es_ro() && dfd_en_raiz_linux(fd) {
+        return -D_EROFS;
+    }
     let mut num = [0u8; 16];
     let mut p = [0u8; 64];
     escribir_cstr(&mut p, &[b"/proc/self/fd/", fmt_i32(fd, &mut num)]);
@@ -731,12 +763,12 @@ unsafe extern "C" fn bsd_fsetattrlist(c: *mut Ctx) -> c_long {
 unsafe extern "C" fn bsd_setattrlistat(c: *mut Ctx) -> c_long {
     let (a0, a1, a2, a3, a4, a5) =
         unsafe { ((*c).a[0], (*c).a[1], (*c).a[2], (*c).a[3], (*c).a[4], (*c).a[5]) };
+    let d = dirfd_a_linux(a0 as i32);
     let mut g = [0u8; 4400];
-    if let Err(e) = resolver_ruta(a1, &mut g) {
+    if let Err(e) = resolver_ruta_dfd(d, a1, &mut g) {
         return e;
     }
     let g_bytes = unsafe { CStr::from_ptr(g.as_ptr().cast()) }.to_bytes();
-    let d = dirfd_a_linux(a0 as i32);
     let mut p = [0u8; 4500];
     if g_bytes.first() != Some(&b'/') && d != AT_FDCWD_LINUX {
         let mut num = [0u8; 16];
@@ -749,38 +781,40 @@ unsafe extern "C" fn bsd_setattrlistat(c: *mut Ctx) -> c_long {
 
 unsafe extern "C" fn bsd_renameat(c: *mut Ctx) -> c_long {
     let (d0, a1, d2, a3) = unsafe { ((*c).a[0] as i32, (*c).a[1], (*c).a[2] as i32, (*c).a[3]) };
+    let ld0 = dirfd_a_linux(d0);
+    let ld2 = dirfd_a_linux(d2);
     let mut a = [0u8; 4400];
     let mut b = [0u8; 4400];
-    if let Err(e) = resolver_ruta(a1, &mut a) {
+    if let Err(e) = resolver_ruta_dfd(ld0, a1, &mut a) {
         return e;
     }
-    if let Err(e) = resolver_ruta(a3, &mut b) {
+    if let Err(e) = resolver_ruta_dfd(ld2, a3, &mut b) {
         return e;
     }
-    ret_cint(unsafe {
-        renameat(dirfd_a_linux(d0), a.as_ptr().cast(), dirfd_a_linux(d2), b.as_ptr().cast())
-    })
+    ret_cint(unsafe { renameat(ld0, a.as_ptr().cast(), ld2, b.as_ptr().cast()) })
 }
 
 unsafe extern "C" fn bsd_renameatx(c: *mut Ctx) -> c_long {
     let (d0, a1, d2, a3, flags) = unsafe {
         ((*c).a[0] as i32, (*c).a[1], (*c).a[2] as i32, (*c).a[3], (*c).a[4] as u32)
     };
+    let ld0 = dirfd_a_linux(d0);
+    let ld2 = dirfd_a_linux(d2);
     let mut a = [0u8; 4400];
     let mut b = [0u8; 4400];
-    if let Err(e) = resolver_ruta(a1, &mut a) {
+    if let Err(e) = resolver_ruta_dfd(ld0, a1, &mut a) {
         return e;
     }
-    if let Err(e) = resolver_ruta(a3, &mut b) {
+    if let Err(e) = resolver_ruta_dfd(ld2, a3, &mut b) {
         return e;
     }
     let lf = renombrar_a_linux(flags);
     let r = unsafe {
         syscall(
             SYS_RENAMEAT2,
-            dirfd_a_linux(d0),
+            ld0,
             a.as_ptr().cast::<c_char>(),
-            dirfd_a_linux(d2),
+            ld2,
             b.as_ptr().cast::<c_char>(),
             lf,
         )
@@ -790,45 +824,49 @@ unsafe extern "C" fn bsd_renameatx(c: *mut Ctx) -> c_long {
 
 unsafe extern "C" fn bsd_unlinkat(c: *mut Ctx) -> c_long {
     let (d0, a1, flags) = unsafe { ((*c).a[0] as i32, (*c).a[1], (*c).a[2] as u32) };
+    let ld0 = dirfd_a_linux(d0);
     let mut p = [0u8; 4400];
-    if let Err(e) = resolver_ruta(a1, &mut p) {
+    if let Err(e) = resolver_ruta_dfd(ld0, a1, &mut p) {
         return e;
     }
-    ret_cint(unsafe { unlinkat(dirfd_a_linux(d0), p.as_ptr().cast(), unlinkat_a_linux(flags)) })
+    ret_cint(unsafe { unlinkat(ld0, p.as_ptr().cast(), unlinkat_a_linux(flags)) })
 }
 
 unsafe extern "C" fn bsd_mkdirat(c: *mut Ctx) -> c_long {
     let (d0, a1, mode) = unsafe { ((*c).a[0] as i32, (*c).a[1], (*c).a[2] as c_uint) };
+    let ld0 = dirfd_a_linux(d0);
     let mut p = [0u8; 4400];
-    if let Err(e) = resolver_ruta(a1, &mut p) {
+    if let Err(e) = resolver_ruta_dfd(ld0, a1, &mut p) {
         return e;
     }
-    ret_cint(unsafe { mkdirat(dirfd_a_linux(d0), p.as_ptr().cast(), mode) })
+    ret_cint(unsafe { mkdirat(ld0, p.as_ptr().cast(), mode) })
 }
 
 unsafe extern "C" fn bsd_symlinkat(c: *mut Ctx) -> c_long {
     let (a0, d1, a2) = unsafe { ((*c).a[0], (*c).a[1] as i32, (*c).a[2]) };
+    let ld1 = dirfd_a_linux(d1);
     let mut tgt = [0u8; 4096];
     if unsafe { safe_string(a0, tgt.as_mut_ptr().cast(), tgt.len()) } != 0 {
         return -D_EFAULT;
     }
     let mut l = [0u8; 4400];
-    if let Err(e) = resolver_ruta(a2, &mut l) {
+    if let Err(e) = resolver_ruta_dfd(ld1, a2, &mut l) {
         return e;
     }
     let tgt_bytes = unsafe { CStr::from_ptr(tgt.as_ptr().cast()) }.to_bytes();
     let mut ht = [0u8; 4400];
     host_link_target(tgt_bytes, &mut ht);
-    ret_cint(unsafe { symlinkat(ht.as_ptr().cast(), dirfd_a_linux(d1), l.as_ptr().cast()) })
+    ret_cint(unsafe { symlinkat(ht.as_ptr().cast(), ld1, l.as_ptr().cast()) })
 }
 
 unsafe extern "C" fn bsd_fchmodat(c: *mut Ctx) -> c_long {
     let (d0, a1, mode) = unsafe { ((*c).a[0] as i32, (*c).a[1], (*c).a[2] as c_uint) };
+    let ld0 = dirfd_a_linux(d0);
     let mut p = [0u8; 4400];
-    if let Err(e) = resolver_ruta(a1, &mut p) {
+    if let Err(e) = resolver_ruta_dfd(ld0, a1, &mut p) {
         return e;
     }
-    ret_cint(unsafe { fchmodat(dirfd_a_linux(d0), p.as_ptr().cast(), mode, 0) })
+    ret_cint(unsafe { fchmodat(ld0, p.as_ptr().cast(), mode, 0) })
 }
 
 unsafe extern "C" fn bsd_fchownat(c: *mut Ctx) -> c_long {
@@ -841,28 +879,29 @@ unsafe extern "C" fn bsd_fchownat(c: *mut Ctx) -> c_long {
             (*c).a[4] as u32,
         )
     };
+    let ld0 = dirfd_a_linux(d0);
     let mut p = [0u8; 4400];
-    if let Err(e) = resolver_ruta(a1, &mut p) {
+    if let Err(e) = resolver_ruta_dfd(ld0, a1, &mut p) {
         return e;
     }
     chown_result(unsafe {
-        fchownat(dirfd_a_linux(d0), p.as_ptr().cast(), uid, gid, nofollow_a_linux(flags))
+        fchownat(ld0, p.as_ptr().cast(), uid, gid, nofollow_a_linux(flags))
     })
 }
 
 unsafe extern "C" fn bsd_linkat(c: *mut Ctx) -> c_long {
     let (d0, a1, d2, a3) = unsafe { ((*c).a[0] as i32, (*c).a[1], (*c).a[2] as i32, (*c).a[3]) };
+    let ld0 = dirfd_a_linux(d0);
+    let ld2 = dirfd_a_linux(d2);
     let mut a = [0u8; 4400];
     let mut b = [0u8; 4400];
-    if let Err(e) = resolver_ruta(a1, &mut a) {
+    if let Err(e) = resolver_ruta_dfd(ld0, a1, &mut a) {
         return e;
     }
-    if let Err(e) = resolver_ruta(a3, &mut b) {
+    if let Err(e) = resolver_ruta_dfd(ld2, a3, &mut b) {
         return e;
     }
-    ret_cint(unsafe {
-        linkat(dirfd_a_linux(d0), a.as_ptr().cast(), dirfd_a_linux(d2), b.as_ptr().cast(), 0)
-    })
+    ret_cint(unsafe { linkat(ld0, a.as_ptr().cast(), ld2, b.as_ptr().cast(), 0) })
 }
 
 unsafe extern "C" fn bsd_poll(c: *mut Ctx) -> c_long {

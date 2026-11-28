@@ -16,7 +16,8 @@ tools/diag/shm_fugas.py --help
 | Herramienta | Para qué sirve | Ejemplo |
 |---|---|---|
 | `tahoe-run/build.sh` | Compila el emulador 100 % Rust en un binario estático sin PIE usando las cabeceras de XNU. | `tahoe-run/build.sh /ruta/a/xnu` |
-| `tools/macos-shell.sh` | Abre `/bin/bash` de macOS 26 sobre Linux (sin servicios o unido a `launchd` PID 1 con `--launchd`). | `tools/macos-shell.sh --launchd -c 'launchctl list'` |
+| `tools/macos-shell.sh` | Abre `/bin/bash` de macOS 26 sobre Linux (sin servicios o unido a `launchd` PID 1 con `--launchd`, con acceso a Linux en `/Volumes/Linux` por omisión en `ro`, `--linux-rw` o `--sin-linux`). | `tools/macos-shell.sh --launchd -c 'launchctl list'` |
+| `tools/volsize.sh` | Mide el tamaño real de `Data` y `Preboot` en un macOS completo y lo guarda en `<TAHOE_ROOT>/.tahoe-volsize` para que `diskutil apfs list` muestre capacidades exactas. | `tools/volsize.sh "$TAHOE_ROOT"` |
 | `tools/smbios.sh` | Genera identidad de Mac (modelo, número de serie, UUID) para pruebas fuera del modelo ficticio. | `tools/smbios.sh --help` |
 | `tools/preconfigurar.sh` / `.py` | Preconfigura usuario administrador e idioma en un macOS completo (salta el Asistente). | `tools/preconfigurar.sh --help` |
 
@@ -39,7 +40,7 @@ tools/diag/shm_fugas.py --help
 
 | Herramienta | Qué valida | Ejemplo |
 |---|---|---|
-| `tools/diag/bateria.sh` | **Batería fija integral:** discos (`discos.sh`), llaveros (`llaveros.sh`), inventario con `launchd` (`shell_survey.sh`), shell/PTY/señales, memoria (`memoria.sh`), `cargo test --lib` y cero fugas en `/dev/shm`. | `TAHOE_ROOT="$ROOT" tools/diag/bateria.sh` |
+| `tools/diag/bateria.sh` | **Batería fija integral:** discos (`discos.sh` + `diskutil_completo.sh`), puente IOKit/Linux (`iokit_linux.sh`), llaveros (`llaveros.sh`), inventario con `launchd` (`shell_survey.sh`), shell/PTY/señales, memoria (`memoria.sh`), `cargo test --lib` y cero fugas en `/dev/shm`. | `TAHOE_ROOT="$ROOT" tools/diag/bateria.sh` |
 | `tools/shell_survey.sh` | Ejecuta 79 órdenes reales de macOS bajo `launchd` y las clasifica en `OK`, `NO DISP`, `ERR`, `COLGADA` y `SEÑAL`. | `DEPURAR=1 tools/shell_survey.sh` |
 | `tools/inventario_total.sh` | Recorre los ~1.167 ejecutables de `/bin`, `/sbin`, `/usr/bin` y `/usr/sbin` en macOS completo. | `tools/inventario_total.sh --help` |
 | `tools/probar-shell.py` | Suite de 24 casos de regresión de Bash (tuberías, redirecciones, `wait`, `trap`, subshells, Perl). | `python3 tools/probar-shell.py --root "$ROOT" --run tahoe-run/tahoe-run --salida /tmp/out` |
@@ -56,6 +57,8 @@ tools/diag/shm_fugas.py --help
 | `tools/diag/shm_fugas.py` | Mide **PSS real** y VmRSS de `tahoe-run`, detecta archivos huérfanos en `/dev/shm/tahoe*`, los limpia (`--limpiar`) o vigila fugas (`--vigilar 60`). | `python3 tools/diag/shm_fugas.py --verificar-limpio` |
 | `tools/diag/memoria.sh` / `memoria.py` | Captura dos fotos de `/proc/<pid>/smaps` de un demonio de macOS y señala qué regiones crecieron. | `tools/diag/memoria.sh WindowServer 20 40` |
 | `tools/diag/discos.sh` / `da_log.py` | Depura `diskutil` + `diskarbitrationd -d` y emite un veredicto de discos anunciados y avisos `idle`. | `DEPURAR=1 tools/diag/discos.sh` |
+| `tools/diag/diskutil_completo.sh` | Valida el 100 % de `diskutil` (`list`, `apfs list` sin volúmenes en `0 B`, `info`, `listFilesystems`), `mount` y `df -h` incluyendo `/Volumes/Linux`. | `TAHOE_ROOT="$ROOT" tools/diag/diskutil_completo.sh` |
+| `tools/diag/iokit_linux.sh` | Valida `TahoeLinuxHostBridge`, `AppleSmartBattery`, `disk2`/`disk2s1` y el acceso unificado `/Volumes/Linux` en modos `ro`, `--linux-rw` y `--sin-linux`. | `TAHOE_ROOT="$ROOT" tools/diag/iokit_linux.sh` |
 | `tools/diag/llaveros.sh` | Valida llaveros de usuario y el desbloqueo/escritura/lectura de `/Library/Keychains/System.keychain`. | `DEPURAR=1 tools/diag/llaveros.sh` |
 | `tools/diag/arranque.sh` | Mide cuántos procesos se cargan cada 10 s y detecta demonios que se relanzan en bucle. | `DEPURAR=1 tools/diag/arranque.sh 30` |
 | `tools/diag/clean.sh` | Detiene cualquier `tahoe-run` vivo y borra todos los residuos de `/dev/shm/tahoe*`. | `tools/diag/clean.sh` |
@@ -81,5 +84,7 @@ Las utilidades específicas de Colab viven separadas en [`tools/colab/`](../tool
 - `TAHOE_RUN`: ruta al binario `tahoe-run` (por omisión `tahoe-run/tahoe-run`).
 - `TAHOE_CACHE_DIR`: caché del desplazamiento (*slide*) de `dyld_shared_cache` (por omisión `~/.cache/tahoe-run`).
 - `TAHOE_LOGFILE`: archivo de registro del emulador (por omisión `/tmp/tahoe-shell-$USER.log`).
+- `TAHOE_LINUX_ROOT`: controla el acceso unificado a la raíz de Linux en `/Volumes/Linux` (`ro` por omisión, `rw` para lectura/escritura o `off` para desactivarlo).
+- `TAHOE_VOLFILE`: archivo opcional con tamaños precalculados (`data` y `preboot`) generados por `tools/volsize.sh`.
 - `DEPURAR=1`: pasa `--depurar` a `macos-shell.sh` para que `recoveryosd` no reinicie ante fallos.
 - `TAHOE_BOOT_WAIT`: segundos de espera inicial tras arrancar `launchd` (por omisión 10–16 s).

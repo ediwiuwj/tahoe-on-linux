@@ -123,6 +123,63 @@ static SELF_EXE: Cerrojo<SelfExe> = Cerrojo::nuevo(SelfExe {
     len: 0,
 });
 
+struct OsBuildCache {
+    cargado: bool,
+    buf: [u8; 40],
+    len: usize,
+}
+
+static OS_BUILD: Cerrojo<OsBuildCache> = Cerrojo::nuevo(OsBuildCache {
+    cargado: false,
+    buf: [0; 40],
+    len: 0,
+});
+
+/// Lee `ProductBuildVersion` desde `$TAHOE_ROOT/System/Library/CoreServices/SystemVersion.plist`
+/// (p. ej. `25G342` en macOS 26.7.3 completo o `25G83` en Recovery) y lo guarda en `out`.
+pub(crate) fn os_build_version_en(out: &mut [u8; 40]) -> usize {
+    let mut st = OS_BUILD.bloquear();
+    if !st.cargado {
+        st.cargado = true;
+        let mut def = b"25G83".as_slice();
+        let mut encontrado = [0u8; 40];
+        let mut elen = 0usize;
+        // SAFETY: `tahoe_root` es fijo desde el arranque.
+        let rp = unsafe { tahoe_root };
+        if !rp.is_null() {
+            // SAFETY: `rp` es una cadena C válida.
+            let rb = unsafe { CStr::from_ptr(rp) }.to_bytes();
+            let mut ruta = [0u8; 4200];
+            let mut pos = 0usize;
+            for parte in [rb, b"/System/Library/CoreServices/SystemVersion.plist".as_slice()] {
+                let k = parte.len().min(ruta.len() - 1 - pos);
+                ruta[pos..pos + k].copy_from_slice(&parte[..k]);
+                pos += k;
+            }
+            ruta[pos] = 0;
+            let mut xml = [0u8; 4096];
+            if let Some(n) = leer_archivo(ruta.as_ptr().cast(), &mut xml) {
+                if let Some(bv) = crate::iokit_linux::extraer_build_version_plist(&xml[..n]) {
+                    let k = bv.len().min(encontrado.len() - 1);
+                    encontrado[..k].copy_from_slice(&bv[..k]);
+                    elen = k;
+                }
+            }
+        }
+        if elen > 0 {
+            def = &encontrado[..elen];
+        }
+        let k = def.len().min(st.buf.len() - 1);
+        st.buf[..k].copy_from_slice(&def[..k]);
+        st.buf[k] = 0;
+        st.len = k;
+    }
+    let k = st.len.min(out.len() - 1);
+    out[..k].copy_from_slice(&st.buf[..k]);
+    out[k] = 0;
+    k
+}
+
 /// Búfer dinámico creciente sobre `calloc`/`realloc`/`free` con tope de seguridad.
 struct BufDin {
     ptr: *mut u8,
@@ -1226,6 +1283,11 @@ pub unsafe extern "C" fn bsd_sysctl(c: *mut Ctx) -> c_long {
                         let st = BOOT.bloquear();
                         let l = cstr_bytes(&st.sb_sentinel).len();
                         return sc_out(c, &st.sb_sentinel[..=l]);
+                    }
+                    if e.mib == [CTL_KERN, 65] {
+                        let mut bv = [0u8; 40];
+                        let l = os_build_version_en(&mut bv);
+                        return sc_out(c, &bv[..=l]);
                     }
                     let slice_str: &[u8] = if e.mib == [CTL_HW, 2] || e.name == b"hw.product" {
                         // SAFETY: literales C estáticos NUL-terminados.

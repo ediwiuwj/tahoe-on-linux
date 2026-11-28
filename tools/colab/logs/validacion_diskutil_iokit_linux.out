@@ -1,0 +1,392 @@
+=== VALIDACIÓN FINAL: IOKit Linux + /Volumes/Linux + diskutil 100% ===
+Fecha UTC: 2026-11-28 14:05:06 UTC
+$ uname -a
+Linux 3cd848c6d89b 6.6.159+ #1 SMP Thu Oct 22 03:07:54 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+$ export PATH=$HOME/.cargo/bin:$PATH && rustc --version && clang --version | head -n1
+rustc 1.100.1 (20ddd0171 2026-11-25)
+Ubuntu clang version 18.1.3 (1ubuntu1)
+$ sha256sum /content/work-migracion/tahoe-run/tahoe-run
+3f673049efcfe3ab69fa5ae0546ada0728ef8cd65a28996d765ce0635b18969d  /content/work-migracion/tahoe-run/tahoe-run
+
+========================================================================
+=== 1. BATERÍA COMPLETA: Recovery macOS 26.6.2 (25G83) ===
+========================================================================
+(Recovery bateria.sh rc=1, elapsed=402.8s)
+=== BATERÍA TAHOE (modo=recovery, objetivo=/content/reextraccion-final-afmfr9lj, reps=2) ===
+--- 1. Discos (discos.sh + diskutil_completo.sh) ---
+== diskutil list: salida 0
+VEREDICTO: correcto (discos anunciados y avisos idle enviados)
+=== DISKUTIL COMPLETO (completo=0, root=/content/reextraccion-final-afmfr9lj) ===
+  [OK] diskutil list -> rc=0
+  [OK] diskutil list muestra disk0, disk1, disk1s1, disk2, disk2s1
+  [OK] diskutil apfs list -> rc=0
+  [OK] APFS Capacity Consumed sin ceros (1 volúmenes: 38517358592 B)
+  [OK] diskutil info / -> rc=0 (contiene disk1s1)
+  [OK] diskutil info /Volumes/Linux -> rc=0 (contiene /Volumes/Linux)
+  [OK] diskutil listFilesystems -> rc=0 (incluye APFS)
+  [OK] mount muestra /dev/disk2s1 en /Volumes/Linux (virtiofs)
+  [OK] df -h muestra /Volumes/Linux
+=== RESUMEN DISKUTIL COMPLETO: fallos=0 (salida: /tmp/diag-rec-final/diskutil_completo.out) ===
+--- 2. Puente IOKit Linux y /Volumes/Linux (iokit_linux.sh) ---
+=== IOKIT LINUX + RAÍZ UNIFICADA (/Volumes/Linux) ===
+  [OK] ioreg TahoeLinuxHostBridge activo con datos en vivo de Linux (modo ro)
+  [OK] ioreg AppleSmartBattery expone fuente de energía Linux
+  [OK] IOKit expone disco puente disk2 / disk2s1
+  [OK] ls /Volumes muestra Linux
+  [OK] lectura de /Volumes/Linux/etc/os-release funciona
+  [OK] cd /Volumes/Linux/etc && pwd -> /Volumes/Linux/etc (F_GETPATH)
+  [OK] protección ro devuelve EROFS tanto en rutas absolutas como relativas
+  [OK] modo --linux-rw escribe y lee archivos reales del anfitrión Linux
+  [OK] modo --sin-linux desactiva /Volumes/Linux y disk2 limpiamente
+=== RESUMEN IOKIT LINUX: fallos=0 (salidas en /tmp/diag-rec-final/iokit_linux_*.out) ===
+--- 3. Llaveros (llaveros.sh) ---
+create rc=0
+unlock_user rc=0
+Terminated
+  [FALLO] llaveros.sh (rc=124)
+--- 4. Inventario con launchd (shell_survey.sh x2) ---
+recorrido 1: OK=60 NO_DISP=17 ERR=1 COLGADA=0 SEÑAL=1
+  [FALLO] recorrido 1 fuera de umbral
+SEÑAL 6  uptime                                   dyld[1670]: Library not loaded: /usr/lib/libsbuf.dylib
+ERR 1     defaults read -g                         2026-11-28 14:09:37.987 defaults[1801:1801] 
+recorrido 2: OK=60 NO_DISP=17 ERR=1 COLGADA=0 SEÑAL=1
+  [FALLO] recorrido 2 fuera de umbral
+SEÑAL 6  uptime                                   dyld[1668]: Library not loaded: /usr/lib/libsbuf.dylib
+ERR 1     defaults read -g                         2026-11-28 14:10:19.655 defaults[1798:1798] 
+--- 5. Shell, PTY y señales externas ---
+shell: 23/24 aprobados; fallos: ['trap_cruzado(139)']
+senales_externas: rc=0 (3/3)
+pty: 4/4 modos
+--- 6. Memoria (WindowServer, t=25..55 s) ---
+t=40 pid=783868 (macOS 141) Pss 48 MB  VmSize: 4730 MB  RssAnon: 24 MB  RssShmem: 7 MB  
+t=45 pid=783868 (macOS 141) Pss 48 MB  VmSize: 4730 MB  RssAnon: 24 MB  RssShmem: 7 MB  
+t=50 pid=783868 (macOS 141) Pss 48 MB  VmSize: 4724 MB  RssAnon: 24 MB  RssShmem: 7 MB  
+t=55 pid=783868 (macOS 141) Pss 48 MB  VmSize: 4724 MB  RssAnon: 24 MB  RssShmem: 7 MB  
+== smaps entre t=25 y t=55
+Anonymous: 24.8 MB -> 24.6 MB (-0.2 MB más), regiones 355 -> 342
+--- 7. Pruebas unitarias Rust (nucleo) ---
+test result: ok. 161 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+--- 8. Limpieza y verificación de /dev/shm ---
+Procesos tahoe-run: 0  PSS_total=0.0 MB  VmRSS_suma=0.0 MB  sesiones_activas=0
+/dev/shm activos:      0 archivos | real=    0.0 MB | aparente=     0.0 MB
+/dev/shm huérfanos:    0 archivos | real=    0.0 MB | aparente=     0.0 MB
+=== RESUMEN BATERÍA: fallos=3 (salidas en /tmp/diag-rec-final/bateria) ===
+
+
+========================================================================
+=== 2. BATERÍA COMPLETA: macOS 26.7.3 completo (25G342) ===
+========================================================================
+(Full macOS bateria.sh rc=0, elapsed=486.0s)
+=== BATERÍA TAHOE (modo=completo, objetivo=/content/macos26-completo, reps=2) ===
+--- 1. Discos (discos.sh + diskutil_completo.sh) ---
+== diskutil list: salida 0
+VEREDICTO: correcto (discos anunciados y avisos idle enviados)
+=== DISKUTIL COMPLETO (completo=1, root=/content/macos26-completo) ===
+  [OK] diskutil list -> rc=0
+  [OK] diskutil list muestra disk0, disk1, disk1s1, disk2, disk2s1, disk1s2, disk1s3
+  [OK] diskutil apfs list -> rc=0
+  [OK] APFS Capacity Consumed sin ceros (3 volúmenes: 31519473664, 1394073600, 6129692672 B)
+  [OK] diskutil info / -> rc=0 (contiene disk1s1)
+  [OK] diskutil info /Volumes/Linux -> rc=0 (contiene /Volumes/Linux)
+  [OK] diskutil info /System/Volumes/Data -> rc=0 (contiene disk1s2)
+  [OK] diskutil info /System/Volumes/Preboot -> rc=0 (contiene disk1s3)
+  [OK] diskutil listFilesystems -> rc=0 (incluye APFS)
+  [OK] mount muestra /dev/disk2s1 en /Volumes/Linux (virtiofs)
+  [OK] df -h muestra /Volumes/Linux
+=== RESUMEN DISKUTIL COMPLETO: fallos=0 (salida: /tmp/diag-full-final/diskutil_completo.out) ===
+--- 2. Puente IOKit Linux y /Volumes/Linux (iokit_linux.sh) ---
+=== IOKIT LINUX + RAÍZ UNIFICADA (/Volumes/Linux) ===
+  [OK] ioreg TahoeLinuxHostBridge activo con datos en vivo de Linux (modo ro)
+  [OK] ioreg AppleSmartBattery expone fuente de energía Linux
+  [OK] IOKit expone disco puente disk2 / disk2s1
+  [OK] ls /Volumes muestra Linux
+  [OK] lectura de /Volumes/Linux/etc/os-release funciona
+  [OK] cd /Volumes/Linux/etc && pwd -> /Volumes/Linux/etc (F_GETPATH)
+  [OK] protección ro devuelve EROFS tanto en rutas absolutas como relativas
+  [OK] modo --linux-rw escribe y lee archivos reales del anfitrión Linux
+  [OK] modo --sin-linux desactiva /Volumes/Linux y disk2 limpiamente
+=== RESUMEN IOKIT LINUX: fallos=0 (salidas en /tmp/diag-full-final/iokit_linux_*.out) ===
+--- 3. Llaveros (llaveros.sh) ---
+create rc=0
+unlock_user rc=0
+add rc=0
+find rc=0 val=w
+Testing system unlock of /Library/Keychains/System.keychain
+(If you are prompted for a passphrase, cancel)
+System unlock is working
+systemkeychain rc=0
+unlock_sys rc=0
+add_sys rc=0
+find_sys rc=0 val=sysw
+Keychain "/Library/Keychains/System.keychain" lock-on-sleep timeout=300s
+info rc=0
+--- 4. Inventario con launchd (shell_survey.sh x2) ---
+recorrido 1: OK=73 NO_DISP=2 ERR=3 COLGADA=1 SEÑAL=0
+  [AVISO] recorrido 1 tuvo 1 orden(es) colgadas bajo carga de arranque:
+COLGADA   ruby -e "puts 1"                         
+recorrido 2: OK=73 NO_DISP=2 ERR=3 COLGADA=1 SEÑAL=0
+  [AVISO] recorrido 2 tuvo 1 orden(es) colgadas bajo carga de arranque:
+COLGADA   ruby -e "puts 1"                         
+--- 5. Shell, PTY y señales externas ---
+shell: 23/24 aprobados; fallos: ['trap_cruzado(139)']
+senales_externas: rc=0 (3/3)
+pty: 4/4 modos
+--- 6. Memoria (WindowServer, t=60..120 s) ---
+t=105 pid=890020 (macOS 254) Pss 66 MB  VmSize: 10115 MB  RssAnon: 34 MB  RssShmem: 9 MB  
+t=110 pid=890020 (macOS 254) Pss 66 MB  VmSize: 10115 MB  RssAnon: 34 MB  RssShmem: 9 MB  
+t=115 pid=890020 (macOS 254) Pss 66 MB  VmSize: 10115 MB  RssAnon: 34 MB  RssShmem: 9 MB  
+t=120 pid=890020 (macOS 254) Pss 66 MB  VmSize: 10115 MB  RssAnon: 34 MB  RssShmem: 9 MB  
+== smaps entre t=60 y t=120
+Anonymous: 34.6 MB -> 34.6 MB (0.0 MB más), regiones 508 -> 509
+--- 8. Limpieza y verificación de /dev/shm ---
+Procesos tahoe-run: 0  PSS_total=0.0 MB  VmRSS_suma=0.0 MB  sesiones_activas=0
+/dev/shm activos:      0 archivos | real=    0.0 MB | aparente=     0.0 MB
+/dev/shm huérfanos:    0 archivos | real=    0.0 MB | aparente=     0.0 MB
+=== RESUMEN BATERÍA: fallos=0 (salidas en /tmp/diag-full-final/bateria) ===
+
+
+--- DETALLE diskutil_completo.out (macOS 26.7.3 completo) ---
+launchd arrancado (pid 806875 en Linux); esperando 18 s a los servicios...
+@@BEGIN list
+/dev/disk0 (disk image):
+   #:                       TYPE NAME                    SIZE       IDENTIFIER
+   0:      GUID_partition_scheme                        +242.5 GB   disk0
+   1:                 Apple_APFS                         242.5 GB   disk0s1
+
+/dev/disk1 (disk image):
+   #:                       TYPE NAME                    SIZE       IDENTIFIER
+   0:       Apple_APFS_Container                        +242.5 GB   disk1
+   1:          Apple_APFS_Volume Macintosh HD            242.5 GB   disk1s1
+   2:          Apple_APFS_Volume Macintosh HD - Data     242.5 GB   disk1s2
+   3:          Apple_APFS_Volume Preboot                 242.5 GB   disk1s3
+
+/dev/disk2 (disk image):
+   #:                       TYPE NAME                    SIZE       IDENTIFIER
+   0:      GUID_partition_scheme                        +242.5 GB   disk2
+   1:           Linux Filesystem                         242.5 GB   disk2s1
+
+@@RC list 0
+@@END list
+@@BEGIN apfs
+APFS Container (1 found)
+|
++-- Container disk1 B0070000-0000-4000-8000-0000000000C1
+    ====================================================
+    APFS Container Reference:     disk1
+    Size (Capacity Ceiling):      242486079488 B (242.5 GB)
+    Capacity In Use By Volumes:   39043239936 B (39.0 GB) (16.1% used)
+    Capacity Not Allocated:       203442839552 B (203.4 GB) (83.9% free)
+    |
+    +-< Physical Store disk0s1 B0070000-0000-4000-8000-0000000000D1
+    |   -----------------------------------------------------------
+    |   APFS Physical Store Disk:   disk0s1
+    |   Size:                       242486079488 B (242.5 GB)
+    |
+    +-> Volume disk1s1 B0070000-0000-4000-8000-000000000001
+    |   ---------------------------------------------------
+    |   APFS Volume Disk (Role):   disk1s1 (System)
+    |   Name:                      Macintosh HD (Case-insensitive)
+    |   Mount Point:               /
+    |   Capacity Consumed:         31519473664 B (31.5 GB)
+    |   Sealed:                    No
+    |   FileVault:                 No
+    |
+    +-> Volume disk1s2 B0070000-0000-4000-8000-000000000002
+    |   ---------------------------------------------------
+    |   APFS Volume Disk (Role):   disk1s2 (Data)
+    |   Name:                      Macintosh HD - Data (Case-insensitive)
+    |   Mount Point:               /System/Volumes/Data
+    |   Capacity Consumed:         1394073600 B (1.4 GB)
+    |   Sealed:                    No
+    |   FileVault:                 No
+    |
+    +-> Volume disk1s3 B0070000-0000-4000-8000-000000000003
+        ---------------------------------------------------
+        APFS Volume Disk (Role):   disk1s3 (Preboot)
+        Name:                      Preboot (Case-insensitive)
+        Mount Point:               /System/Volumes/Preboot
+        Capacity Consumed:         6129692672 B (6.1 GB)
+        Sealed:                    No
+        FileVault:                 No
+@@RC apfs 0
+@@END apfs
+@@BEGIN info_root
+   Device Identifier:         disk1s1
+   Device Node:               /dev/disk1s1
+   Whole:                     No
+   Part of Whole:             disk1
+
+   Volume Name:               Macintosh HD
+   Mounted:                   Yes
+   Mount Point:               /
+
+   Partition Type:            41504653-0000-11AA-AA11-00306543ECAC
+   File System Personality:   APFS
+   Type (Bundle):             apfs
+   Name (User Visible):       APFS
+   Owners:                    Enabled
+
+   OS Can Be Installed:       Yes
+   Booter Disk:               disk1s3
+   Media Type:                Generic
+   Protocol:                  Disk Image
+   SMART Status:              Not Supported
+   Volume UUID:               B0070000-0000-4000-8000-000000000001
+   Disk / Partition UUID:     B0070000-0000-4000-8000-000000000001
+
+   Disk Size:                 242.5 GB (242486079488 Bytes) (exactly 473605624 512-Byte-Units)
+   Device Block Size:         4096 Bytes
+
+   Volume Used Space:         31.5 GB (31519674368 Bytes) (exactly 61561864 512-Byte-Units)
+   Container Total Space:     242.5 GB (242486079488 Bytes) (exactly 473605624 512-Byte-Units)
+   Container Free Space:      203.4 GB (203442638848 Bytes) (exactly 397348904 512-Byte-Units)
+   Allocation Block Size:     4096 Bytes
+
+   Media OS Use Only:         No
+   Media Read-Only:           No
+   Volume Read-Only:          No
+
+   Device Location:           Internal
+   Removable Media:           Fixed
+
+   Solid State:               Yes
+
+   This disk is an APFS Volume.  APFS Information:
+   APFS Container:            disk1
+   APFS Physical Store:       disk0s1
+   APFS Volume Group:         B0070000-0000-4000-8000-000000000001
+   EFI Driver In macOS:       2811160007702004
+   Encrypted:                 No
+   FileVault:                 No
+   Sealed:                    No
+   Locked:                    No
+
+@@RC info_root 0
+@@END info_root
+@@BEGIN info_linux
+   Device Identifier:         disk2s1
+   Device Node:               /dev/disk2s1
+   Whole:                     No
+   Part of Whole:             disk2
+
+   Volume Name:               Not applicable (no file system)
+   Mounted:                   Yes
+   Mount Point:               /Volumes/Linux
+   File System:               None
+
+   Partition Type:            Linux Filesystem
+   OS Can Be Installed:       No
+   Media Type:                Generic
+   Protocol:                  Disk Image
+   SMART Status:              Not Supported
+   Disk / Partition UUID:     11400000-0000-4000-8000-000000000021
+   Partition Offset:          0 Bytes (0 4096-Byte-Device-Blocks)
+
+   Disk Size:                 242.5 GB (242486079488 Bytes) (exactly 473605624 512-Byte-Units)
+   Device Block Size:         4096 Bytes
+
+   Media OS Use Only:         No
+   Media Read-Only:           Yes
+   Volume Read-Only:          Yes (read-only mount flag set) (no file system)
+
+   Device Location:           Internal
+   Removable Media:           Fixed
+
+   Solid State:               Yes
+
+@@RC info_linux 0
+@@END info_linux
+@@BEGIN filesystems
+Formattable file systems
+
+These file system personalities can be used for erasing and partitioning.
+When specifying a personality as a parameter to a verb, case is not considered.
+Certain common aliases (also case-insensitive) are listed below as well.
+
+-------------------------------------------------------------------------------
+PERSONALITY                     USER VISIBLE NAME                               
+-------------------------------------------------------------------------------
+Case-sensitive APFS             APFS (Case-sensitive)                           
+  (or) APFSX
+APFS                            APFS                                            
+  (or) APFSI
+ExFAT                           ExFAT                                           
+Free Space                      Free Space                                      
+  (or) FREE
+MS-DOS                          MS-DOS (FAT)                                    
+MS-DOS FAT12                    MS-DOS (FAT12)
+
+--- DETALLE ioreg TahoeLinuxHostBridge (macOS 26.7.3 completo) ---
+@@BRIDGE
++-o TahoeLinuxHostBridge  <class TahoeLinuxHostBridge, id 0x100000470, registered, matched, active, busy 0, retain 1>
+    {
+      "IOClass" = "TahoeLinuxHostBridge"
+      "LinuxRootMode" = "ro"
+      "LinuxRootUsedBytes" = 39044014080
+      "LinuxMemTotalBytes" = 54750392320
+      "LinuxRootMount" = "/Volumes/Linux"
+      "LinuxDistro" = "Ubuntu 24.04.5 LTS"
+      "LinuxRootBSDName" = "disk2s1"
+      "LinuxRootTotalBytes" = 242486079488
+      "LinuxKernelRelease" = "6.6.159+"
+      "LinuxHostname" = "3cd848c6d89b"
+      "LinuxMemAvailableBytes" = 25356414976
+      "TahoeBridgeVersion" = "1.0"
+      "LinuxBlockDevices" = ("sdb","dm-0","sda")
+      "LinuxCPUCount" = 8
+    }
+    
+
+@@BATTERY
++-o AppleSmartBattery  <class AppleSmartBattery, id 0x100000360, registered, matched, active, busy 0, retain 1>
+    {
+      "TahoePowerSource" = "virtual-ac"
+      "FullyCharged" = Yes
+      "BatteryInstalled" = Yes
+      "IsCharging" = No
+      "IOClass" = "AppleSmartBattery"
+      "MaxCapacity" = 100
+      "CurrentCapacity" = 100
+      "CycleCount" = 1
+      "ExternalConnected" = Yes
+    }
+    
+
+@@DISKS
+  |   "BSD Name" = "disk0"
+      |   "BSD Name" = "disk0s1"
+          |   "BSD Name" = "disk1"
+                  "BSD Name" = "disk1s1"
++-o Tahoe Linux Host Media  <class IOMedia, id 0x100000440, registered, matched, active, busy 0, retain 1>
+  |   "BSD Name" = "disk2"
+          "BSD Name" = "disk2s1"
+@@VOLS
+Linux
+Macintosh HD
+@@OSREL
+PRETTY_NAME="Ubuntu 24.04.5 LTS"
+NAME="Ubuntu"
+VERSION_ID="24.04"
+VERSION="24.04.5 LTS (Noble Numbat)"
+VERSION_CODENAME=noble
+ID=ubuntu
+ID_LIKE=debian
+HOME_URL="https://www.ubuntu.com/"
+SUPPORT_URL="https://help.ubuntu.com/"
+BUG_REPORT_URL="https://bugs.launchpad.net/ubuntu/"
+PRIVACY_POLICY_URL="https://www.ubuntu.com/legal/terms-and-policies/privacy-policy"
+UBUNTU_CODENAME=noble
+LOGO=ubuntu-logo
+@@PWD
+/Volumes/Linux/etc
+@@RO_ABS
+/bin/bash: line 14: /Volumes/Linux/tmp/.tahoe-ro-abs-823443: Read-only file system
+rc=1
+@@RO_REL
+/bin/bash: line 16: .tahoe-ro-rel-823443: Read-only file system
+rc=1
+@@MOUNT
+/dev/disk2s1 on /Volumes/Linux (virtiofs, local, read-only)
+
+
+LOG_SAVED=/content/validacion_diskutil_iokit_linux.out (17459 bytes)

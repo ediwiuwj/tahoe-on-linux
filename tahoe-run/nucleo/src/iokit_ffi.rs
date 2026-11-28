@@ -21,12 +21,17 @@ use core::slice;
 use core::sync::atomic::{AtomicI8, AtomicU32, Ordering};
 
 use super::candado;
+use super::fs::{LINUX_MOUNT_GUEST, LinuxRootMode};
 use super::iokit::{
     FB_BPR, FB_H, FB_MODE, FB_SHMEM_SIZE, FB_VRAM, FB_W, K_IO_RETURN_BAD_ARGUMENT,
     K_IO_RETURN_NO_DEVICE, K_IO_RETURN_NO_MEMORY, K_IO_RETURN_NOT_FOUND, K_IO_RETURN_UNSUPPORTED,
     PL_DT, PL_POWER, PL_SERVICE, base64_decode_byte, edid_make, efi_guid, ent_conforms_str,
     es_clave_match_ignorada, fb_cursor_shmem_size, io_name_of, parsear_gpu_env, parsear_hex_par,
     parsear_u64_auto, plane_of_bytes,
+};
+use super::iokit_linux::{
+    BateriaLinux, es_bloque_linux_visible, parsear_bateria_sysfs, parsear_meminfo_bytes,
+    parsear_os_release_nombre,
 };
 use super::mach_mig;
 use super::runtime_ffi::{
@@ -53,6 +58,7 @@ const KERN_SUCCESS: i32 = 0;
 const O_RDONLY: c_int = 0;
 const O_RDWR: c_int = 2;
 const O_CREAT: c_int = 0o100;
+const O_DIRECTORY: c_int = 0o200000;
 const O_CLOEXEC: c_int = 0o2000000;
 const PROT_READ: c_int = 1;
 const PROT_WRITE: c_int = 2;
@@ -75,6 +81,7 @@ const SYS_SOCKET: c_long = 41;
 const SYS_RECVFROM: c_long = 45;
 const SYS_BIND: c_long = 49;
 const SYS_STATFS: c_long = 137;
+const SYS_GETDENTS64: c_long = 217;
 
 const FB_CLASS: &[u8] = b"IONDRVFramebuffer";
 const DISK_BSD_MAJOR: u64 = 1;
@@ -137,7 +144,6 @@ extern "C" {
         arg: *mut c_void,
     ) -> c_int;
 
-    static tahoe_root: *const c_char;
     fn sys_volume_present(k: c_int) -> c_int;
     fn smbios(key: *const c_char, def: *const c_char) -> *const c_char;
     fn smbios_target(ap: c_int) -> *const c_char;
@@ -267,6 +273,105 @@ fn rd_sys(path: &CStr, out: &mut [u8]) -> Option<usize> {
     }
     out[len] = 0;
     Some(len)
+}
+
+fn rd_file_all(path: &CStr, out: &mut [u8]) -> Option<usize> {
+    if out.is_empty() {
+        return None;
+    }
+    // SAFETY: `path` termina en NUL.
+    let fd = unsafe { open(path.as_ptr(), O_RDONLY | O_CLOEXEC) };
+    if fd < 0 {
+        return None;
+    }
+    let mut tot = 0usize;
+    let max = out.len() - 1;
+    while tot < max {
+        // SAFETY: `fd` abierto y `tot < max < out.len()`.
+        let n = unsafe { read(fd, out.as_mut_ptr().add(tot), max - tot) };
+        if n <= 0 {
+            break;
+        }
+        tot += n as usize;
+    }
+    // SAFETY: cierra `fd`.
+    unsafe { close(fd) };
+    out[tot] = 0;
+    if tot == 0 { None } else { Some(tot) }
+}
+
+fn leer_bateria_linux() -> (BateriaLinux, bool) {
+    // SAFETY: literal C estático NUL-terminado.
+    let dfd = unsafe { open(c"/sys/class/power_supply".as_ptr(), O_RDONLY | O_DIRECTORY | O_CLOEXEC) };
+    if dfd < 0 {
+        return (BateriaLinux::default(), false);
+    }
+    let mut bat_name = [0u8; 64];
+    let mut bat_len = 0usize;
+    let mut ac_name = [0u8; 64];
+    let mut ac_len = 0usize;
+    let mut dbuf = [0u8; 2048];
+    loop {
+        // SAFETY: `dfd` abierto y `dbuf` escribible.
+        let n = unsafe { syscall(SYS_GETDENTS64, dfd as c_long, dbuf.as_mut_ptr(), dbuf.len()) };
+        if n <= 0 {
+            break;
+        }
+        let mut pos = 0usize;
+        let tot = n as usize;
+        while pos + 19 <= tot {
+            let rl = u16::from_ne_bytes([dbuf[pos + 16], dbuf[pos + 17]]) as usize;
+            if rl < 19 || pos + rl > tot {
+                break;
+            }
+            let nm = cstr_bytes(&dbuf[pos + 19..pos + rl]);
+            pos += rl;
+            if bat_len == 0 && nm.starts_with(b"BAT") {
+                bat_len = copiar_cstr(&mut bat_name, &[nm]);
+            } else if ac_len == 0 && (nm.starts_with(b"AC") || nm.starts_with(b"ADP")) {
+                ac_len = copiar_cstr(&mut ac_name, &[nm]);
+            }
+        }
+    }
+    // SAFETY: cierra `dfd`.
+    unsafe { close(dfd) };
+    if bat_len == 0 {
+        return (BateriaLinux::default(), false);
+    }
+    let mut p = [0u8; 256];
+    let mut cap_b = [0u8; 32];
+    let mut st_b = [0u8; 32];
+    let mut cyc_b = [0u8; 32];
+    let mut ac_b = [0u8; 16];
+
+    copiar_cstr(&mut p, &[b"/sys/class/power_supply/", &bat_name[..bat_len], b"/capacity"]);
+    // SAFETY: `p` termina en NUL.
+    let cap_n = unsafe { rd_sys(CStr::from_ptr(p.as_ptr().cast()), &mut cap_b) };
+    copiar_cstr(&mut p, &[b"/sys/class/power_supply/", &bat_name[..bat_len], b"/status"]);
+    // SAFETY: `p` termina en NUL.
+    let st_n = unsafe { rd_sys(CStr::from_ptr(p.as_ptr().cast()), &mut st_b) };
+    copiar_cstr(&mut p, &[b"/sys/class/power_supply/", &bat_name[..bat_len], b"/cycle_count"]);
+    // SAFETY: `p` termina en NUL.
+    let cyc_n = unsafe { rd_sys(CStr::from_ptr(p.as_ptr().cast()), &mut cyc_b) };
+    let ac_n = if ac_len > 0 {
+        copiar_cstr(&mut p, &[b"/sys/class/power_supply/", &ac_name[..ac_len], b"/online"]);
+        // SAFETY: `p` termina en NUL.
+        unsafe { rd_sys(CStr::from_ptr(p.as_ptr().cast()), &mut ac_b) }
+    } else {
+        None
+    };
+
+    if let (Some(cn), Some(sn)) = (cap_n, st_n) {
+        if let Some(b) = parsear_bateria_sysfs(
+            &cap_b[..cn],
+            &st_b[..sn],
+            cyc_n.map(|k| &cyc_b[..k]),
+            ac_n.map(|k| &ac_b[..k]),
+        ) {
+            return (b, true);
+        }
+    }
+    (BateriaLinux::default(), false)
 }
 
 fn statfs_root(path: *const c_char) -> Option<(u64, u64)> {
@@ -1661,16 +1766,7 @@ impl IoState {
     }
 
     fn io_disks(&mut self, bus: usize) {
-        let mut size = 0u64;
-        let mut used = 0u64;
-        // SAFETY: `tahoe_root` es fijo desde el arranque.
-        let root_p = unsafe { tahoe_root };
-        if !root_p.is_null() {
-            if let Some((s, u)) = statfs_root(root_p) {
-                size = s;
-                used = u;
-            }
-        }
+        let (mut size, used, _, _) = crate::fs_ffi::apfs_vol_space();
         if size == 0 {
             size = 64u64 << 30;
         }
@@ -1839,68 +1935,263 @@ impl IoState {
         self.p_str(vol, b"VolGroupUUID", BOOT_VOLUME_UUID);
         self.p_num(vol, b"Partition ID", 1, 32);
         self.p_str(vol, b"FullName", sysname);
-        if !full {
-            return;
-        }
-        let r = v_new(V_ARRAY);
-        // SAFETY: `r` válido.
-        unsafe { v_add(r, None, v_str(b"System")) };
-        self.p_val(vol, b"Role", r);
-        self.p_num(vol, b"RoleValue", 1, 16);
+        if full {
+            let r = v_new(V_ARRAY);
+            // SAFETY: `r` válido.
+            unsafe { v_add(r, None, v_str(b"System")) };
+            self.p_val(vol, b"Role", r);
+            self.p_num(vol, b"RoleValue", 1, 16);
 
-        let more: [(&[u8], &[u8], &[u8], &[u8], u64, u64, bool, u64); 2] = [
-            (
-                b"Macintosh HD - Data",
-                b"disk1s2",
-                b"B0070000-0000-4000-8000-000000000002",
-                b"Data",
-                4,
-                2,
-                true,
-                0x40,
-            ),
-            (
-                b"Preboot",
-                b"disk1s3",
-                b"B0070000-0000-4000-8000-000000000003",
-                b"Preboot",
-                5,
-                3,
+            let more: [(&[u8], &[u8], &[u8], &[u8], u64, u64, bool, u64); 2] = [
+                (
+                    b"Macintosh HD - Data",
+                    b"disk1s2",
+                    b"B0070000-0000-4000-8000-000000000002",
+                    b"Data",
+                    4,
+                    2,
+                    true,
+                    0x40,
+                ),
+                (
+                    b"Preboot",
+                    b"disk1s3",
+                    b"B0070000-0000-4000-8000-000000000003",
+                    b"Preboot",
+                    5,
+                    3,
+                    false,
+                    0x10,
+                ),
+            ];
+            for (name, bsd, uuid, role, minor, id, group, rv) in more {
+                let v = self.ent_add(
+                    cont as i32,
+                    name,
+                    b"AppleAPFSVolume",
+                    b"IORegistryEntry IOService IOStorage IOMedia",
+                    &bsd[6..],
+                    PL_SERVICE,
+                    false,
+                );
+                self.disk_media(
+                    v,
+                    bsd,
+                    1,
+                    minor,
+                    size,
+                    b"41504653-0000-11AA-AA11-00306543ECAC",
+                    false,
+                    true,
+                );
+                self.p_str(v, b"UUID", uuid);
+                self.p_str(v, b"VolGroupUUID", if group { BOOT_VOLUME_UUID } else { uuid });
+                self.p_num(v, b"Partition ID", id, 32);
+                self.p_str(v, b"FullName", name);
+                let ro = v_new(V_ARRAY);
+                // SAFETY: `ro` válido.
+                unsafe { v_add(ro, None, v_str(role)) };
+                self.p_val(v, b"Role", ro);
+                self.p_num(v, b"RoleValue", rv, 16);
+            }
+            self.p_str(cont, b"IOAPFSPreBootDevice", b"Preboot@3");
+        }
+
+        // Disco puente del anfitrión Linux (`disk2` -> `disk2s1` montado en `/Volumes/Linux`).
+        let lmode = crate::fs_ffi::linux_root_mode();
+        if lmode != LinuxRootMode::Off {
+            let lsize = statfs_root(c"/".as_ptr())
+                .map_or(size, |(s, _)| if s > 0 { s & !4095u64 } else { size });
+            let lwritable = lmode == LinuxRootMode::Rw;
+            let ldev = self.ent_add(
+                bus as i32,
+                b"Tahoe Linux Host Disk",
+                b"IOBlockStorageDevice",
+                b"IORegistryEntry IOService",
+                b"1f,3",
+                PL_SERVICE,
                 false,
-                0x10,
-            ),
-        ];
-        for (name, bsd, uuid, role, minor, id, group, rv) in more {
-            let v = self.ent_add(
-                cont as i32,
-                name,
-                b"AppleAPFSVolume",
-                b"IORegistryEntry IOService IOStorage IOMedia",
-                &bsd[6..],
+            );
+            let lpc = v_new(V_DICT);
+            // SAFETY: `lpc` válido.
+            unsafe {
+                v_set(lpc, b"Physical Interconnect", v_str(b"Virtual Interface"));
+                v_set(lpc, b"Physical Interconnect Location", v_str(b"Internal"));
+            }
+            self.p_val(ldev, b"Protocol Characteristics", lpc);
+            let ldc = v_new(V_DICT);
+            // SAFETY: `ldc` válido.
+            unsafe {
+                v_set(ldc, b"Product Name", v_str(b"Tahoe Linux Host Bridge"));
+                v_set(ldc, b"Vendor Name", v_str(b"tahoe-run"));
+                v_set(ldc, b"Medium Type", v_str(b"Solid State"));
+                v_set(ldc, b"Serial Number", v_str(b"TAHOELINUX01"));
+            }
+            self.p_val(ldev, b"Device Characteristics", ldc);
+            self.p_str(ldev, b"IOClass", b"IOBlockStorageDevice");
+
+            let ldrv = self.ent_add(
+                ldev as i32,
+                b"IOBlockStorageDriver",
+                b"IOBlockStorageDriver",
+                b"IORegistryEntry IOService IOStorage",
+                b"",
+                PL_SERVICE,
+                false,
+            );
+            let licon = v_new(V_DICT);
+            // SAFETY: `licon` válido.
+            unsafe {
+                v_set(licon, b"CFBundleIdentifier", v_str(b"com.apple.iokit.IOStorageFamily"));
+                v_set(licon, b"IOBundleResourceFile", v_str(b"Internal.icns"));
+            }
+            self.p_val(ldrv, b"IOMediaIcon", licon);
+            self.p_str(ldrv, b"IOClass", b"IOBlockStorageDriver");
+
+            let d2 = self.ent_add(
+                ldrv as i32,
+                b"Tahoe Linux Host Media",
+                b"IOMedia",
+                b"IORegistryEntry IOService IOStorage",
+                b"",
+                PL_SERVICE,
+                false,
+            );
+            self.disk_media(d2, b"disk2", 2, 6, lsize, b"GUID_partition_scheme", true, false);
+            self.p_bool(d2, b"Writable", lwritable);
+
+            let gpt2 = self.ent_add(
+                d2 as i32,
+                b"IOGUIDPartitionScheme",
+                b"IOGUIDPartitionScheme",
+                b"IORegistryEntry IOService IOStorage IOPartitionScheme",
+                b"",
+                PL_SERVICE,
+                false,
+            );
+            self.p_str(gpt2, b"IOClass", b"IOGUIDPartitionScheme");
+            self.p_str(gpt2, b"Content Mask", b"GUID_partition_scheme");
+
+            let d2s1 = self.ent_add(
+                gpt2 as i32,
+                b"Linux",
+                b"IOMedia",
+                b"IORegistryEntry IOService IOStorage",
+                b"1",
                 PL_SERVICE,
                 false,
             );
             self.disk_media(
-                v,
-                bsd,
-                1,
-                minor,
-                size,
-                b"41504653-0000-11AA-AA11-00306543ECAC",
+                d2s1,
+                b"disk2s1",
+                2,
+                7,
+                lsize,
+                b"0FC63DAF-8483-4772-8E79-3D69D8477DE4",
                 false,
                 true,
             );
-            self.p_str(v, b"UUID", uuid);
-            self.p_str(v, b"VolGroupUUID", if group { BOOT_VOLUME_UUID } else { uuid });
-            self.p_num(v, b"Partition ID", id, 32);
-            self.p_str(v, b"FullName", name);
-            let ro = v_new(V_ARRAY);
-            // SAFETY: `ro` válido.
-            unsafe { v_add(ro, None, v_str(role)) };
-            self.p_val(v, b"Role", ro);
-            self.p_num(v, b"RoleValue", rv, 16);
+            self.p_bool(d2s1, b"Writable", lwritable);
+            self.p_num(d2s1, b"Partition ID", 1, 32);
+            self.p_num(d2s1, b"Base", 0, 64);
+            self.p_str(d2s1, b"UUID", b"11400000-0000-4000-8000-000000000021");
         }
-        self.p_str(cont, b"IOAPFSPreBootDevice", b"Preboot@3");
+    }
+
+    fn io_linux_bridge(&mut self, plat: usize, ncpu: u64, mem_fallback: u64) {
+        let br = self.ent_add(
+            plat as i32,
+            b"TahoeLinuxHostBridge",
+            b"TahoeLinuxHostBridge",
+            b"IORegistryEntry IOService",
+            b"",
+            PL_SERVICE,
+            false,
+        );
+        self.p_str(br, b"IOClass", b"TahoeLinuxHostBridge");
+        self.p_str(br, b"TahoeBridgeVersion", b"1.0");
+
+        let mut krel = [0u8; 128];
+        if let Some(n) = rd_sys(c"/proc/sys/kernel/osrelease", &mut krel) {
+            self.p_str(br, b"LinuxKernelRelease", &krel[..n]);
+        }
+        let mut hname = [0u8; 128];
+        if let Some(n) = rd_sys(c"/proc/sys/kernel/hostname", &mut hname) {
+            self.p_str(br, b"LinuxHostname", &hname[..n]);
+        }
+        let mut osrel = [0u8; 2048];
+        if let Some(n) = rd_file_all(c"/etc/os-release", &mut osrel) {
+            if let Some(dname) = parsear_os_release_nombre(&osrel[..n]) {
+                self.p_str(br, b"LinuxDistro", dname);
+            }
+        }
+        self.p_num(br, b"LinuxCPUCount", ncpu, 32);
+
+        let mut mem_tot = mem_fallback;
+        let mut mem_avail = 0u64;
+        let mut minfo = [0u8; 4096];
+        if let Some(n) = rd_file_all(c"/proc/meminfo", &mut minfo) {
+            if let Some(t) = parsear_meminfo_bytes(&minfo[..n], b"MemTotal:") {
+                mem_tot = t;
+            }
+            if let Some(a) = parsear_meminfo_bytes(&minfo[..n], b"MemAvailable:") {
+                mem_avail = a;
+            }
+        }
+        self.p_num(br, b"LinuxMemTotalBytes", mem_tot, 64);
+        self.p_num(br, b"LinuxMemAvailableBytes", mem_avail, 64);
+
+        let lmode = crate::fs_ffi::linux_root_mode();
+        let mode_s: &[u8] = match lmode {
+            LinuxRootMode::Off => b"off",
+            LinuxRootMode::Ro => b"ro",
+            LinuxRootMode::Rw => b"rw",
+        };
+        self.p_str(br, b"LinuxRootMode", mode_s);
+        if lmode != LinuxRootMode::Off {
+            self.p_str(br, b"LinuxRootMount", LINUX_MOUNT_GUEST);
+            self.p_str(br, b"LinuxRootBSDName", b"disk2s1");
+        } else {
+            self.p_str(br, b"LinuxRootMount", b"disabled");
+        }
+        if let Some((rtot, rused)) = statfs_root(c"/".as_ptr()) {
+            self.p_num(br, b"LinuxRootTotalBytes", rtot, 64);
+            self.p_num(br, b"LinuxRootUsedBytes", rused, 64);
+        }
+
+        // Dispositivos de bloque reales visibles en `/sys/block`.
+        let bdevs = v_new(V_ARRAY);
+        // SAFETY: literal C estático NUL-terminado.
+        let bfd = unsafe { open(c"/sys/block".as_ptr(), O_RDONLY | O_DIRECTORY | O_CLOEXEC) };
+        if bfd >= 0 {
+            let mut dbuf = [0u8; 2048];
+            let mut cnt = 0usize;
+            loop {
+                // SAFETY: `bfd` abierto y `dbuf` escribible.
+                let n = unsafe { syscall(SYS_GETDENTS64, bfd as c_long, dbuf.as_mut_ptr(), dbuf.len()) };
+                if n <= 0 {
+                    break;
+                }
+                let mut pos = 0usize;
+                let tot = n as usize;
+                while pos + 19 <= tot && cnt < 32 {
+                    let rl = u16::from_ne_bytes([dbuf[pos + 16], dbuf[pos + 17]]) as usize;
+                    if rl < 19 || pos + rl > tot {
+                        break;
+                    }
+                    let nm = cstr_bytes(&dbuf[pos + 19..pos + rl]);
+                    pos += rl;
+                    if es_bloque_linux_visible(nm) {
+                        // SAFETY: `bdevs` recién creado y válido.
+                        unsafe { v_add(bdevs, None, v_str(nm)) };
+                        cnt += 1;
+                    }
+                }
+            }
+            // SAFETY: cierra `bfd`.
+            unsafe { close(bfd) };
+        }
+        self.p_val(br, b"LinuxBlockDevices", bdevs);
     }
 
     fn io_nvram_boot(&self, opt: usize) {
@@ -2039,7 +2330,9 @@ impl IoState {
             b"IOKitBuildVersion",
             b"Darwin Kernel Version 25.6.0: tahoe-run; root:xnu-12377.121.6~1/RELEASE_X86_64",
         );
-        self.p_str(root, b"OS Build Version", b"25G83");
+        let mut os_build = [0u8; 40];
+        let os_build_len = crate::sysctl_ffi::os_build_version_en(&mut os_build);
+        self.p_str(root, b"OS Build Version", &os_build[..os_build_len]);
 
         // SAFETY: `smbios` y `smbios_target` devuelven cadenas C estáticas o válidas.
         let modelo = unsafe { CStr::from_ptr(smbios(c"modelo".as_ptr(), c"MacBookPro16,1".as_ptr())) }.to_bytes();
@@ -2591,6 +2884,7 @@ impl IoState {
             hq.q[k].sender_id = self.e[ev].id;
         }
 
+        let (bat_info, bat_real) = leer_bateria_linux();
         let batt = self.ent_add(
             acpi as i32,
             b"AppleSmartBattery",
@@ -2600,12 +2894,18 @@ impl IoState {
             PL_SERVICE,
             true,
         );
-        self.p_bool(batt, b"ExternalConnected", true);
-        self.p_bool(batt, b"IsCharging", false);
-        self.p_bool(batt, b"FullyCharged", true);
-        self.p_num(batt, b"CurrentCapacity", 100, 32);
+        self.p_bool(batt, b"ExternalConnected", bat_info.externa);
+        self.p_bool(batt, b"IsCharging", bat_info.cargando);
+        self.p_bool(batt, b"FullyCharged", bat_info.llena);
+        self.p_bool(batt, b"BatteryInstalled", true);
+        self.p_num(batt, b"CurrentCapacity", u64::from(bat_info.capacidad), 32);
         self.p_num(batt, b"MaxCapacity", 100, 32);
-        self.p_num(batt, b"CycleCount", 1, 32);
+        self.p_num(batt, b"CycleCount", u64::from(bat_info.ciclos), 32);
+        self.p_str(
+            batt,
+            b"TahoePowerSource",
+            if bat_real { b"linux-sysfs" } else { b"virtual-ac" },
+        );
 
         let keys = self.ent_add(
             res as i32,
@@ -2630,6 +2930,7 @@ impl IoState {
         self.p_str(smc, b"IOClass", b"AppleSMC");
 
         self.io_disks(pci);
+        self.io_linux_bridge(plat, ncpu, mem);
         self.io_nvram_boot(opt);
 
         let cred = self.ent_add(
@@ -3769,15 +4070,8 @@ fn uc_apfs_container(st: &mut IoState, c: &mut UcCall<'_>) -> i32 {
         if (c.ool_out == 0 && c.ool_out_varbuf.is_none()) || c.ool_out_size == 0 {
             return K_IO_RETURN_BAD_ARGUMENT;
         }
-        let size = st.disk_size;
-        let mut used = 0u64;
-        // SAFETY: `tahoe_root` fijo desde el arranque.
-        let rp = unsafe { tahoe_root };
-        if !rp.is_null() {
-            if let Some((_, u)) = statfs_root(rp) {
-                used = u;
-            }
-        }
+        let (size_live, used, vused, quotas) = crate::fs_ffi::apfs_vol_space();
+        let size = if size_live > 0 { size_live } else { st.disk_size };
         // SAFETY: consulta volúmenes Data/Preboot.
         let nvol = if unsafe { sys_volume_present(0) != 0 && sys_volume_present(1) != 0 } { 3 } else { 1 };
         let mut sb = SBuf::new();
@@ -3791,11 +4085,14 @@ fn uc_apfs_container(st: &mut IoState, c: &mut UcCall<'_>) -> i32 {
         for v in 1..=nvol {
             let mut bv = [0u8; 24];
             let mut bu = [0u8; 24];
+            let mut bq = [0u8; 24];
             sb.put(b"<key>disk1s");
             sb.put(fmt_u64_dec(v as u64, &mut bv));
             sb.put(b"</key><dict><key>fs_used</key><integer size=\"64\">");
-            sb.put(fmt_u64_dec(if v == 1 { used } else { 0 }, &mut bu));
-            sb.put(b"</integer><key>fs_reserve</key><integer size=\"64\">0</integer><key>fs_quota</key><integer size=\"64\">0</integer></dict>");
+            sb.put(fmt_u64_dec(vused[v - 1], &mut bu));
+            sb.put(b"</integer><key>fs_reserve</key><integer size=\"64\">0</integer><key>fs_quota</key><integer size=\"64\">");
+            sb.put(fmt_u64_dec(quotas[v - 1], &mut bq));
+            sb.put(b"</integer></dict>");
         }
         sb.put(b"</dict>\0");
         if let Err(e) = c.write_ool_out(sb.as_slice()) {

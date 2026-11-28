@@ -14,13 +14,63 @@
 #![forbid(unsafe_code)]
 
 /// Discos emulados presentados en `/dev` (`EMU_DISK_MAJOR = 1`, minor = índice).
-pub const EMU_DISKS: [&[u8]; 6] = [
-    b"disk0", b"disk0s1", b"disk1", b"disk1s1", b"disk1s2", b"disk1s3",
+/// - `disk0`/`disk0s1`/`disk1`/`disk1s1..s3`: contenedor APFS del sistema macOS.
+/// - `disk2`/`disk2s1`: disco puente del anfitrión Linux montado en `/Volumes/Linux`.
+pub const EMU_DISKS: [&[u8]; 8] = [
+    b"disk0", b"disk0s1", b"disk1", b"disk1s1", b"disk1s2", b"disk1s3", b"disk2", b"disk2s1",
 ];
 pub const EMU_DISK_MAJOR: u32 = 1;
 pub const ROOT_VOLUME_MINOR: u32 = 3; // disk1s1
+pub const LINUX_DISK_MINOR: u32 = 7; // disk2s1
 
 pub const METAL_GUEST: &[u8] = b"/System/Library/Extensions/TahoeMetal.bundle";
+pub const LINUX_MOUNT_GUEST: &[u8] = b"/Volumes/Linux";
+
+/// Modo de exposición de la raíz de Linux dentro de macOS (`/Volumes/Linux`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinuxRootMode {
+    /// Puente desactivado (`TAHOE_LINUX_ROOT=0|off|no`).
+    Off,
+    /// Solo lectura seguro (`TAHOE_LINUX_ROOT=ro|1` o por omisión): protege Linux de daemons macOS.
+    Ro,
+    /// Lectura y escritura completas (`TAHOE_LINUX_ROOT=rw`).
+    Rw,
+}
+
+/// Interpreta `TAHOE_LINUX_ROOT` (por omisión `Ro` para acceso unificado y seguro).
+pub fn parsear_linux_root_mode(val: Option<&[u8]>) -> LinuxRootMode {
+    let Some(b) = val else {
+        return LinuxRootMode::Ro;
+    };
+    if b.is_empty() || b == b"1" || b.eq_ignore_ascii_case(b"ro") || b.eq_ignore_ascii_case(b"readonly") {
+        LinuxRootMode::Ro
+    } else if b.eq_ignore_ascii_case(b"rw") || b.eq_ignore_ascii_case(b"readwrite") {
+        LinuxRootMode::Rw
+    } else if b == b"0" || b.eq_ignore_ascii_case(b"off") || b.eq_ignore_ascii_case(b"no") || b.eq_ignore_ascii_case(b"false") {
+        LinuxRootMode::Off
+    } else {
+        LinuxRootMode::Ro
+    }
+}
+
+/// Comprueba prefijo insensible a mayúsculas `/Volumes/Linux[/...]` y devuelve la ruta real en Linux
+/// (`b"/"` o `&guest[14..]`, siempre empezando por `'/'`).
+pub fn sufijo_linux_invitado(guest: &[u8]) -> Option<&[u8]> {
+    let n = LINUX_MOUNT_GUEST.len();
+    if guest.len() < n {
+        return None;
+    }
+    if !guest[..n].eq_ignore_ascii_case(LINUX_MOUNT_GUEST) {
+        return None;
+    }
+    if guest.len() == n {
+        Some(b"/")
+    } else if guest[n] == b'/' {
+        Some(&guest[n..])
+    } else {
+        None
+    }
+}
 
 // Banderas de montaje XNU (`sys/mount.h`)
 pub const MNT_RDONLY: u32 = 0x0000_0001;
@@ -122,6 +172,8 @@ pub const KNOWN_VOL_COMMON: u32 = A_CMN_DEVID
     | A_CMN_OBJID
     | A_CMN_PAROBJID
     | A_CMN_SCRIPT
+    | A_CMN_OWNERID
+    | A_CMN_GRPID
     | A_CMN_ACCESSMASK
     | A_CMN_FLAGS
     | A_CMN_FULLPATH
@@ -855,6 +907,8 @@ pub struct AttrVolumenMeta<'a> {
     pub mode: u32,
     pub ino: u64,
     pub par_ino: u64,
+    pub uid_guest: u32,
+    pub gid_guest: u32,
     pub flags_obj: u32,
     pub fullpath: &'a [u8],
     pub bsize: u64,
@@ -907,6 +961,12 @@ pub fn pack_volumen(out: &mut [u8], common: u32, vol: u32, m: &AttrVolumenMeta<'
     }
     if (common & A_CMN_SCRIPT) != 0 {
         push_u32(out, &mut n, 0);
+    }
+    if (common & A_CMN_OWNERID) != 0 {
+        push_u32(out, &mut n, m.uid_guest);
+    }
+    if (common & A_CMN_GRPID) != 0 {
+        push_u32(out, &mut n, m.gid_guest);
     }
     if (common & A_CMN_ACCESSMASK) != 0 {
         push_u32(out, &mut n, m.mode & 0o7777);
@@ -1100,7 +1160,17 @@ mod tests {
 
         assert_eq!(emu_disk_node(b"/dev/disk1s1"), Some((3, false)));
         assert_eq!(emu_disk_node(b"/dev/rdisk1s3"), Some((5, true)));
+        assert_eq!(emu_disk_node(b"/dev/disk2"), Some((6, false)));
+        assert_eq!(emu_disk_node(b"/dev/rdisk2s1"), Some((7, true)));
         assert_eq!(emu_disk_node(b"/dev/disk9"), None);
+        assert_eq!(parsear_linux_root_mode(None), LinuxRootMode::Ro);
+        assert_eq!(parsear_linux_root_mode(Some(b"ro")), LinuxRootMode::Ro);
+        assert_eq!(parsear_linux_root_mode(Some(b"rw")), LinuxRootMode::Rw);
+        assert_eq!(parsear_linux_root_mode(Some(b"0")), LinuxRootMode::Off);
+        assert_eq!(parsear_linux_root_mode(Some(b"off")), LinuxRootMode::Off);
+        assert_eq!(sufijo_linux_invitado(b"/Volumes/Linux"), Some(&b"/"[..]));
+        assert_eq!(sufijo_linux_invitado(b"/volumes/linux/etc/os-release"), Some(&b"/etc/os-release"[..]));
+        assert_eq!(sufijo_linux_invitado(b"/Volumes/LinuxExtra"), None);
 
         assert_eq!(
             sufijo_metal_invitado(b"/system/library/extensions/tahoemetal.bundle/Contents/Info.plist"),

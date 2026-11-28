@@ -35,6 +35,18 @@ CASOS = {
 }
 
 
+def buscar_cache(root: Path) -> Path:
+    for rel in (
+        'System/Library/dyld/dyld_shared_cache_x86_64',
+        'System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h',
+        'System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64',
+    ):
+        p = root / rel
+        if p.is_file():
+            return p
+    return root / 'System/Library/dyld/dyld_shared_cache_x86_64'
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, required=True)
@@ -47,7 +59,7 @@ def main():
     env = dict(PATH='/usr/bin:/bin:/usr/sbin:/sbin', HOME='/var/root',
                USER='root', LOGNAME='root', SHELL='/bin/bash', LANG='C',
                TAHOE_ROOT=str(root), TAHOE_CACHE_DIR=str(args.salida.resolve()/'cache'))
-    cmd = [str(run), str(root/'System/Library/dyld/dyld_shared_cache_x86_64'),
+    cmd = [str(run), str(buscar_cache(root)),
            str(root/'usr/lib/dyld'), str(root/'bin/bash'), '--noprofile', '--norc', '-c']
     resultados = []
     for nombre, (codigo, esperado) in CASOS.items():

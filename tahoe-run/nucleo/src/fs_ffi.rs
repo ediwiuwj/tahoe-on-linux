@@ -19,19 +19,21 @@ use super::errno::a_darwin;
 use super::fs::{
     A_CMN_FULLPATH, A_CMN_PAROBJID, AttrObjetoMeta, AttrVolumenMeta, EMU_DISK_MAJOR, EMU_DISKS,
     FID_N, FirmlinkTabla, KNOWN_BULK_COMMON, KNOWN_BULK_FILE, KNOWN_VOL_ATTRS, KNOWN_VOL_COMMON,
-    METAL_GUEST, MNT_DONTBROWSE, MNT_DOVOLFS, MNT_JOURNALED, MNT_LOCAL, MNT_MULTILABEL, MNT_NODEV,
-    MNT_NOSUID, MNT_RDONLY, MNT_ROOTFS, MNT_UPDATE, ROOT_VOLUME_MINOR, accessx_a_modo,
-    codificar_dirent_darwin, darwin_dev_calc, emu_disk_node, es_host_passthrough, fid_hash,
-    filtrar_listxattr, flock_tipo_a_darwin, flock_tipo_a_linux, linux_major, linux_makedev,
-    linux_minor, lseek_whence_a_linux, mmap_flags_a_linux, mwl_resolver_entrada, pack_entry,
-    pack_volumen, parsear_dev_ttys, parsear_linea_mountinfo_tmpfs, sufijo_metal_anfitrion,
-    sufijo_metal_invitado,
+    LINUX_DISK_MINOR, LINUX_MOUNT_GUEST, LinuxRootMode, METAL_GUEST, MNT_DONTBROWSE, MNT_DOVOLFS,
+    MNT_JOURNALED, MNT_LOCAL, MNT_MULTILABEL, MNT_NODEV, MNT_NOSUID, MNT_RDONLY, MNT_ROOTFS,
+    MNT_UPDATE, ROOT_VOLUME_MINOR, accessx_a_modo, codificar_dirent_darwin, darwin_dev_calc,
+    emu_disk_node, es_host_passthrough, fid_hash, filtrar_listxattr, flock_tipo_a_darwin,
+    flock_tipo_a_linux, linux_major, linux_makedev, linux_minor, lseek_whence_a_linux,
+    mmap_flags_a_linux, mwl_resolver_entrada, pack_entry, pack_volumen, parsear_dev_ttys,
+    parsear_linea_mountinfo_tmpfs, parsear_linux_root_mode, sufijo_linux_invitado,
+    sufijo_metal_anfitrion, sufijo_metal_invitado,
 };
 use super::fs2::tahoe_resolve_skip as resolve_skip;
+use super::iokit_linux::{parsear_volsize_texto, repartir_espacio_apfs};
 use super::runtime_ffi::{
     Cerrojo, Ctx, D_EACCES, D_EBADF, D_EFAULT, D_EINVAL, D_ENOATTR, D_ENOENT, D_ENOMEM, D_ENOSYS,
-    D_ENOTSUP, D_ERANGE, FD_INTERNAL_BASE, __errno_location, access, err_darwin, escribir_invitado,
-    escribir_u64, getpid, leer_invitado, logf_, reg_bsd, safe_string, trace_all,
+    D_ENOTSUP, D_ERANGE, D_EROFS, FD_INTERNAL_BASE, __errno_location, access, err_darwin,
+    escribir_invitado, escribir_u64, getpid, leer_invitado, logf_, reg_bsd, safe_string, trace_all,
 };
 use super::stat_darwin::{StatDatos, StatfsDatos, codificar as codificar_stat, codificar_statfs};
 
@@ -51,10 +53,13 @@ const O_WRONLY: c_int = 1;
 const O_RDWR: c_int = 2;
 const O_CREAT: c_int = 0x40;
 const O_EXCL: c_int = 0x80;
+const O_TRUNC: c_int = 0x200;
+const O_APPEND: c_int = 0x400;
 const O_NONBLOCK: c_int = 0x800;
 const O_DIRECTORY: c_int = 0x10000;
 const O_NOFOLLOW: c_int = 0x20000;
 const O_CLOEXEC: c_int = 0x80000;
+const LINUX_VOL_MARK: u64 = 0xffff_ffff_ffff_fffc;
 
 const PROT_READ: c_int = 1;
 const PROT_WRITE: c_int = 2;
@@ -551,12 +556,18 @@ const SYS_VOLUMES: [SysVolume; 2] = [
 struct CacheVols {
     root_known: bool,
     root_dev: u64,
+    root_mnt_id: u64,
     sysvol_known: bool,
     sysvol_id: [u64; 2],
     metal_dir_known: bool,
     metal_dir: *const c_char,
     metal_dev_known: bool,
     metal_dev: u64,
+    linux_mode_known: bool,
+    linux_mode: LinuxRootMode,
+    volumes_known: bool,
+    volumes_dev: u64,
+    volumes_ino: u64,
 }
 
 // SAFETY: `metal_dir` proviene de `getenv` (entorno del proceso); todo acceso está serializado bajo `Cerrojo`.
@@ -565,13 +576,351 @@ unsafe impl Send for CacheVols {}
 static VOLS: Cerrojo<CacheVols> = Cerrojo::nuevo(CacheVols {
     root_known: false,
     root_dev: u64::MAX,
+    root_mnt_id: 0,
     sysvol_known: false,
     sysvol_id: [0; 2],
     metal_dir_known: false,
     metal_dir: ptr::null(),
     metal_dev_known: false,
     metal_dev: u64::MAX,
+    linux_mode_known: false,
+    linux_mode: LinuxRootMode::Ro,
+    volumes_known: false,
+    volumes_dev: u64::MAX,
+    volumes_ino: 0,
 });
+
+/// Devuelve el modo de exposición de la raíz Linux en `/Volumes/Linux` (`Off`, `Ro` o `Rw`).
+pub(crate) fn linux_root_mode() -> LinuxRootMode {
+    let mut st = VOLS.bloquear();
+    if !st.linux_mode_known {
+        st.linux_mode_known = true;
+        // SAFETY: literal C estático NUL-terminado.
+        let p = unsafe { getenv(c"TAHOE_LINUX_ROOT".as_ptr()) };
+        let val = if p.is_null() {
+            None
+        } else {
+            // SAFETY: cadena C válida devuelta por `getenv`.
+            Some(unsafe { CStr::from_ptr(p) }.to_bytes())
+        };
+        st.linux_mode = parsear_linux_root_mode(val);
+    }
+    st.linux_mode
+}
+
+pub(crate) fn linux_guest_es_ro() -> bool {
+    linux_root_mode() == LinuxRootMode::Ro
+}
+
+pub(crate) fn es_open_escritura(flags: c_int) -> bool {
+    let acc = flags & 3;
+    acc == O_WRONLY || acc == O_RDWR || (flags & (O_CREAT | O_TRUNC | O_APPEND)) != 0
+}
+
+fn linux_mount_flags() -> u32 {
+    let base = MNT_LOCAL | MNT_DOVOLFS | MNT_MULTILABEL;
+    if linux_guest_es_ro() { base | MNT_RDONLY } else { base }
+}
+
+/// Si `guest` apunta a `/Volumes/Linux[/...]` y el puente está activo, escribe la ruta real en
+/// Linux dentro de `out` (con NUL) y devuelve su longitud.
+pub(crate) fn tahoe_linux_path(guest: &[u8], out: &mut [u8]) -> Option<usize> {
+    if linux_root_mode() == LinuxRootMode::Off || root_bytes().is_empty() {
+        return None;
+    }
+    let suf = sufijo_linux_invitado(guest)?;
+    Some(escribir_cstr(out, &[suf]))
+}
+
+fn host_en_tahoe(host: &[u8]) -> bool {
+    let rb = root_bytes();
+    !rb.is_empty() && host.starts_with(rb) && (host.len() == rb.len() || host[rb.len()] == b'/')
+}
+
+fn host_en_metal(host: &[u8]) -> bool {
+    let dir = metal_dir_cached();
+    if dir.is_null() {
+        return false;
+    }
+    // SAFETY: `dir` es una cadena C válida del entorno.
+    let db = unsafe { CStr::from_ptr(dir) }.to_bytes();
+    !db.is_empty() && host.starts_with(db) && (host.len() == db.len() || host[db.len()] == b'/')
+}
+
+fn host_es_raiz_linux(host: &[u8]) -> bool {
+    if linux_root_mode() == LinuxRootMode::Off || root_bytes().is_empty() {
+        return false;
+    }
+    host.first() == Some(&b'/')
+        && !host_en_tahoe(host)
+        && !host_en_metal(host)
+        && !es_host_passthrough(host)
+}
+
+/// Comprueba si `dfd` (o `getcwd()` cuando `dfd == AT_FDCWD`) apunta a una ruta del anfitrión
+/// Linux expuesta fuera de `TAHOE_ROOT`.
+pub(crate) fn dfd_en_raiz_linux(dfd: c_int) -> bool {
+    if linux_root_mode() == LinuxRootMode::Off || root_bytes().is_empty() {
+        return false;
+    }
+    let mut path = [0u8; 4096];
+    let len = if dfd == AT_FDCWD {
+        // SAFETY: `path` es escribible con 4.096 bytes.
+        if unsafe { getcwd(path.as_mut_ptr().cast(), path.len()) }.is_null() {
+            return false;
+        }
+        cstr_bytes(&path).len()
+    } else if dfd >= 0 {
+        let mut link = [0u8; 64];
+        let mut nb = [0u8; 16];
+        escribir_cstr(&mut link, &[b"/proc/thread-self/fd/", fmt_i32(dfd, &mut nb)]);
+        // SAFETY: `link` termina en NUL y `path` es escribible.
+        let n = unsafe { readlink(link.as_ptr().cast(), path.as_mut_ptr().cast(), path.len() - 1) };
+        if n <= 0 {
+            return false;
+        }
+        path[n as usize] = 0;
+        n as usize
+    } else {
+        return false;
+    };
+    host_es_raiz_linux(&path[..len])
+}
+
+/// Traduce una ruta del anfitrión Linux a la ruta canónica vista por macOS.
+fn host_a_guest(host: &[u8], out: &mut [u8]) -> usize {
+    let rb = root_bytes();
+    if !rb.is_empty() && host.starts_with(rb) && (host.len() == rb.len() || host[rb.len()] == b'/') {
+        let g = if host.len() == rb.len() { b"/" } else { &host[rb.len()..] };
+        return escribir_cstr(out, &[g]);
+    }
+    let mut host_c = [0u8; 4096];
+    escribir_cstr(&mut host_c, &[host]);
+    // SAFETY: `host_c` termina en NUL y `out` tiene `out.len()` bytes escribibles.
+    if unsafe { tahoe_metal_guest(host_c.as_ptr().cast(), out.as_mut_ptr().cast(), out.len()) } != 0 {
+        return cstr_bytes(out).len();
+    }
+    if host_es_raiz_linux(host) {
+        return if host == b"/" {
+            escribir_cstr(out, &[LINUX_MOUNT_GUEST])
+        } else {
+            escribir_cstr(out, &[LINUX_MOUNT_GUEST, host])
+        };
+    }
+    escribir_cstr(out, &[if host.is_empty() { b"/" } else { host }])
+}
+
+fn emu_disk_activo(guest: &[u8]) -> Option<(usize, bool)> {
+    let (dm, raw) = emu_disk_node(guest)?;
+    if dm >= 6 && linux_root_mode() == LinuxRootMode::Off {
+        return None;
+    }
+    Some((dm, raw))
+}
+
+fn volumes_dir_id() -> Option<(u64, u64)> {
+    let mut st = VOLS.bloquear();
+    if !st.volumes_known {
+        let rb = root_bytes();
+        if !rb.is_empty() {
+            st.volumes_known = true;
+            let mut vp = [0u8; 4200];
+            escribir_cstr(&mut vp, &[rb, b"/Volumes"]);
+            let mut s = linux_stat_zero();
+            if sys_stat(vp.as_ptr().cast(), &mut s) == 0 {
+                st.volumes_dev = s.st_dev;
+                st.volumes_ino = s.st_ino;
+            }
+        }
+    }
+    if st.volumes_ino != 0 {
+        Some((st.volumes_dev, st.volumes_ino))
+    } else {
+        None
+    }
+}
+
+fn dfd_es_volumes(dfd: c_int) -> bool {
+    if linux_root_mode() == LinuxRootMode::Off {
+        return false;
+    }
+    let Some((vd, vi)) = volumes_dir_id() else {
+        return false;
+    };
+    let mut ds = linux_stat_zero();
+    let ok = if dfd == AT_FDCWD {
+        sys_stat(c".".as_ptr(), &mut ds) == 0
+    } else if dfd >= 0 {
+        sys_fstat(dfd, &mut ds) == 0
+    } else {
+        false
+    };
+    ok && ds.st_dev == vd && ds.st_ino == vi
+}
+
+/// Resuelve rutas relativas `Linux` o `Linux/...` cuando el directorio base (`dfd` o `cwd`) es `/Volumes`.
+fn resolver_rel_volumes_linux(dfd: c_int, rel: &[u8], out: &mut [u8]) -> Option<usize> {
+    if rel.len() < 5 || !rel[..5].eq_ignore_ascii_case(b"Linux") {
+        return None;
+    }
+    if rel.len() > 5 && rel[5] != b'/' {
+        return None;
+    }
+    if !dfd_es_volumes(dfd) {
+        return None;
+    }
+    let suf = if rel.len() == 5 { b"/" } else { &rel[5..] };
+    Some(escribir_cstr(out, &[suf]))
+}
+
+fn sumar_dir_acotado(dir_c: &[u8], depth: usize, rem: &mut usize) -> u64 {
+    if depth == 0 || *rem == 0 {
+        return 0;
+    }
+    // SAFETY: `dir_c` termina en NUL.
+    let fd = unsafe { open(dir_c.as_ptr().cast(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) };
+    if fd < 0 {
+        return 0;
+    }
+    let mut total: u64 = 0;
+    let mut buf = [0u8; 4096];
+    let mut child = [0u8; 4400];
+    loop {
+        if *rem == 0 {
+            break;
+        }
+        // SAFETY: `fd` es un directorio válido y `buf` tiene 4.096 bytes.
+        let n = unsafe { syscall(SYS_GETDENTS64, fd as c_long, buf.as_mut_ptr(), buf.len()) };
+        if n <= 0 {
+            break;
+        }
+        let mut pos = 0usize;
+        let tot = n as usize;
+        while pos + 19 <= tot && *rem > 0 {
+            let rl = u16::from_ne_bytes([buf[pos + 16], buf[pos + 17]]) as usize;
+            if rl < 19 || pos + rl > tot {
+                break;
+            }
+            let name = cstr_bytes(&buf[pos + 19..pos + rl]);
+            pos += rl;
+            if name == b"." || name == b".." {
+                continue;
+            }
+            *rem -= 1;
+            escribir_cstr(&mut child, &[cstr_bytes(dir_c), b"/", name]);
+            let mut st = linux_stat_zero();
+            if sys_lstat(child.as_ptr().cast(), &mut st) != 0 {
+                continue;
+            }
+            let ft = st.st_mode & S_IFMT;
+            if ft == S_IFREG {
+                total = total.saturating_add(st.st_blocks.max(0) as u64 * 512);
+            } else if ft == S_IFDIR && depth > 1 {
+                total = total.saturating_add(sumar_dir_acotado(&child, depth - 1, rem));
+            }
+        }
+    }
+    // SAFETY: cierra `fd`.
+    unsafe { close(fd) };
+    total
+}
+
+fn leer_volsize_cache() -> Option<(u64, u64)> {
+    let mut buf = [0u8; 512];
+    let mut p = [0u8; 4300];
+    // 1. $TAHOE_VOLFILE
+    // SAFETY: literal C NUL-terminado.
+    let vf = unsafe { getenv(c"TAHOE_VOLFILE".as_ptr()) };
+    if !vf.is_null() {
+        if let Some(n) = leer_archivo(vf, &mut buf) {
+            if let Some(v) = parsear_volsize_texto(&buf[..n]) {
+                return Some(v);
+            }
+        }
+    }
+    // 2. $TAHOE_ROOT/.tahoe-volsize
+    let rb = root_bytes();
+    if !rb.is_empty() {
+        escribir_cstr(&mut p, &[rb, b"/.tahoe-volsize"]);
+        if let Some(n) = leer_archivo(p.as_ptr().cast(), &mut buf) {
+            if let Some(v) = parsear_volsize_texto(&buf[..n]) {
+                return Some(v);
+            }
+        }
+    }
+    // 3. $TAHOE_CACHE_DIR/volsize
+    // SAFETY: literal C NUL-terminado.
+    let cd = unsafe { getenv(c"TAHOE_CACHE_DIR".as_ptr()) };
+    if !cd.is_null() {
+        // SAFETY: `cd` es cadena C válida.
+        let cdb = unsafe { CStr::from_ptr(cd) }.to_bytes();
+        if !cdb.is_empty() {
+            escribir_cstr(&mut p, &[cdb, b"/volsize"]);
+            if let Some(n) = leer_archivo(p.as_ptr().cast(), &mut buf) {
+                if let Some(v) = parsear_volsize_texto(&buf[..n]) {
+                    return Some(v);
+                }
+            }
+        }
+    }
+    // 4. $HOME/.config/tahoe-run/volsize
+    // SAFETY: literal C NUL-terminado.
+    let hm = unsafe { getenv(c"HOME".as_ptr()) };
+    if !hm.is_null() {
+        // SAFETY: `hm` es cadena C válida.
+        let hmb = unsafe { CStr::from_ptr(hm) }.to_bytes();
+        if !hmb.is_empty() {
+            escribir_cstr(&mut p, &[hmb, b"/.config/tahoe-run/volsize"]);
+            if let Some(n) = leer_archivo(p.as_ptr().cast(), &mut buf) {
+                if let Some(v) = parsear_volsize_texto(&buf[..n]) {
+                    return Some(v);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Devuelve `(size, used, [system, data, preboot], [q0, q1, q2])` para `AppleAPFSContainer`.
+pub(crate) fn apfs_vol_space() -> (u64, u64, [u64; 3], [u64; 3]) {
+    let rb = root_bytes();
+    let mut sf = linux_statfs_zero();
+    let root_p = if !rb.is_empty() {
+        // SAFETY: `tahoe_root` no es nulo cuando `rb` no es vacío.
+        unsafe { tahoe_root }
+    } else {
+        c"/".as_ptr()
+    };
+    let (size, used) = if sys_statfs(root_p, &mut sf) == 0 && sf.f_blocks > 0 {
+        let bs = sf.f_bsize.max(4096) as u64;
+        let sz = sf.f_blocks.saturating_mul(bs) & !4095u64;
+        let us = sf.f_blocks.saturating_sub(sf.f_bfree).saturating_mul(bs) & !4095u64;
+        (sz, us.min(sz))
+    } else {
+        (64u64 << 30, 8u64 << 30)
+    };
+    if sys_volume_present(0) == 0 || sys_volume_present(1) == 0 {
+        return (size, used, [used, 0, 0], [0, 0, 0]);
+    }
+    let (med_data, med_preboot) = if let Some(v) = leer_volsize_cache() {
+        v
+    } else {
+        // Estimación rápida (<2 ms): mide la caché dyld de Preboot (archivos enormes) + muestra acotada de Data.
+        let mut p = [0u8; 4300];
+        escribir_cstr(&mut p, &[rb, b"/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld"]);
+        let mut rem_p = 128usize;
+        let dyld_b = sumar_dir_acotado(&p, 2, &mut rem_p);
+        let pre_est = dyld_b.max(16u64 << 20);
+
+        escribir_cstr(&mut p, &[rb, b"/System/Volumes/Data"]);
+        let mut rem_d = 384usize;
+        let data_b = sumar_dir_acotado(&p, 4, &mut rem_d);
+        let data_est = data_b.max(64u64 << 20);
+        (data_est, pre_est)
+    };
+    let (vused, quotas) = repartir_espacio_apfs(size, used, med_data, med_preboot);
+    (size, used, vused, quotas)
+}
 
 fn mnt_id_of(dfd: c_int, p: *const c_char, fl: c_int) -> u64 {
     // SAFETY: `LinuxStatx` es POD de 256 bytes.
@@ -594,20 +943,26 @@ fn mnt_id_of(dfd: c_int, p: *const c_char, fl: c_int) -> u64 {
     }
 }
 
-fn root_dev() -> u64 {
+fn root_dev_y_mnt() -> (u64, u64) {
     let mut st = VOLS.bloquear();
     if !st.root_known {
         st.root_known = true;
         // SAFETY: `tahoe_root` es inmutable tras el arranque.
         let r = unsafe { tahoe_root };
         let mut rs = linux_stat_zero();
-        st.root_dev = if !r.is_null() && sys_stat(r, &mut rs) == 0 {
-            rs.st_dev
+        if !r.is_null() && sys_stat(r, &mut rs) == 0 {
+            st.root_dev = rs.st_dev;
+            st.root_mnt_id = mnt_id_of(AT_FDCWD, r, 0);
         } else {
-            u64::MAX
-        };
+            st.root_dev = u64::MAX;
+            st.root_mnt_id = 0;
+        }
     }
-    st.root_dev
+    (st.root_dev, st.root_mnt_id)
+}
+
+fn root_dev() -> u64 {
+    root_dev_y_mnt().0
 }
 
 fn sysvol_mnt(i: usize) -> u64 {
@@ -776,29 +1131,40 @@ pub unsafe extern "C" fn tahoe_metal_guest(host: *const c_char, out: *mut c_char
 }
 
 fn vol_fix(s: &mut LinuxStat, dfd: c_int, p: *const c_char, fl: c_int) {
-    if s.st_dev != root_dev() || root_bytes().is_empty() {
+    if root_bytes().is_empty() || s.st_dev == LINUX_VOL_MARK {
         return;
     }
-    let mut m = 0u64;
-    for (k, sv) in SYS_VOLUMES.iter().enumerate() {
-        let id = sysvol_mnt(k);
-        if id == 0 {
-            continue;
-        }
-        if m == 0 {
-            m = mnt_id_of(dfd, p, fl);
-            if m == 0 {
+    let (rdev, rmnt) = root_dev_y_mnt();
+    // En overlayfs (p. ej. Colab/Docker), los archivos regulares dentro de TAHOE_ROOT pueden tener
+    // un `st_dev` distinto al directorio raíz, pero comparten `stx_mnt_id`.
+    let m = mnt_id_of(dfd, p, fl);
+    if m != 0 {
+        for (k, sv) in SYS_VOLUMES.iter().enumerate() {
+            let id = sysvol_mnt(k);
+            if id != 0 && m == id {
+                s.st_dev = sv.mark;
                 return;
             }
         }
-        if m == id {
-            s.st_dev = sv.mark;
+        if rmnt != 0 && m == rmnt {
+            s.st_dev = rdev;
             return;
         }
     }
 }
 
+fn vol_fix_host(s: &mut LinuxStat, hp: &[u8]) -> bool {
+    if host_es_raiz_linux(hp) {
+        s.st_dev = LINUX_VOL_MARK;
+        return true;
+    }
+    false
+}
+
 fn guest_dev(d: u64) -> u32 {
+    if d == LINUX_VOL_MARK {
+        return darwin_dev_calc(EMU_DISK_MAJOR, LINUX_DISK_MINOR);
+    }
     for sv in &SYS_VOLUMES {
         if d == sv.mark {
             return darwin_dev_calc(EMU_DISK_MAJOR, sv.minor);
@@ -813,6 +1179,14 @@ fn guest_dev(d: u64) -> u32 {
 fn resolve_bytes<'a>(guest: &'a [u8], buf: &'a mut [u8]) -> &'a [u8] {
     let skip = resolve_skip(guest);
     let g = &guest[skip..];
+    if let Some(n) = tahoe_linux_path(g, buf) {
+        return &buf[..n];
+    }
+    if g.first() != Some(&b'/') {
+        if let Some(n) = resolver_rel_volumes_linux(AT_FDCWD, g, buf) {
+            return &buf[..n];
+        }
+    }
     let dir = metal_dir_cached();
     if !dir.is_null() {
         // SAFETY: `dir` es una cadena C válida del entorno.
@@ -1191,10 +1565,24 @@ fn recolectar_montajes_extra(dm: &mut [DMount; 16]) -> usize {
         dm[nd].iosize = gm.iosize;
         nd += 1;
     }
+    if nd < 16 && !rb.is_empty() && linux_root_mode() != LinuxRootMode::Off {
+        escribir_cstr(&mut dm[nd].host, &[b"/"]);
+        dm[nd].on_len = escribir_cstr(&mut dm[nd].on, &[LINUX_MOUNT_GUEST]);
+        dm[nd].from = b"/dev/disk2s1";
+        dm[nd].fstype = b"virtiofs";
+        dm[nd].ftype = 0x1e;
+        dm[nd].flags = linux_mount_flags();
+        dm[nd].iosize = 1_048_576;
+        nd += 1;
+    }
     nd
 }
 
 fn resolver_gmount_de_dev(s: &LinuxStatfs, dev: u64, on_buf: &mut [u8; 1024]) -> (usize, &'static [u8], &'static [u8], u32, u32, u32) {
+    if dev == LINUX_VOL_MARK {
+        let l = escribir_cstr(on_buf, &[LINUX_MOUNT_GUEST]);
+        return (l, b"/dev/disk2s1", b"virtiofs", 0x1e, linux_mount_flags(), 1_048_576);
+    }
     if s.f_type == LINUX_TMPFS_MAGIC {
         let mut dm: [DMount; 16] = core::array::from_fn(|_| dmount_vacio());
         let n = tmpfs_mounts(&mut dm);
@@ -1349,11 +1737,16 @@ unsafe extern "C" fn bsd_access(c: *mut Ctx) -> c_long {
         Ok(n) => n,
         Err(e) => return e,
     };
-    if emu_disk_node(&p[..n]).is_some() {
+    if emu_disk_activo(&p[..n]).is_some() {
         return if (a1 as c_int & 1) != 0 { -D_EACCES } else { 0 };
     }
     let mut b = [0u8; 4200];
     let hp = resolve_bytes(&p[..n], &mut b);
+    if (a1 as c_int & 2) != 0 && linux_guest_es_ro()
+        && (host_es_raiz_linux(hp) || (p.first() != Some(&b'/') && dfd_en_raiz_linux(AT_FDCWD)))
+    {
+        return -D_EROFS;
+    }
     // SAFETY: `hp` termina en NUL dentro de `b`.
     let r = unsafe { access(hp.as_ptr().cast(), (a1 as c_int) & 7) };
     if r < 0 { err_darwin() } else { 0 }
@@ -1427,7 +1820,7 @@ unsafe extern "C" fn bsd_faccessat(c: *mut Ctx) -> c_long {
         Ok(n) => n,
         Err(e) => return e,
     };
-    if emu_disk_node(&p[..n]).is_some() {
+    if emu_disk_activo(&p[..n]).is_some() {
         return if (a[2] as c_int & 1) != 0 { -D_EACCES } else { 0 };
     }
     let dir = a[0] as c_int;
@@ -1435,9 +1828,31 @@ unsafe extern "C" fn bsd_faccessat(c: *mut Ctx) -> c_long {
     let lf = acceso_a_linux(a[3] as u32);
     let mut b = [0u8; 4200];
     let (hd, hp_ptr): (c_int, *const c_char) = if p.first() == Some(&b'/') || dir == -2 {
-        let hp = resolve_bytes(&p[..n], &mut b);
+        let hp = if p.first() != Some(&b'/') {
+            if let Some(rn) = resolver_rel_volumes_linux(AT_FDCWD, &p[..n], &mut b) {
+                &b[..rn]
+            } else {
+                resolve_bytes(&p[..n], &mut b)
+            }
+        } else {
+            resolve_bytes(&p[..n], &mut b)
+        };
+        if (mode & 2) != 0 && linux_guest_es_ro()
+            && (host_es_raiz_linux(hp) || (p.first() != Some(&b'/') && dfd_en_raiz_linux(AT_FDCWD)))
+        {
+            return -D_EROFS;
+        }
         (AT_FDCWD, hp.as_ptr().cast())
+    } else if let Some(rn) = resolver_rel_volumes_linux(dir, &p[..n], &mut b) {
+        if (mode & 2) != 0 && linux_guest_es_ro() {
+            return -D_EROFS;
+        }
+        let _ = rn;
+        (AT_FDCWD, b.as_ptr().cast())
     } else {
+        if (mode & 2) != 0 && linux_guest_es_ro() && dfd_en_raiz_linux(dir) {
+            return -D_EROFS;
+        }
         (dir, p.as_ptr().cast())
     };
     // SAFETY: `hp_ptr` termina en NUL.
@@ -1548,7 +1963,7 @@ fn do_stat(c: *mut Ctx, mut follow: bool) -> c_long {
         Ok(n) => n,
         Err(e) => return e,
     };
-    if let Some((dm, raw)) = emu_disk_node(&p[..n]) {
+    if let Some((dm, raw)) = emu_disk_activo(&p[..n]) {
         let s = emu_disk_stat(dm, raw);
         put_stat(a1, &s, 0);
         return 0;
@@ -1571,7 +1986,12 @@ fn do_stat(c: *mut Ctx, mut follow: bool) -> c_long {
         }
         return err_darwin();
     }
-    vol_fix(&mut s, AT_FDCWD, hp.as_ptr().cast(), if follow { 0 } else { AT_SYMLINK_NOFOLLOW });
+    if !vol_fix_host(&mut s, hp) {
+        vol_fix(&mut s, AT_FDCWD, hp.as_ptr().cast(), if follow { 0 } else { AT_SYMLINK_NOFOLLOW });
+        if p.first() != Some(&b'/') && dfd_en_raiz_linux(AT_FDCWD) {
+            s.st_dev = LINUX_VOL_MARK;
+        }
+    }
     if p.first() == Some(&b'/') {
         fid_note(s.st_ino, &p[..n]);
     }
@@ -1624,6 +2044,9 @@ unsafe extern "C" fn bsd_fstat64(c: *mut Ctx) -> c_long {
         return err_darwin();
     }
     vol_fix(&mut s, fd, c"".as_ptr(), AT_EMPTY_PATH);
+    if s.st_dev == root_dev() && dfd_en_raiz_linux(fd) {
+        s.st_dev = LINUX_VOL_MARK;
+    }
     put_stat(out, &s, tahoe_flags_fd(fd));
     0
 }
@@ -1725,6 +2148,9 @@ fn xset(c: *mut Ctx, byfd: bool) -> c_long {
         0
     };
     let r = if byfd {
+        if linux_guest_es_ro() && dfd_en_raiz_linux(a[0] as c_int) {
+            return -D_EROFS;
+        }
         // SAFETY: `nm` termina en NUL y `v` contiene `sz` bytes válidos.
         unsafe { fsetxattr(a[0] as c_int, nm.as_ptr().cast(), v.ptr.cast(), sz, fl) }
     } else {
@@ -1735,6 +2161,11 @@ fn xset(c: *mut Ctx, byfd: bool) -> c_long {
         };
         let mut b = [0u8; 4200];
         let hp = resolve_bytes(&p[..n], &mut b);
+        if linux_guest_es_ro()
+            && (host_es_raiz_linux(hp) || (p.first() != Some(&b'/') && dfd_en_raiz_linux(AT_FDCWD)))
+        {
+            return -D_EROFS;
+        }
         // SAFETY: `hp` y `nm` terminan en NUL y `v` tiene `sz` bytes.
         if (a[5] & 1) != 0 {
             unsafe { lsetxattr(hp.as_ptr().cast(), nm.as_ptr().cast(), v.ptr.cast(), sz, fl) }
@@ -1753,6 +2184,9 @@ fn xremove(c: *mut Ctx, byfd: bool) -> c_long {
         return e;
     }
     let r = if byfd {
+        if linux_guest_es_ro() && dfd_en_raiz_linux(a[0] as c_int) {
+            return -D_EROFS;
+        }
         // SAFETY: `nm` termina en NUL.
         unsafe { fremovexattr(a[0] as c_int, nm.as_ptr().cast()) }
     } else {
@@ -1763,6 +2197,11 @@ fn xremove(c: *mut Ctx, byfd: bool) -> c_long {
         };
         let mut b = [0u8; 4200];
         let hp = resolve_bytes(&p[..n], &mut b);
+        if linux_guest_es_ro()
+            && (host_es_raiz_linux(hp) || (p.first() != Some(&b'/') && dfd_en_raiz_linux(AT_FDCWD)))
+        {
+            return -D_EROFS;
+        }
         // SAFETY: `hp` y `nm` terminan en NUL.
         if (a[2] & 1) != 0 {
             unsafe { lremovexattr(hp.as_ptr().cast(), nm.as_ptr().cast()) }
@@ -1884,7 +2323,7 @@ unsafe extern "C" fn bsd_fstatat64(c: *mut Ctx) -> c_long {
     }
     // Discos emulados (ruta absoluta o relativa dentro de `/dev`).
     let dm = if p.first() == Some(&b'/') {
-        emu_disk_node(&p[..n])
+        emu_disk_activo(&p[..n])
     } else if n > 0 && !p[..n].contains(&b'/') {
         let mut full = [0u8; 4200];
         let in_dev = if dfd == AT_FDCWD {
@@ -1898,7 +2337,7 @@ unsafe extern "C" fn bsd_fstatat64(c: *mut Ctx) -> c_long {
         };
         if in_dev {
             let flen = escribir_cstr(&mut full, &[b"/dev/", &p[..n]]);
-            emu_disk_node(&full[..flen])
+            emu_disk_activo(&full[..flen])
         } else {
             None
         }
@@ -1911,14 +2350,22 @@ unsafe extern "C" fn bsd_fstatat64(c: *mut Ctx) -> c_long {
         return 0;
     }
 
-    let path_ptr: *const c_char = if dfd == AT_FDCWD || p.first() == Some(&b'/') {
-        let hp = resolve_bytes(&p[..n], &mut b);
-        hp.as_ptr().cast()
-    } else {
-        p.as_ptr().cast()
-    };
+    let (eff_dfd, path_ptr, resolved_hp): (c_int, *const c_char, Option<&[u8]>) =
+        if p.first() != Some(&b'/') {
+            if let Some(rn) = resolver_rel_volumes_linux(dfd, &p[..n], &mut b) {
+                (AT_FDCWD, b.as_ptr().cast(), Some(&b[..rn]))
+            } else if dfd == AT_FDCWD {
+                let hp = resolve_bytes(&p[..n], &mut b);
+                (AT_FDCWD, hp.as_ptr().cast(), Some(hp))
+            } else {
+                (dfd, p.as_ptr().cast(), None)
+            }
+        } else {
+            let hp = resolve_bytes(&p[..n], &mut b);
+            (AT_FDCWD, hp.as_ptr().cast(), Some(hp))
+        };
     let mut s = linux_stat_zero();
-    if sys_fstatat(dfd, path_ptr, &mut s, flags) != 0 {
+    if sys_fstatat(eff_dfd, path_ptr, &mut s, flags) != 0 {
         // SAFETY: `trace_all` es de solo lectura tras el arranque; `p` y `strerror` terminan en NUL.
         if unsafe { trace_all != 0 } {
             unsafe {
@@ -1932,15 +2379,20 @@ unsafe extern "C" fn bsd_fstatat64(c: *mut Ctx) -> c_long {
         }
         return err_darwin();
     }
-    vol_fix(&mut s, dfd, path_ptr, flags);
-    let fl = if dfd == AT_FDCWD || p.first() == Some(&b'/') {
+    if !resolved_hp.is_some_and(|hp| vol_fix_host(&mut s, hp)) {
+        vol_fix(&mut s, eff_dfd, path_ptr, flags);
+        if p.first() != Some(&b'/') && dfd_en_raiz_linux(eff_dfd) {
+            s.st_dev = LINUX_VOL_MARK;
+        }
+    }
+    let fl = if eff_dfd == AT_FDCWD || p.first() == Some(&b'/') {
         // SAFETY: `path_ptr` termina en NUL.
         unsafe { tahoe_flags_path(path_ptr) }
     } else if n == 0 {
-        tahoe_flags_fd(dfd)
+        tahoe_flags_fd(eff_dfd)
     } else {
         // SAFETY: `path_ptr` termina en NUL.
-        let tf = unsafe { openat(dfd, path_ptr, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC) };
+        let tf = unsafe { openat(eff_dfd, path_ptr, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC) };
         if tf >= 0 {
             let v = tahoe_flags_fd(tf);
             // SAFETY: cierra el descriptor temporal.
@@ -2017,17 +2469,8 @@ unsafe extern "C" fn bsd_fcntl(c: *mut Ctx) -> c_long {
             }
             path[n as usize] = 0;
             let pb = &path[..n as usize];
-            let rb = root_bytes();
-            let p = if !rb.is_empty() && pb.starts_with(rb) && (pb.len() == rb.len() || pb[rb.len()] == b'/') {
-                if pb.len() == rb.len() { b"/" } else { &pb[rb.len()..] }
-            } else {
-                pb
-            };
             let mut gp = [0u8; 4400];
-            // SAFETY: `path` termina en NUL y `gp` tiene 4.400 bytes escribibles.
-            if unsafe { tahoe_metal_guest(path.as_ptr().cast(), gp.as_mut_ptr().cast(), gp.len()) } == 0 {
-                escribir_cstr(&mut gp, &[p]);
-            }
+            host_a_guest(pb, &mut gp);
             if cmd != 102 {
                 fl_canon_in_place(&mut gp);
             }
@@ -2219,7 +2662,12 @@ unsafe extern "C" fn bsd_statfs64(c: *mut Ctx) -> c_long {
     if sys_statfs(hp.as_ptr().cast(), &mut s) != 0 || sys_stat(hp.as_ptr().cast(), &mut st) != 0 {
         return err_darwin();
     }
-    vol_fix(&mut st, AT_FDCWD, hp.as_ptr().cast(), 0);
+    if !vol_fix_host(&mut st, hp) {
+        vol_fix(&mut st, AT_FDCWD, hp.as_ptr().cast(), 0);
+        if p.first() != Some(&b'/') && dfd_en_raiz_linux(AT_FDCWD) {
+            st.st_dev = LINUX_VOL_MARK;
+        }
+    }
     let mut on_buf = [0u8; 1024];
     let (on_len, from, fstype, ftype, flags, iosize) = resolver_gmount_de_dev(&s, st.st_dev, &mut on_buf);
     put_statfs(a1, &s, &on_buf[..on_len], from, fstype, ftype, flags, iosize);
@@ -2236,7 +2684,11 @@ unsafe extern "C" fn bsd_fstatfs64(c: *mut Ctx) -> c_long {
     if sys_fstatfs(fd, &mut s) != 0 || sys_fstat(fd, &mut st) != 0 {
         return err_darwin();
     }
-    vol_fix(&mut st, fd, c"".as_ptr(), AT_EMPTY_PATH);
+    if dfd_en_raiz_linux(fd) {
+        st.st_dev = LINUX_VOL_MARK;
+    } else {
+        vol_fix(&mut st, fd, c"".as_ptr(), AT_EMPTY_PATH);
+    }
     let mut on_buf = [0u8; 1024];
     let (on_len, from, fstype, ftype, flags, iosize) = resolver_gmount_de_dev(&s, st.st_dev, &mut on_buf);
     put_statfs(a1, &s, &on_buf[..on_len], from, fstype, ftype, flags, iosize);
@@ -2388,6 +2840,9 @@ fn es_punto_montaje_guest(fullpath: &[u8]) -> bool {
             return true;
         }
     }
+    if linux_root_mode() != LinuxRootMode::Off && fullpath == LINUX_MOUNT_GUEST {
+        return true;
+    }
     if fullpath.starts_with(b"/System/Volumes/") {
         let mut dm: [DMount; 16] = core::array::from_fn(|_| dmount_vacio());
         let nd = tmpfs_mounts(&mut dm);
@@ -2444,28 +2899,19 @@ fn getattrlist_sobre_ruta(p: &[u8], al_addr: u64, dst: u64, dst_size: u64, opts:
         if r != 0 {
             return err_darwin();
         }
-        vol_fix(&mut st, AT_FDCWD, rpth.as_ptr().cast(), if nofollow { AT_SYMLINK_NOFOLLOW } else { 0 });
+        if !vol_fix_host(&mut st, rpth) {
+            vol_fix(&mut st, AT_FDCWD, rpth.as_ptr().cast(), if nofollow { AT_SYMLINK_NOFOLLOW } else { 0 });
+        }
 
         let mut real = [0u8; 4096];
         // SAFETY: `rpth` termina en NUL y `real` tiene `PATH_MAX` (4.096) bytes.
         let rp_raw = if !unsafe { realpath(rpth.as_ptr().cast(), real.as_mut_ptr().cast()) }.is_null() {
             cstr_bytes(&real)
         } else {
-            p
+            rpth
         };
-        let rb = root_bytes();
-        let rp_stripped = if !rb.is_empty() && rp_raw.starts_with(rb) && (rp_raw.len() == rb.len() || rp_raw[rb.len()] == b'/') {
-            &rp_raw[rb.len()..]
-        } else {
-            rp_raw
-        };
-        let mut rp_c = [0u8; 4096];
-        escribir_cstr(&mut rp_c, &[rp_stripped]);
         let mut gp2 = [0u8; 4096];
-        // SAFETY: `rp_c` termina en NUL y `gp2` es escribible.
-        if unsafe { tahoe_metal_guest(rp_c.as_ptr().cast(), gp2.as_mut_ptr().cast(), gp2.len()) } == 0 {
-            escribir_cstr(&mut gp2, &[if rp_stripped.is_empty() { b"/" } else { rp_stripped }]);
-        }
+        host_a_guest(rp_raw, &mut gp2);
         let mut nofirm = [0u8; 4096];
         let nf_len = escribir_cstr(&mut nofirm, &[cstr_bytes(&gp2)]);
         fl_canon_in_place(&mut gp2);
@@ -2535,7 +2981,9 @@ fn getattrlist_sobre_ruta(p: &[u8], al_addr: u64, dst: u64, dst_size: u64, opts:
     if sys_stat(rpth.as_ptr().cast(), &mut s) != 0 {
         return err_darwin();
     }
-    vol_fix(&mut s, AT_FDCWD, rpth.as_ptr().cast(), 0);
+    if !vol_fix_host(&mut s, rpth) {
+        vol_fix(&mut s, AT_FDCWD, rpth.as_ptr().cast(), 0);
+    }
     let mut sf = linux_statfs_zero();
     if sys_statfs(rpth.as_ptr().cast(), &mut sf) != 0 {
         sf = linux_statfs_zero();
@@ -2545,11 +2993,15 @@ fn getattrlist_sobre_ruta(p: &[u8], al_addr: u64, dst: u64, dst_size: u64, opts:
     let on_b = &on_buf[..on_len];
     let vk = SYS_VOLUMES.iter().position(|sv| s.st_dev == sv.mark);
     let full = sysvol_mnt(0) != 0 && sysvol_mnt(1) != 0;
-    let vname: &[u8] = match vk {
-        Some(0) => b"Macintosh HD - Data",
-        Some(1) => b"Preboot",
-        _ if on_b == b"/" => if full { b"Macintosh HD" } else { b"macOS Base System" },
-        _ => fstype,
+    let vname: &[u8] = if s.st_dev == LINUX_VOL_MARK {
+        b"Linux"
+    } else {
+        match vk {
+            Some(0) => b"Macintosh HD - Data",
+            Some(1) => b"Preboot",
+            _ if on_b == b"/" => if full { b"Macintosh HD" } else { b"macOS Base System" },
+            _ => fstype,
+        }
     };
 
     let mut par_ino = 1u64;
@@ -2569,20 +3021,9 @@ fn getattrlist_sobre_ruta(p: &[u8], al_addr: u64, dst: u64, dst_size: u64, opts:
         let rp_raw = if !unsafe { realpath(rpth.as_ptr().cast(), real.as_mut_ptr().cast()) }.is_null() {
             cstr_bytes(&real)
         } else {
-            p
+            rpth
         };
-        let rb = root_bytes();
-        let rp_s = if !rb.is_empty() && rp_raw.starts_with(rb) && (rp_raw.len() == rb.len() || rp_raw[rb.len()] == b'/') {
-            &rp_raw[rb.len()..]
-        } else {
-            rp_raw
-        };
-        let mut rp_c = [0u8; 4096];
-        escribir_cstr(&mut rp_c, &[rp_s]);
-        // SAFETY: `rp_c` termina en NUL y `gpath` es escribible.
-        if unsafe { tahoe_metal_guest(rp_c.as_ptr().cast(), gpath.as_mut_ptr().cast(), gpath.len()) } == 0 {
-            escribir_cstr(&mut gpath, &[if rp_s.is_empty() { b"/" } else { rp_s }]);
-        }
+        host_a_guest(rp_raw, &mut gpath);
         fl_canon_in_place(&mut gpath);
         gplen = cstr_bytes(&gpath).len();
     }
@@ -2594,6 +3035,8 @@ fn getattrlist_sobre_ruta(p: &[u8], al_addr: u64, dst: u64, dst_size: u64, opts:
         mode: s.st_mode,
         ino: s.st_ino,
         par_ino,
+        uid_guest: guest_uid(s.st_uid),
+        gid_guest: guest_gid(s.st_gid),
         flags_obj: fl_obj,
         fullpath: &gpath[..gplen],
         bsize: sf.f_bsize as u64,
@@ -2607,7 +3050,11 @@ fn getattrlist_sobre_ruta(p: &[u8], al_addr: u64, dst: u64, dst_size: u64, opts:
         mnt_type: fstype,
         mnt_flags: mflags,
         vol_name: vname,
-        vol_uuid_last_byte: vk.map_or(1, |k| (2 + k) as u8),
+        vol_uuid_last_byte: if s.st_dev == LINUX_VOL_MARK {
+            0x21
+        } else {
+            vk.map_or(1, |k| (2 + k) as u8)
+        },
     };
     let mut out = [0u8; 1024];
     let Some(n) = pack_volumen(&mut out, common, vol, &vmeta) else {
@@ -2649,17 +3096,8 @@ unsafe extern "C" fn bsd_fgetattrlist(c: *mut Ctx) -> c_long {
     if pb.first() != Some(&b'/') {
         return -D_EINVAL;
     }
-    let rb = root_bytes();
-    let p = if !rb.is_empty() && pb.starts_with(rb) && (pb.len() == rb.len() || pb[rb.len()] == b'/') {
-        if pb.len() == rb.len() { b"/" } else { &pb[rb.len()..] }
-    } else {
-        pb
-    };
     let mut gp = [0u8; 4400];
-    // SAFETY: `path` termina en NUL y `gp` es escribible.
-    if unsafe { tahoe_metal_guest(path.as_ptr().cast(), gp.as_mut_ptr().cast(), gp.len()) } == 0 {
-        escribir_cstr(&mut gp, &[p]);
-    }
+    host_a_guest(pb, &mut gp);
     getattrlist_sobre_ruta(cstr_bytes(&gp), a[1], a[2], a[3], a[4])
 }
 
@@ -2710,6 +3148,8 @@ unsafe extern "C" fn bsd_getattrlistbulk(c: *mut Ctx) -> c_long {
     // SAFETY: `geteuid` no recibe punteros.
     let euid_h = unsafe { geteuid() };
 
+    let is_volumes = (0..4096).contains(&fd) && dfd_es_volumes(fd);
+    let mut saw_linux = false;
     loop {
         // SAFETY: `lseek(SEEK_CUR)` y `SYS_getdents64` sobre `fd` y `lin` válido.
         let start = unsafe { lseek(fd, 0, 1) };
@@ -2717,7 +3157,44 @@ unsafe extern "C" fn bsd_getattrlistbulk(c: *mut Ctx) -> c_long {
         if n < 0 {
             return err_darwin();
         }
+        if is_volumes && n > 0 && start == 0 {
+            VOL_SYNTH[fd as usize].store(false, Ordering::Relaxed);
+        }
         if n == 0 {
+            if is_volumes && !saw_linux && !VOL_SYNTH[fd as usize].swap(true, Ordering::Relaxed) {
+                let mut s = linux_stat_zero();
+                if sys_stat(c"/".as_ptr(), &mut s) == 0 {
+                    s.st_dev = LINUX_VOL_MARK;
+                    let meta = AttrObjetoMeta {
+                        guest_dev: guest_dev(s.st_dev),
+                        mode: s.st_mode,
+                        ino: s.st_ino,
+                        nlink: s.st_nlink,
+                        uid_guest: guest_uid(s.st_uid),
+                        gid_guest: guest_gid(s.st_gid),
+                        uid_raw: s.st_uid,
+                        euid_host: euid_h,
+                        size: s.st_size,
+                        blocks: s.st_blocks,
+                        blksize: s.st_blksize,
+                        rdev: s.st_rdev,
+                        atime: (s.st_atim.tv_sec, s.st_atim.tv_nsec),
+                        mtime: (s.st_mtim.tv_sec, s.st_mtim.tv_nsec),
+                        ctime: (s.st_ctim.tv_sec, s.st_ctim.tv_nsec),
+                        name: b"Linux",
+                        fullpath: b"",
+                        nofirm_path: b"",
+                        is_mountpoint: true,
+                    };
+                    let mut ebuf = [0u8; 2048];
+                    let en = pack_entry(&mut ebuf, common, dir, file, cmnext, &meta, true);
+                    if used + en <= gsize {
+                        out.as_mut_slice()[used..used + en].copy_from_slice(&ebuf[..en]);
+                        used += en;
+                        count += 1;
+                    }
+                }
+            }
             break;
         }
         let mut full = false;
@@ -2739,6 +3216,10 @@ unsafe extern "C" fn bsd_getattrlistbulk(c: *mut Ctx) -> c_long {
                 prev = off;
                 pos += reclen;
                 continue;
+            }
+            if is_volumes && name.eq_ignore_ascii_case(b"Linux") {
+                saw_linux = true;
+                VOL_SYNTH[fd as usize].store(true, Ordering::Relaxed);
             }
             let mut name_c = [0u8; 256];
             escribir_cstr(&mut name_c, &[name]);
@@ -2837,6 +3318,7 @@ unsafe extern "C" fn bsd_fchdir(c: *mut Ctx) -> c_long {
 }
 
 static DEV_SYNTH: [AtomicBool; 4096] = [const { AtomicBool::new(false) }; 4096];
+static VOL_SYNTH: [AtomicBool; 4096] = [const { AtomicBool::new(false) }; 4096];
 
 /// # Safety
 /// `c` es un puntero válido a `struct ctx`.
@@ -2862,13 +3344,57 @@ unsafe extern "C" fn bsd_getdirentries64(c: *mut Ctx) -> c_long {
 
     let mut ds = linux_stat_zero();
     let mut dd = linux_stat_zero();
-    let is_dev = (0..4096).contains(&fd)
-        && sys_fstat(fd, &mut ds) == 0
+    let have_ds = (0..4096).contains(&fd) && sys_fstat(fd, &mut ds) == 0;
+    let is_dev = have_ds
         && sys_stat(c"/dev".as_ptr(), &mut dd) == 0
         && ds.st_ino == dd.st_ino
         && ds.st_dev == dd.st_dev;
+    let is_volumes = have_ds
+        && !is_dev
+        && linux_root_mode() != LinuxRootMode::Off
+        && volumes_dir_id().is_some_and(|(vd, vi)| ds.st_dev == vd && ds.st_ino == vi);
     if is_dev && n > 0 && start == 0 {
         DEV_SYNTH[fd as usize].store(false, Ordering::Relaxed);
+    }
+    if is_volumes && n > 0 && start == 0 {
+        VOL_SYNTH[fd as usize].store(false, Ordering::Relaxed);
+    }
+    if is_volumes && n > 0 {
+        // Si ya existe un directorio real `Linux` dentro de `/Volumes`, no lo duplicamos.
+        let lin = lin_buf.as_slice();
+        let mut p = 0usize;
+        let tot = n as usize;
+        while p + 19 <= tot {
+            let rl = u16::from_ne_bytes([lin[p + 16], lin[p + 17]]) as usize;
+            if rl < 19 || p + rl > tot {
+                break;
+            }
+            if cstr_bytes(&lin[p + 19..p + rl]).eq_ignore_ascii_case(b"Linux") {
+                VOL_SYNTH[fd as usize].store(true, Ordering::Relaxed);
+                break;
+            }
+            p += rl;
+        }
+    }
+    if is_volumes && n == 0 && !VOL_SYNTH[fd as usize].swap(true, Ordering::Relaxed) {
+        let lin = lin_buf.as_mut_slice();
+        let mut rstat = linux_stat_zero();
+        let ino = if sys_stat(c"/".as_ptr(), &mut rstat) == 0 {
+            rstat.st_ino
+        } else {
+            0x7ffd_0001
+        };
+        let nm = b"Linux";
+        let rl = (19 + nm.len() + 1 + 7) & !7;
+        if rl <= lin.len() {
+            lin[..rl].fill(0);
+            lin[0..8].copy_from_slice(&ino.to_ne_bytes());
+            lin[8..16].copy_from_slice(&(0x7ffd_0001i64).to_ne_bytes());
+            lin[16..18].copy_from_slice(&(rl as u16).to_ne_bytes());
+            lin[18] = DT_DIR;
+            lin[19..19 + nm.len()].copy_from_slice(nm);
+            n = rl as c_long;
+        }
     }
     if is_dev && n == 0 && !DEV_SYNTH[fd as usize].swap(true, Ordering::Relaxed) {
         let mut k = 0usize;
@@ -2928,8 +3454,9 @@ unsafe extern "C" fn bsd_getdirentries64(c: *mut Ctx) -> c_long {
             // SAFETY: cierra `/dev/pts`.
             unsafe { close(pfd) };
         }
-        // Discos emulados (`disk0`, `rdisk0`, ...).
-        for i in 0..(EMU_DISKS.len() * 2) {
+        // Discos emulados (`disk0`, `rdisk0`, ...; `disk2`/`disk2s1` solo si el puente Linux está activo).
+        let ndisks = if linux_root_mode() != LinuxRootMode::Off { EMU_DISKS.len() } else { 6 };
+        for i in 0..(ndisks * 2) {
             if k + 64 >= lin.len() {
                 break;
             }
@@ -3051,12 +3578,26 @@ unsafe extern "C" fn bsd_openat(c: *mut Ctx) -> c_long {
     let dfd = dirfd_a_linux(a[0] as i32);
     // SAFETY: `darwin_open_flags` es pura sobre enteros.
     let flags = unsafe { darwin_open_flags(a[2] as c_int) };
+    let es_escritura = es_open_escritura(flags);
     let mut fd: c_long = -1;
     let rb = root_bytes();
     let mut full = [0u8; 4200];
     let mut p_c = [0u8; 4096];
     escribir_cstr(&mut p_c, &[p]);
-    if !rb.is_empty() && p.first() == Some(&b'/') && !es_host_passthrough(p) {
+    let mut handled = false;
+    if tahoe_linux_path(p, &mut full).is_some()
+        || (p.first() != Some(&b'/') && resolver_rel_volumes_linux(dfd, p, &mut full).is_some())
+    {
+        if es_escritura && linux_guest_es_ro() {
+            return -D_EROFS;
+        }
+        // SAFETY: `full` termina en NUL.
+        let raw_fd = unsafe { syscall(SYS_OPENAT, AT_FDCWD as c_long, full.as_ptr().cast::<c_char>(), flags as c_long, a[3] as c_int as c_long) };
+        fd = unsafe { open_symlink(AT_FDCWD, full.as_ptr().cast(), a[2] as c_int, flags, raw_fd) };
+        handled = true;
+    } else if p.first() != Some(&b'/') && es_escritura && linux_guest_es_ro() && dfd_en_raiz_linux(dfd) {
+        return -D_EROFS;
+    } else if !rb.is_empty() && p.first() == Some(&b'/') && !es_host_passthrough(p) {
         // SAFETY: `p_c` termina en NUL y `full` es escribible.
         if unsafe { tahoe_metal_path(p_c.as_ptr().cast(), full.as_mut_ptr().cast(), full.len()) } == 0 {
             escribir_cstr(&mut full, &[rb, p]);
@@ -3064,8 +3605,9 @@ unsafe extern "C" fn bsd_openat(c: *mut Ctx) -> c_long {
         // SAFETY: `full` termina en NUL; `open_symlink` gestiona `O_SYMLINK` si hay `ELOOP`.
         let raw_fd = unsafe { syscall(SYS_OPENAT, dfd as c_long, full.as_ptr().cast::<c_char>(), flags as c_long, a[3] as c_int as c_long) };
         fd = unsafe { open_symlink(dfd, full.as_ptr().cast(), a[2] as c_int, flags, raw_fd) };
+        handled = true;
     }
-    if fd < 0 && (rb.is_empty() || p.first() != Some(&b'/') || es_host_passthrough(p)) {
+    if !handled && fd < 0 && (rb.is_empty() || p.first() != Some(&b'/') || es_host_passthrough(p)) {
         let mut al = [0u8; 64];
         // SAFETY: `p_c` termina en NUL y `al` es escribible.
         let q = unsafe { tahoe_dev_alias(p_c.as_ptr().cast(), al.as_mut_ptr().cast(), al.len()) };
@@ -3074,7 +3616,7 @@ unsafe extern "C" fn bsd_openat(c: *mut Ctx) -> c_long {
         fd = unsafe { open_symlink(dfd, q, a[2] as c_int, flags, raw_fd) };
     }
     // SAFETY: `trace_all` de solo lectura; `p_c` y `strerror` terminan en NUL.
-    if unsafe { trace_all != 0 } || fd < 0 {
+    if unsafe { trace_all != 0 } {
         unsafe {
             logf_(
                 c"    openat(%d, \"%s\") -> %ld%s%s\n".as_ptr(),

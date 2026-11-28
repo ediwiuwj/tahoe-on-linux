@@ -35,7 +35,7 @@ use crate::runtime::{
 use crate::runtime::NOCANCEL_ALIASES;
 use crate::runtime_ffi::{
     Ctx, EmuFn, D_EBADF, D_EFAULT, D_EINTR, D_EINVAL, D_ENOENT, D_ENOSYS, D_ENOTSUP, D_EPERM,
-    D_ERANGE, D_ESRCH, FD_INTERNAL_BASE, FD_INTERNAL_LIMIT,
+    D_ERANGE, D_EROFS, D_ESRCH, FD_INTERNAL_BASE, FD_INTERNAL_LIMIT,
 };
 
 mod sysnames {
@@ -2137,9 +2137,25 @@ unsafe extern "C" fn bsd_open(c: *mut Ctx) -> c_long {
         let dflags = (*c).a[1] as c_int;
         let mode = (*c).a[2] as c_int;
         let flags = darwin_open_flags(dflags);
+        let p_bytes = cstr_bytes(path.as_ptr());
+        let mut full_u8 = [0u8; 4200];
+        let es_escritura = crate::fs_ffi::es_open_escritura(flags);
         let mut fd: c_long = -1;
         let mut stop = false;
-        if !tahoe_root.is_null()
+        if crate::fs_ffi::tahoe_linux_path(p_bytes, &mut full_u8).is_some() {
+            if es_escritura && crate::fs_ffi::linux_guest_es_ro() {
+                return -D_EROFS;
+            }
+            let raw = syscall(SYS_OPEN, full_u8.as_ptr().cast::<c_char>(), flags, mode);
+            fd = open_symlink(AT_FDCWD, full_u8.as_ptr().cast::<c_char>(), dflags, flags, raw);
+            stop = true;
+        } else if path[0] != b'/' as c_char
+            && es_escritura
+            && crate::fs_ffi::linux_guest_es_ro()
+            && crate::fs_ffi::dfd_en_raiz_linux(AT_FDCWD)
+        {
+            return -D_EROFS;
+        } else if !tahoe_root.is_null()
             && path[0] == b'/' as c_char
             && tahoe_host_passthrough(path.as_ptr()) == 0
         {
@@ -2163,7 +2179,7 @@ unsafe extern "C" fn bsd_open(c: *mut Ctx) -> c_long {
             let target = tahoe_dev_alias(path.as_ptr(), al.as_mut_ptr(), al.len());
             fd = syscall(SYS_OPEN, target, flags, mode);
         }
-        if trace_all != 0 || fd < 0 {
+        if trace_all != 0 {
             logf_(
                 c"    open(\"%s\") -> %ld%s%s\n".as_ptr(),
                 path.as_ptr(),
@@ -3893,7 +3909,9 @@ pub unsafe extern "C" fn main(
             } else {
                 false
             };
-            if !inside && chdir(tahoe_root) != 0 {
+            let conservar_linux = !argv0.is_null()
+                && crate::fs_ffi::linux_root_mode() != crate::fs::LinuxRootMode::Off;
+            if !inside && !conservar_linux && chdir(tahoe_root) != 0 {
                 logf_(
                     c"tahoe-run: aviso: no puedo entrar en TAHOE_ROOT: %s\n".as_ptr(),
                     host_strerror(),
