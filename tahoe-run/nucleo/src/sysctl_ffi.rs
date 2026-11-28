@@ -1227,7 +1227,7 @@ pub unsafe extern "C" fn bsd_sysctl(c: *mut Ctx) -> c_long {
                         let l = cstr_bytes(&st.sb_sentinel).len();
                         return sc_out(c, &st.sb_sentinel[..=l]);
                     }
-                    let slice_str: &[u8] = if e.mib == [CTL_HW, 2] {
+                    let slice_str: &[u8] = if e.mib == [CTL_HW, 2] || e.name == b"hw.product" {
                         // SAFETY: literales C estáticos NUL-terminados.
                         let p = unsafe { smbios(c"modelo".as_ptr(), c"MacBookPro16,1".as_ptr()) };
                         if p.is_null() {

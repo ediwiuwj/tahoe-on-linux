@@ -38,7 +38,10 @@ Se identificó por qué fallaba el arranque previo con `launchd` en Colab:
 2. Sin `--mount-proc`, `/proc` seguía exponiendo los PID/TID del espacio de nombres exterior mientras `getpid()`/`gettid()` devolvían los internos (`1`, `2`, …), haciendo que `candado::zombi`, `port_ffi::proc_start`, `cs_ffi::proc_dir`, `sysctl_ffi`, `mach_ffi` y `main_ffi` abrieran `/proc/<pid_interno>` inexistente y recolectaran procesos vivos.
 3. Se añadió traducción transparente de PID/TID cuando `readlink("/proc/self") != getpid()` (`tahoe-run/nucleo/src/cs.rs`, `cs_ffi.rs`, `port_ffi.rs` con mapa atómico sin candados en `Shm`, `candado.rs`, `sysctl_ffi.rs`, `mach_ffi.rs`, `main_ffi.rs`, sin cambio ni coste en Linux normal con `--mount-proc`) y respaldo automático `unshare --pid --fork --mount` / `nsenter --mount --pid` en `tools/macos-shell.sh`.
 
-Con el binario 100 % Rust (`SHA-256: eab521c06963f7ce00ac9ce4377279ae23664a521c0e2182f634526cc676693b`, 0 avisos de compilación, log completo en `tools/colab/logs/revalidacion_rust_colab.out`) tras ajustar `tools/shell_survey.sh` (clasificación dinámica `NO DISP`, operaciones BSD reales en `sed`, `xargs`, `shutdown -k now` y `bless --getBoot`, y resumen final) y corregir `getaudit_addr` (`AU_IPv4`) + `audit(350)` en `cred.rs`/`cred_ffi.rs`:
+Con el binario 100 % Rust (`SHA-256: 0f631c0ccd76c3c4973ec800ffb1a38a0db2900169aa47a6e9d5b9c54369e501`, 0 avisos de compilación, log completo en `tools/colab/logs/revalidacion_rust_colab.out`) tras completar:
+- ajuste de `tools/shell_survey.sh` (clasificación dinámica `NO DISP`, operaciones BSD reales en `sed`, `xargs`, `shutdown -k now` y `bless --getBoot`, y resumen final),
+- auditoría BSM en `cred.rs`/`cred_ffi.rs` (`getaudit_addr` con `AU_IPv4` y `audit(350)`),
+- syscalls y `sysctl` faltantes detectadas en el arranque de `launchd`: `chmod_extended(282)`, `fchmod_extended(283)`, `sync(36)`, `kdebug_trace(180)`, `sys_coalition_policy_set(556)` y `sysctl hw.product`:
 
 - **`cargo test --lib` (`nucleo`):** **157/157 aprobadas**.
 - **Sondas Mach-O (`tools/macos/bin/`):** **5/5 aprobadas** (`machprobe`, `signalprobe`, `signaljumpprobe`, `spawnprobe`, `decmpfs`).
@@ -46,10 +49,14 @@ Con el binario 100 % Rust (`SHA-256: eab521c06963f7ce00ac9ce4377279ae23664a521c0
 - **Pruebas del anfitrión Rust:** `test/sud` (`intercepciones: 2`) y `test/run_add_arrays` (`1/1` unitaria + Vulkan `llvmpipe` `64/64 correctos`).
 - **`tools/shell_survey.sh` completo (79 órdenes) con `launchd` PID 1 real y `mount_tmpfs` en `/System/Volumes/Data` y `/Volumes` (`DEPURAR=1`, `PLAZO=10`, `LISTO=90`):**
   - **61 OK de 62 disponibles (`0 ERR`, `0 colgadas`), 17 `NO DISP`, 1 `SEÑAL 6` (`uptime`).**
-  - **Servicios validados en OK:** `launchctl list`, `launchctl print system`, `defaults read -g`, `defaults write com.tahoe.survey k v`, `diskutil list`, `diskutil info /`, `hdiutil info`, `log show --last 1m`, `dscl . -list /Users`, `security list-keychains`, `scutil --get ComputerName`, `caffeinate -t 1`, `shutdown -k now`, `bless --getBoot`, `codesign -dv /bin/ls`, `spctl --status`, `ioreg -l -w0 -d2`, `pmset -g`, `nvram -p`, `csrutil status`, `installer -help`, `resetpassword -h`.
+- **Comandos avanzados y salud de servicios (`SEC3_SISTEMA_LAUNCHD_OK`):**
+  - **`launchctl list`:** **169 servicios registrados, 62 en ejecución y 0 caídas** (`apsd` dejó de caer con `139`; solo `com.apple.cmio.registerassistantservice` sale con `78`/`EX_CONFIG` al no haber cámara).
+  - **`diskutil apfs list`:** `rc=0` con contenedor `disk1`, capacidades reales (`242.5 GB` techo / `4.8 GB` en uso) y volumen `disk1s1`.
+  - **Llaveros (`security`):** llavero de usuario (`create-keychain`, `unlock-keychain`, `add-generic-password`, `find-generic-password`) y **llavero del sistema** (`/Library/Keychains/System.keychain` + `/var/db/SystemKey`: `unlock-keychain -u`, `add-generic-password` y `find-generic-password`) todos en **`rc=0`**.
+  - **`log show --last 1m`:** `rc=0` en `real 1.28 s`.
   - **17 `NO DISP` (no instaladas en Recovery):** `top`, `du`, `file`, `vm_stat`, `memory_pressure`, `system_profiler`, `networksetup`, `dscacheutil`, `gzip`, `zip`, `python3`, `ruby`, `open`, `osascript`, `say`, `softwareupdate`, `startosinstall`.
   - **Única no-OK entre las 62 instaladas:** `uptime` (`SEÑAL 6`: `dyld: Library not loaded: /usr/lib/libsbuf.dylib`, ausente en la imagen oficial de Recovery).
 
 ## Pendiente
 
-Revalidar el instalador completo de macOS (que sí incluye las 17 utilidades ausentes en Recovery), el escritorio gráfico (`WindowServer` + `loginwindow`) y el llavero del sistema cuando se disponga de un entorno con macOS completo y GPU.
+Pasar al **macOS 26 completo** (que sí incluye las 17 utilidades ausentes en Recovery) para revalidar la shell completa al 100 % con el emulador Rust, dejando la interfaz gráfica (`WindowServer` / escritorio) en baja prioridad para después.

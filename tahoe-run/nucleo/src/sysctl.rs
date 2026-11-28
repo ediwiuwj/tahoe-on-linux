@@ -105,6 +105,7 @@ pub const TABLA: &[Entrada] = &[
     Entrada { name: b"kern.hostid", mib: [CTL_KERN, 11], kind: Kind::Int, ival: 0, sval: b"" },
     Entrada { name: b"kern.safeboot", mib: [CTL_KERN, 66], kind: Kind::Int, ival: 0, sval: b"" },
     Entrada { name: b"hw.target", mib: [201, 0x721a], kind: Kind::Str, ival: 0, sval: b"J152fAP" },
+    Entrada { name: b"hw.product", mib: [201, 0x721f], kind: Kind::Str, ival: 0, sval: b"MacBookPro16,1" },
     Entrada { name: b"hw.osenvironment", mib: [201, 0x721b], kind: Kind::Str, ival: 0, sval: b"" },
     Entrada { name: b"hw.use_kernelmanagerd", mib: [201, 0x721c], kind: Kind::Int, ival: 1, sval: b"" },
     Entrada { name: b"hw.willshutdown", mib: [201, 0x721d], kind: Kind::Int, ival: 0, sval: b"" },

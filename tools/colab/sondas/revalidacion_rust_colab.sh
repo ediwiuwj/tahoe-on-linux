@@ -81,6 +81,69 @@ if total < 79 or ok < 55:
 PY
 rm -f "$SURVEY_OUT" "$SURVEY_LOG"
 
+echo "--- 3d-bis. Comandos avanzados bajo launchd (diskutil apfs, security/llaveros, launchctl, hw.product, log show) ---"
+SEC3_LOG="/tmp/reval-sec3-$$.log"
+rm -f "$SEC3_LOG"
+TAHOE_ROOT="$ROOT" \
+TAHOE_RUN="$RUN" \
+TAHOE_CACHE_DIR="$CACHE_DIR" \
+TAHOE_LOGFILE="$SEC3_LOG" \
+TAHOE_BOOT_WAIT=16 \
+    bash "$WORK/tools/macos-shell.sh" --launchd --depurar -c '
+set -e
+w=0; while ! perl -e "alarm 8; exec @ARGV" launchctl print system >/dev/null 2>&1 && [ $w -lt 40 ]; do sleep 2; w=$((w+2)); done
+
+echo "[sysctl hw.product]"
+PROD="$(sysctl -n hw.product)"
+echo "hw.product=$PROD"
+test -n "$PROD"
+
+echo "[launchctl list]"
+launchctl list > /tmp/ll.txt
+TOTAL=$(( $(wc -l < /tmp/ll.txt) - 1 ))
+RUN_N="$(awk "NR>1 && \$1 != \"-\"" /tmp/ll.txt | wc -l | tr -d " ")"
+ERR_LIST="$(awk "NR>1 && \$2 != \"0\" {printf \"%s(%s) \", \$3, \$2}" /tmp/ll.txt)"
+echo "LAUNCHCTL_SERVICES: total=$TOTAL running=$RUN_N nonzero=[$ERR_LIST]"
+
+echo "[diskutil apfs list]"
+APFS_OUT="$(diskutil apfs list)"
+echo "$APFS_OUT" | grep -E "APFS Container|Capacity Ceiling|Capacity In Use|Volume disk1s1"
+echo "$APFS_OUT" | grep -q "Capacity Ceiling"
+echo "$APFS_OUT" | grep -q "Capacity In Use"
+echo "$APFS_OUT" | grep -q "Volume disk1s1"
+
+echo "[security llavero de usuario]"
+rm -f /tmp/reval.keychain-db /tmp/reval.keychain
+security create-keychain -p testpass /tmp/reval.keychain
+security unlock-keychain -p testpass /tmp/reval.keychain
+security add-generic-password -a user1 -s svc1 -w secret123 /tmp/reval.keychain
+GOT="$(security find-generic-password -a user1 -s svc1 -w /tmp/reval.keychain)"
+test "$GOT" = "secret123"
+rm -f /tmp/reval.keychain
+
+echo "[security llavero del sistema]"
+ls -la /Library/Keychains/System.keychain /var/db/SystemKey 2>&1 || true
+security dump-keychain /Library/Keychains/System.keychain >/dev/null
+set +e
+security unlock-keychain -u /Library/Keychains/System.keychain 2>&1
+echo "sys_unlock_u_rc=$?"
+security add-generic-password -a sysuser -s syssvc -w syspass123 /Library/Keychains/System.keychain 2>&1
+ADD_SYS_RC=$?
+echo "sys_add_pw_rc=$ADD_SYS_RC"
+if [ "$ADD_SYS_RC" = 0 ]; then
+    GOT_SYS="$(security find-generic-password -a sysuser -s syssvc -w /Library/Keychains/System.keychain 2>&1)"
+    echo "sys_find_pw=$GOT_SYS rc=$?"
+fi
+set -e
+
+echo "[log show --last 1m]"
+time -p log show --last 1m >/dev/null
+echo "SEC3_SISTEMA_LAUNCHD_OK"
+'
+echo "--- [FALTA] restantes en arranque launchd ---"
+grep '\[FALTA\]' "$SEC3_LOG" | sed -E 's/<[0-9:]+>/<PID>/g; s/\(.*//g' | sort | uniq -c | sort -rn | head -n 15 || true
+rm -f "$SEC3_LOG"
+
 echo "--- 3e. Pruebas del anfitrión Rust (test/sud y test/run_add_arrays) ---"
 cargo run --release --locked --manifest-path "$WORK/test/sud/Cargo.toml"
 cargo test --locked --manifest-path "$WORK/test/run_add_arrays/Cargo.toml"

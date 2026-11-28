@@ -266,6 +266,26 @@ unsafe extern "C" fn bsd_chmod(c: *mut Ctx) -> c_long {
     ret_cint(unsafe { chmod(p.as_ptr().cast(), mode) })
 }
 
+unsafe extern "C" fn bsd_chmod_extended(c: *mut Ctx) -> c_long {
+    let (a0, uid, gid, mode) = unsafe {
+        ((*c).a[0], (*c).a[1] as c_uint, (*c).a[2] as c_uint, (*c).a[3] as c_int)
+    };
+    let mut p = [0u8; 4400];
+    if let Err(e) = resolver_ruta(a0, &mut p) {
+        return e;
+    }
+    if uid != u32::MAX || gid != u32::MAX {
+        let r = chown_result(unsafe { chown(p.as_ptr().cast(), uid, gid) });
+        if r != 0 {
+            return r;
+        }
+    }
+    if mode != -1 {
+        return ret_cint(unsafe { chmod(p.as_ptr().cast(), (mode as c_uint) & 0o7777) });
+    }
+    0
+}
+
 unsafe extern "C" fn bsd_chown(c: *mut Ctx) -> c_long {
     let (a0, uid, gid) = unsafe { ((*c).a[0], (*c).a[1] as c_uint, (*c).a[2] as c_uint) };
     let mut p = [0u8; 4400];
@@ -391,6 +411,22 @@ unsafe extern "C" fn bsd_symlink(c: *mut Ctx) -> c_long {
 unsafe extern "C" fn bsd_fchmod(c: *mut Ctx) -> c_long {
     let (fd, mode) = unsafe { ((*c).a[0] as c_int, (*c).a[1] as c_uint) };
     ret_cint(unsafe { fchmod(fd, mode) })
+}
+
+unsafe extern "C" fn bsd_fchmod_extended(c: *mut Ctx) -> c_long {
+    let (fd, uid, gid, mode) = unsafe {
+        ((*c).a[0] as c_int, (*c).a[1] as c_uint, (*c).a[2] as c_uint, (*c).a[3] as c_int)
+    };
+    if uid != u32::MAX || gid != u32::MAX {
+        let r = chown_result(unsafe { fchown(fd, uid, gid) });
+        if r != 0 {
+            return r;
+        }
+    }
+    if mode != -1 {
+        return ret_cint(unsafe { fchmod(fd, (mode as c_uint) & 0o7777) });
+    }
+    0
 }
 
 unsafe extern "C" fn bsd_fchown(c: *mut Ctx) -> c_long {
@@ -857,6 +893,10 @@ pub extern "C" fn emu_fs2_init() {
         reg_bsd(137, bsd_rmdir);
         reg_bsd(10, bsd_unlink);
         reg_bsd(15, bsd_chmod);
+        reg_bsd(282, bsd_chmod_extended);
+        reg_bsd(283, bsd_fchmod_extended);
+        reg_bsd(36, bsd_ok); // sync
+        reg_bsd(180, bsd_ok); // kdebug_trace
         reg_bsd(364, bsd_lchown);
         reg_bsd(34, bsd_chflags);
         reg_bsd(35, bsd_fchflags);

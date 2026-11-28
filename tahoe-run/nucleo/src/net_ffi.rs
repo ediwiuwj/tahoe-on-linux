@@ -1090,7 +1090,11 @@ unsafe extern "C" fn net_coalition(c: *mut Ctx) -> c_long {
     0
 }
 
-/// Registra las 27 syscalls BSD de red, terminales, `pathconf` y `coalition`.
+unsafe extern "C" fn net_coalition_policy_set(_c: *mut Ctx) -> c_long {
+    0
+}
+
+/// Registra las 28 syscalls BSD de red, terminales, `pathconf` y `coalition`.
 // SAFETY: símbolo único que coincide con `void emu_net_init(void)` en `tahoe.h`.
 #[unsafe(no_mangle)]
 pub extern "C" fn emu_net_init() {
@@ -1123,5 +1127,6 @@ pub extern "C" fn emu_net_init() {
         reg_bsd(458, net_coalition);
         reg_bsd(459, net_coalition);
         reg_bsd(532, net_coalition);
+        reg_bsd(556, net_coalition_policy_set);
     }
 }
