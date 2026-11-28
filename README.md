@@ -7,9 +7,18 @@ Para compilar, `tahoe-run/build.sh` consulta un árbol fuente de XNU para genera
 
 **Meta a largo plazo, no estado actual:** ejecutar el userland de macOS 26 hasta el Asistente de configuración y un escritorio funcional dentro de una ventana de Linux, con aceleración gráfica Metal sobre Vulkan (Intel HD 4400). La Recovery fue el primer paso y sigue sirviendo de prueba de regresiones. [Darling](https://github.com/darlinghq/darling) se usa solo como referencia.
 
-**Mediciones funcionales (14 de octubre de 2026)** en la PC de pruebas (i5-4210U Haswell, 5,8 GB de RAM, Arch/Omarchy):
+**Mediciones actuales en Google Colab (27 de noviembre de 2026) — solo en Recovery oficial macOS 26.6.2 (`25G83`), emulador 100 % Rust** (VM CPU x86_64 con RAM ampliada ~50 GiB, Linux `6.6.159+`, `rustc 1.98.0`, `clang 18.1.3`; log completo en [`tools/colab/logs/runtime_rust.out`](tools/colab/logs/runtime_rust.out) y [`docs/migracion-rust.md`](docs/migracion-rust.md)):
 
-**Kernel de esta terminal**, consultado con Fastfetch el 8 de noviembre de 2026: `Linux 7.2.15-1-omarchy`. Esta lectura no vuelve a validar las mediciones funcionales fechadas el 14 de octubre.
+| Parte (Recovery en Colab) | Estado validado |
+|---|---|
+| Emulador (`tahoe-run`) | **100 % Rust** (0 archivos `.c`/`.inc` activos), ELF estático sin PIE (`EXEC`, `0x4023b0`), 0 avisos de compilación/enlace. Binario validado SHA-256 `0f0503ef2f922c41d8f96ccea1674bb94dad454f4fdb3731841a4cc8245f692c`. |
+| Pruebas del núcleo (`nucleo`) | **154/154 aprobadas** (`cargo test --lib`) + verificación ABI Linux x86_64 (`RUNTIME_ABI_OK`). |
+| Suite de shell en Recovery (`tools/probar-shell.py`, sin `launchd`) | **23/24 aprobados**; fallo conocido `trap_cruzado` (código 139, previo a la migración); **0 regresiones nuevas**. |
+| Sondas Mach-O y binarios reales en Recovery (sin `launchd`) | Aprobadas las 5 sondas de `tools/macos/bin/` (`machprobe`, `signalprobe`, `signaljumpprobe`, `spawnprobe`, `decmpfs`), las sondas dedicadas `RECOVERY_RUNTIME_RUST_OK` (25 comprobaciones BSD/Mach) y `RECOVERY_MACH_IOKIT_OK` (29 comprobaciones MIG/IOKit), y los binarios reales `sw_vers`, `ps ax` e `ioreg` (`IODeviceTree` y `IOService -c AppleAPFSVolume`). |
+| Pruebas del anfitrión Linux (Rust) | `test/sud` (`intercepciones: 2`) y `test/run_add_arrays` (1/1 prueba unitaria + cómputo Vulkan sobre `llvmpipe`: `64/64 correctos`). |
+| `launchd`, servicios, macOS completo e interfaz gráfica | **No ejecutado en Colab:** el entorno bloquea el montaje de `tmpfs` que necesita `launchd` como PID 1 (`tools/macos-shell.sh --launchd`, `tools/shell_survey.sh`) y no dispone de escritorio ni del instalador completo. Arrancar Bash en Recovery **no equivale** a validar servicios (ver [`docs/inventario-recovery-colab.md`](docs/inventario-recovery-colab.md)). |
+
+**Mediciones históricas (14 de octubre de 2026, pre-migración C en rama `legacy-c`)** en la PC de pruebas (i5-4210U Haswell, 5,8 GB de RAM, Arch/Omarchy; aún sin revalidar tras la migración completa a Rust):
 
 | Parte | Estado |
 |---|---|
