@@ -61,9 +61,12 @@ const SYSCALL_DISPATCH_FILTER_BLOCK: i8 = 1;
 
 const ADDR_NO_RANDOMIZE: c_ulong = 0x0040_000;
 
+const PROT_NONE: c_int = 0;
 const PROT_READ: c_int = 1;
 const PROT_WRITE: c_int = 2;
 const PROT_EXEC: c_int = 4;
+const ALT_STACK_SIZE: usize = 1 << 20;
+const ALT_STACK_GUARD: usize = 4096;
 const MAP_PRIVATE: c_int = 0x02;
 const MAP_FIXED: c_int = 0x10;
 const MAP_ANONYMOUS: c_int = 0x20;
@@ -3446,7 +3449,7 @@ pub extern "C" fn guest_thread_done() {
                 ss_size: 0,
             };
             sigaltstack(&ss, ptr::null_mut());
-            munmap((*tls).alt_stack, 1 << 18);
+            munmap((*tls).alt_stack, ALT_STACK_SIZE);
             (*tls).alt_stack = ptr::null_mut();
         }
     }
@@ -3472,18 +3475,19 @@ pub extern "C" fn enter_guest_thread(
         if (*tls).alt_stack.is_null() {
             let sp = mmap(
                 ptr::null_mut(),
-                1 << 18,
+                ALT_STACK_SIZE,
                 PROT_READ | PROT_WRITE,
                 MAP_PRIVATE | MAP_ANONYMOUS,
                 -1,
                 0,
             );
+            mprotect(sp.cast(), ALT_STACK_GUARD, PROT_NONE);
             (*tls).alt_stack = sp.cast();
             let ss = StackT {
-                ss_sp: sp.cast(),
+                ss_sp: sp.add(ALT_STACK_GUARD).cast(),
                 ss_flags: 0,
                 _pad: 0,
-                ss_size: 1 << 18,
+                ss_size: ALT_STACK_SIZE - ALT_STACK_GUARD,
             };
             if sigaltstack(&ss, ptr::null_mut()) != 0 {
                 logf_(c"tahoe-run: hilo: sigaltstack: %s\n".as_ptr(), host_strerror());
@@ -3617,17 +3621,18 @@ fn install_dispatch() {
 
         let sp = mmap(
             ptr::null_mut(),
-            1 << 18,
+            ALT_STACK_SIZE,
             PROT_READ | PROT_WRITE,
             MAP_PRIVATE | MAP_ANONYMOUS,
             -1,
             0,
         );
+        mprotect(sp.cast(), ALT_STACK_GUARD, PROT_NONE);
         let ss = StackT {
-            ss_sp: sp.cast(),
+            ss_sp: sp.add(ALT_STACK_GUARD).cast(),
             ss_flags: 0,
             _pad: 0,
-            ss_size: 1 << 18,
+            ss_size: ALT_STACK_SIZE - ALT_STACK_GUARD,
         };
         if sigaltstack(&ss, ptr::null_mut()) != 0 {
             logf_(c"tahoe-run: sigaltstack: %s\n".as_ptr(), host_strerror());

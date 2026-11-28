@@ -440,7 +440,10 @@ unsafe extern "C" fn b_setauid(c: *mut Ctx) -> c_long {
 unsafe extern "C" fn b_identitysvc(c: *mut Ctx) -> c_long {
     // SAFETY: `c` proviene del despachador de syscalls.
     let (op, dst) = unsafe { ((*c).a[0] as u32, (*c).a[1]) };
-    match CRED.bloquear().identitysvc(op) {
+    // Soltar `CRED` antes del `match`: `AccionIdentitySvc::DormirTrabajador` llama a `pause()`
+    // indefinidamente y retener el guardia aquí bloquearía `cred_euid()` en todo el proceso.
+    let accion = CRED.bloquear().identitysvc(op);
+    match accion {
         AccionIdentitySvc::Devolver(r) => c_long::from(r),
         AccionIdentitySvc::EscribirTamanosCache(sz) => {
             let mut b = [0u8; 8];

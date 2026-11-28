@@ -3182,7 +3182,14 @@ fn clear_dir_recursivo(dir_c: &[u8], depth: usize) {
     if fd < 0 {
         return;
     }
-    let mut buf = [0u8; 4096];
+    let (Some(mut buf_m), Some(mut child_m)) = (BufMalloc::nuevo(4096), BufMalloc::nuevo(4400))
+    else {
+        // SAFETY: cierra el directorio antes de volver.
+        unsafe { close(fd) };
+        return;
+    };
+    let buf = buf_m.as_mut_slice();
+    let child = child_m.as_mut_slice();
     loop {
         // SAFETY: `fd` es un directorio válido y `buf` tiene 4.096 bytes.
         let n = unsafe { syscall(SYS_GETDENTS64, fd as c_long, buf.as_mut_ptr(), buf.len()) };
@@ -3201,14 +3208,13 @@ fn clear_dir_recursivo(dir_c: &[u8], depth: usize) {
             if name == b"." || name == b".." {
                 continue;
             }
-            let mut child = [0u8; 4400];
-            escribir_cstr(&mut child, &[cstr_bytes(dir_c), b"/", name]);
+            escribir_cstr(child, &[cstr_bytes(dir_c), b"/", name]);
             let mut st = linux_stat_zero();
             if sys_lstat(child.as_ptr().cast(), &mut st) != 0 {
                 continue;
             }
             if (st.st_mode & S_IFMT) == S_IFDIR {
-                clear_dir_recursivo(&child, depth + 1);
+                clear_dir_recursivo(child, depth + 1);
                 // SAFETY: `child` termina en NUL.
                 unsafe { rmdir(child.as_ptr().cast()) };
             } else {
@@ -3230,7 +3236,18 @@ fn copy_template_recursivo(src_c: &[u8], dst_c: &[u8], depth: usize) {
     if fd < 0 {
         return;
     }
-    let mut buf = [0u8; 4096];
+    // Los búferes viven en el montón (`BufMalloc`): esta función se llama desde `sigaltstack`
+    // y un macOS completo tiene jerarquías de más de 15 niveles bajo `Templates/Data`.
+    let (Some(mut buf_m), Some(mut sc_m), Some(mut dc_m)) =
+        (BufMalloc::nuevo(4096), BufMalloc::nuevo(4400), BufMalloc::nuevo(4400))
+    else {
+        // SAFETY: cierra el directorio origen antes de volver.
+        unsafe { close(fd) };
+        return;
+    };
+    let buf = buf_m.as_mut_slice();
+    let sc = sc_m.as_mut_slice();
+    let dc = dc_m.as_mut_slice();
     loop {
         // SAFETY: `fd` es un directorio válido y `buf` tiene 4.096 bytes.
         let n = unsafe { syscall(SYS_GETDENTS64, fd as c_long, buf.as_mut_ptr(), buf.len()) };
@@ -3249,10 +3266,8 @@ fn copy_template_recursivo(src_c: &[u8], dst_c: &[u8], depth: usize) {
             if name == b"." || name == b".." {
                 continue;
             }
-            let mut sc = [0u8; 4400];
-            let mut dc = [0u8; 4400];
-            escribir_cstr(&mut sc, &[cstr_bytes(src_c), b"/", name]);
-            escribir_cstr(&mut dc, &[cstr_bytes(dst_c), b"/", name]);
+            escribir_cstr(sc, &[cstr_bytes(src_c), b"/", name]);
+            escribir_cstr(dc, &[cstr_bytes(dst_c), b"/", name]);
             let mut st = linux_stat_zero();
             if sys_lstat(sc.as_ptr().cast(), &mut st) != 0 {
                 continue;
@@ -3269,15 +3284,17 @@ fn copy_template_recursivo(src_c: &[u8], dst_c: &[u8], depth: usize) {
                         unsafe { chmod(dc.as_ptr().cast(), mode) };
                     }
                 }
-                copy_template_recursivo(&sc, &dc, depth + 1);
+                copy_template_recursivo(sc, dc, depth + 1);
             } else if !existe && ftype == S_IFLNK {
-                let mut t = [0u8; 4096];
-                // SAFETY: `sc` termina en NUL y `t` es escribible.
-                let tn = unsafe { readlink(sc.as_ptr().cast(), t.as_mut_ptr().cast(), t.len() - 1) };
-                if tn > 0 {
-                    t[tn as usize] = 0;
-                    // SAFETY: `t` y `dc` terminan en NUL.
-                    unsafe { symlink(t.as_ptr().cast(), dc.as_ptr().cast()) };
+                if let Some(mut t_m) = BufMalloc::nuevo(4096) {
+                    let t = t_m.as_mut_slice();
+                    // SAFETY: `sc` termina en NUL y `t` es escribible.
+                    let tn = unsafe { readlink(sc.as_ptr().cast(), t.as_mut_ptr().cast(), t.len() - 1) };
+                    if tn > 0 {
+                        t[tn as usize] = 0;
+                        // SAFETY: `t` y `dc` terminan en NUL.
+                        unsafe { symlink(t.as_ptr().cast(), dc.as_ptr().cast()) };
+                    }
                 }
             } else if !existe && ftype == S_IFREG {
                 // SAFETY: `sc` y `dc` terminan en NUL.

@@ -27,7 +27,10 @@ const IPPROTO_ICMP: c_int = 1;
 const SOL_SOCKET: c_int = 1;
 const SO_ERROR_LINUX: c_int = 4;
 const SCM_RIGHTS: c_int = 1;
+const MSG_DONTWAIT_LINUX: c_int = 0x40;
 const MSG_NOSIGNAL: c_int = 0x4000;
+const EAGAIN_LINUX: c_int = 11;
+const D_ENOBUFS: c_long = 55;
 const O_RDONLY_CLOEXEC: c_int = 0x80000;
 const O_NONBLOCK_LINUX: c_int = 0o4000;
 const F_GETFL: c_int = 3;
@@ -155,6 +158,8 @@ extern "C" {
 
 static SOCK_NOSIGPIPE: [AtomicU8; FD_INTERNAL_LIMIT as usize] =
     [const { AtomicU8::new(0) }; FD_INTERNAL_LIMIT as usize];
+static SOCK_UNIX_DGRAM: [AtomicU8; FD_INTERNAL_LIMIT as usize] =
+    [const { AtomicU8::new(0) }; FD_INTERNAL_LIMIT as usize];
 static COALITION_NEXT: AtomicU64 = AtomicU64::new(100);
 
 struct KevState {
@@ -234,7 +239,20 @@ fn fstat_raw(fd: c_int) -> Option<(u64, u32)> {
 fn sock_state_new(fd: c_int) {
     if fd >= 0 && (fd as usize) < FD_INTERNAL_LIMIT as usize {
         SOCK_NOSIGPIPE[fd as usize].store(0, Ordering::Relaxed);
+        SOCK_UNIX_DGRAM[fd as usize].store(0, Ordering::Relaxed);
     }
+}
+
+fn sock_unix_dgram_set(fd: c_int, v: bool) {
+    if fd >= 0 && (fd as usize) < FD_INTERNAL_LIMIT as usize {
+        SOCK_UNIX_DGRAM[fd as usize].store(u8::from(v), Ordering::Relaxed);
+    }
+}
+
+fn sock_is_unix_dgram(fd: c_int) -> bool {
+    fd >= 0
+        && (fd as usize) < FD_INTERNAL_LIMIT as usize
+        && SOCK_UNIX_DGRAM[fd as usize].load(Ordering::Relaxed) != 0
 }
 
 fn sock_nosigpipe_get(fd: c_int) -> c_int {
@@ -579,6 +597,7 @@ unsafe extern "C" fn net_socket(c: *mut Ctx) -> c_long {
     }
     if r >= 0 {
         sock_state_new(r as c_int);
+        sock_unix_dgram_set(r as c_int, dom == c_int::from(AF_UNIX_LINUX) && kind == SOCK_DGRAM);
         r
     } else {
         err_darwin()
@@ -587,12 +606,16 @@ unsafe extern "C" fn net_socket(c: *mut Ctx) -> c_long {
 
 unsafe extern "C" fn net_socketpair(c: *mut Ctx) -> c_long {
     let (a0, a1, a2, dst) = unsafe { ((*c).a[0] as c_int, (*c).a[1] as c_int, (*c).a[2] as c_int, (*c).a[3]) };
+    let dom = familia_linux(a0);
     let mut fds = [0 as c_int; 2];
-    if unsafe { socketpair(familia_linux(a0), a1, a2, fds.as_mut_ptr()) } < 0 {
+    if unsafe { socketpair(dom, a1, a2, fds.as_mut_ptr()) } < 0 {
         return err_darwin();
     }
+    let ud = dom == c_int::from(AF_UNIX_LINUX) && (a1 & 0xff) == SOCK_DGRAM;
     sock_state_new(fds[0]);
     sock_state_new(fds[1]);
+    sock_unix_dgram_set(fds[0], ud);
+    sock_unix_dgram_set(fds[1], ud);
     let mut b = [0u8; 8];
     b[0..4].copy_from_slice(&(fds[0] as i32).to_ne_bytes());
     b[4..8].copy_from_slice(&(fds[1] as i32).to_ne_bytes());
@@ -834,8 +857,23 @@ unsafe extern "C" fn net_sendto(c: *mut Ctx) -> c_long {
         }
     }
     icmp_note_send_guest(fd, buf, len);
-    let r = unsafe { sendto(fd, buf as usize as *const c_void, len, nucleo_red_msg_flags(flags) as c_int, tp, ll) };
-    if r < 0 { err_darwin() } else { r as c_long }
+    let lflags = nucleo_red_msg_flags(flags) as c_int;
+    let ud = sock_is_unix_dgram(fd);
+    // En XNU (`uipc_usrreq.c`), enviar por un `AF_UNIX SOCK_DGRAM` nunca bloquea esperando al
+    // lector: si la cola del receptor está llena devuelve `ENOBUFS`. En Linux, en cambio,
+    // `net.unix.max_dgram_qlen` (por omisión 10) bloquea en `unix_wait_for_peer` y provoca un
+    // interbloqueo cuando `launchd` crea `/var/run/syslog` y registra >10 avisos antes de
+    // arrancar `syslogd`.
+    let eff = if ud { lflags | MSG_DONTWAIT_LINUX } else { lflags };
+    let r = unsafe { sendto(fd, buf as usize as *const c_void, len, eff, tp, ll) };
+    if r < 0 {
+        if ud && (lflags & MSG_DONTWAIT_LINUX) == 0 && unsafe { *__errno_location() } == EAGAIN_LINUX {
+            return -D_ENOBUFS;
+        }
+        err_darwin()
+    } else {
+        r as c_long
+    }
 }
 
 unsafe extern "C" fn net_recvfrom(c: *mut Ctx) -> c_long {
@@ -951,8 +989,18 @@ unsafe extern "C" fn net_sendmsg(c: *mut Ctx) -> c_long {
             icmp_note_send_guest(fd, base, ilen);
         }
     }
-    let r = unsafe { sendmsg(fd, (&m as *const Msghdr).cast(), nucleo_red_msg_flags(flags) as c_int) };
-    if r < 0 { err_darwin() } else { r as c_long }
+    let lflags = nucleo_red_msg_flags(flags) as c_int;
+    let ud = sock_is_unix_dgram(fd);
+    let eff = if ud { lflags | MSG_DONTWAIT_LINUX } else { lflags };
+    let r = unsafe { sendmsg(fd, (&m as *const Msghdr).cast(), eff) };
+    if r < 0 {
+        if ud && (lflags & MSG_DONTWAIT_LINUX) == 0 && unsafe { *__errno_location() } == EAGAIN_LINUX {
+            return -D_ENOBUFS;
+        }
+        err_darwin()
+    } else {
+        r as c_long
+    }
 }
 
 unsafe extern "C" fn net_recvmsg(c: *mut Ctx) -> c_long {

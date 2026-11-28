@@ -56,7 +56,7 @@ t() { c=\"\$1\"; f=/tmp/.survey.\$\$; b=\${c%% *}
  /bin/bash -c \"\$c\" > \$f 2>&1 < /dev/null & p=\$!; i=0
  while kill -0 \$p 2>/dev/null && [ \$i -lt $((PLAZO * 10)) ]; do sleep 0.1; i=\$((i+1)); done
  if kill -0 \$p 2>/dev/null; then kill -9 \$p 2>/dev/null; wait \$p 2>/dev/null; r=999; else wait \$p; r=\$?; fi
- l=\$(head -1 \$f | cut -c1-90); rm -f \$f
+ l=\$(head -1 \$f | LC_ALL=C cut -c1-90); rm -f \$f
  if [ \$r = 0 ]; then e=OK; n_ok=\$((n_ok+1))
  elif [ \$r = 999 ]; then e=COLGADA; n_col=\$((n_col+1))
  elif [ \$r -gt 128 ]; then e=\"SEÑAL \$((r-128))\"; n_sig=\$((n_sig+1))

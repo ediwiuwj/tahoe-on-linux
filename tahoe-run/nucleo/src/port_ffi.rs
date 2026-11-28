@@ -2292,7 +2292,12 @@ unsafe extern "C" fn reaper_thread(_arg: *mut c_void) -> *mut c_void {
                     let mp = addr_of_mut!((*s).mer).cast::<Meref>().add(i);
                     let cur = mp.read();
                     if cur.port != 0 && cur.pid == pid {
-                        mer_add_locked(s, cur.port, pid, -cur.refs, &mut notas);
+                        if cur.refs > 0 {
+                            mer_add_locked(s, cur.port, pid, -cur.refs, &mut notas);
+                        }
+                        if addr_of!((*mp).port).read() != 0 && addr_of!((*mp).pid).read() == pid {
+                            addr_of_mut!((*mp).port).write(0);
+                        }
                     }
                 }
                 for i in 0..MAXSP {
@@ -2489,6 +2494,14 @@ fn port_send_t(
         None
     };
 
+    let (suid, sgid, sauid, sasid) = if kernel != 0 {
+        (0u32, 0u32, u32::MAX, 0u32)
+    } else {
+        // Leer credenciales antes de tomar `shm->lk` para no anidar `CRED` bajo el candado global.
+        // SAFETY: funciones FFI de lectura de credenciales sin precondiciones.
+        unsafe { (cred_euid(), cred_egid(), cred_auid(), cred_asid()) }
+    };
+
     let mut notas = NotaCola::nueva();
     let s = lock();
     let mut expired = 0u32;
@@ -2555,10 +2568,10 @@ fn port_send_t(
         addr_of_mut!((*q).total).write(total as u32);
         addr_of_mut!((*q).spill).write(spill);
         addr_of_mut!((*q).spid).write(if kernel != 0 { 0 } else { pid_actual() as u32 });
-        addr_of_mut!((*q).suid).write(if kernel != 0 { 0 } else { cred_euid() });
-        addr_of_mut!((*q).sgid).write(if kernel != 0 { 0 } else { cred_egid() });
-        addr_of_mut!((*q).sauid).write(if kernel != 0 { u32::MAX } else { cred_auid() });
-        addr_of_mut!((*q).sasid).write(if kernel != 0 { 0 } else { cred_asid() });
+        addr_of_mut!((*q).suid).write(suid);
+        addr_of_mut!((*q).sgid).write(sgid);
+        addr_of_mut!((*q).sauid).write(sauid);
+        addr_of_mut!((*q).sasid).write(sasid);
         if kernel == 0 {
             msg_rights_locked(s, msg, RIGHTS_SEND, dest, &mut notas);
         }

@@ -1,0 +1,314 @@
+==================== SMOKE FULL macOS 26.7.3 (25G342) ====================
+=== sw_vers ===
+ProductName:		macOS
+ProductVersion:		26.7.3
+BuildVersion:		25G342
+=== mount ===
+/dev/disk1s1 on / (apfs, local, journaled)
+devfs on /dev (devfs, local, nobrowse)
+/dev/disk1s2 on /System/Volumes/Data (apfs, local, journaled, nobrowse)
+/dev/disk1s3 on /System/Volumes/Preboot (apfs, local, journaled, nobrowse)
+=== launchctl summary ===
+total=408 activos=120 con_status_nz=14
+=== vm_stat ===
+Mach Virtual Memory Statistics: (page size of 4096 bytes)
+Pages free:                                  8709990.
+Pages active:                                1115422.
+Pages inactive:                              2903490.
+Pages speculative:                                 0.
+Pages throttled:                                   0.
+Pages wired down:                             637893.
+Pages purgeable:                                   0.
+"Translation faults":                      253498361.
+Pages copy-on-write:                               0.
+=== uptime ===
+20:32  up 4 hrs, 0 users, load averages: 1.76 0.77 0.76
+=== diskutil list ===
+/dev/disk0 (disk image):
+   #:                       TYPE NAME                    SIZE       IDENTIFIER
+   0:      GUID_partition_scheme                        +242.5 GB   disk0
+   1:                 Apple_APFS                         242.5 GB   disk0s1
+
+/dev/disk1 (disk image):
+   #:                       TYPE NAME                    SIZE       IDENTIFIER
+   0:       Apple_APFS_Container                        +242.5 GB   disk1
+   1:          Apple_APFS_Volume Macintosh HD            242.5 GB   disk1s1
+   2:          Apple_APFS_Volume Macintosh HD - Data     242.5 GB   disk1s2
+   3:          Apple_APFS_Volume Preboot                 242.5 GB   disk1s3
+
+=== diskutil apfs list ===
+APFS Container (1 found)
+|
++-- Container disk1 B0070000-0000-4000-8000-0000000000C1
+    ====================================================
+    APFS Container Reference:     disk1
+    Size (Capacity Ceiling):      242486079488 B (242.5 GB)
+    Capacity In Use By Volumes:   35005206528 B (35.0 GB) (14.4% used)
+    Capacity Not Allocated:       207480872960 B (207.5 GB) (85.6% free)
+    |
+    +-< Physical Store disk0s1 B0070000-0000-4000-8000-0000000000D1
+    |   -----------------------------------------------------------
+    |   APFS Physical Store Disk:   disk0s1
+    |   Size:                       242486079488 B (242.5 GB)
+    |
+    +-> Volume disk1s1 B0070000-0000-4000-8000-000000000001
+    |   ---------------------------------------------------
+    |   APFS Volume Disk (Role):   disk1s1 (System)
+    |   Name:                      Macintosh HD (Case-insensitive)
+    |   Mount Point:               /
+    |   Capacity Consumed:         35005206528 B (35.0 GB)
+    |   Sealed:                    No
+    |   FileVault:                 No
+    |
+    +-> Volume disk1s2 B0070000-0000-4000-8000-000000000002
+    |   ---------------------------------------------------
+    |   APFS Volume Disk (Role):   disk1s2 (Data)
+    |   Name:                      Macintosh HD - Data (Case-insensitive)
+    |   Mount Point:               /System/Volumes/Data
+    |   Capacity Consumed:         0 B (0 B)
+    |   Sealed:                    No
+    |   FileVault:                 No
+    |
+    +-> Volume disk1s3 B0070000-0000-4000-8000-000000000003
+        ---------------------------------------------------
+        APFS Volume Disk (Role):   disk1s3 (Preboot)
+        Name:                      Preboot (Case-insensitive)
+        Mount Point:               /System/Volumes/Preboot
+        Capacity Consumed:         0 B (0 B)
+        Sealed:                    No
+        FileVault:                 No
+=== top -l 1 -n 5 ===
+Processes: 89 total, 1 running, 87 sleeping, 1 unknown, 1654 threads 
+2026/11/27 20:33:58
+Load Avg: 2.42, 1.21, 0.92 
+CPU usage: 14.68% user, 28.65% sys, 56.66% idle 
+SharedLibs: 0B resident, 0B data, 0B linkedit.
+MemRegions: 0 total, 0B resident, 0B private, 0B shared.
+PhysMem: 19G used (2564M wired, 0B compressor), 32G unused.
+VM: 584G vsize, 0B framework vsize, 0(0) swapins, 0(0) swapouts.
+Networks: packets: 0/0B in, 0/0B out.
+Disks: 0/0B read, 0/0B written.
+
+PID   COMMAND          %CPU TIME     #TH #WQ #PORTS MEM PURG CMPRS PGRP PPID STATE    BOOSTS %CPU_ME %CPU_OTHRS UID FAULTS COW MSGSENT MSGRECV SYSBSD SYSMACH CSW PAGEINS IDLEW POWER INSTRS CYCLES JETPRI USER               #MREGS RPRVT VPRVT VSIZE KPRVT KSHRD
+9255  head             0.0  00:00.00 1   0   0      0B  0B   0B    0    4688 sleeping  0[0]  0.00000 0.00000    0   831    0   0       0       0      0       0   1       0     0.0   0      0      0      root               N/A    N/A   N/A   N/A   N/A   N/A  
+9254  top              0.0  00:01.94 0   0   0      0B  0B   0B    0    4688 unknown   0[0]  0.00000 0.00000    0   1688   0   0       0       0      0       0   2       0     0.0   0      0      0      root               N/A    N/A   N/A   N/A   N/A   N/A  
+8851  containermanager 0.0  00:01.56 12  0   0      0B  0B   0B    8851 1    sleeping  0[0]  0.00000 0.00000    294 3542   0   0       0       0      0       0   0       0     0.0   0      0      0      _audiomxd          N/A    N/A   N/A   N/A   N/A   N/A  
+8823  distnoted        0.0  00:00.40 7   0   0      0B  0B   0B    8823 1    sleeping  0[0]  0.00000 0.00000    294 3102   0   0       0       0      0       0   0       0     0.0   0      0      0      _audiomxd          N/A    N/A   N/A   N/A   N/A   N/A  
+8759  com.apple.cmio.v 0.0  00:03.25 24  0   0      0B  0B   0B    8759 1    sleeping  0[0]  0.00000 0.00000    262 4243   0   0       0       0      0       0   13      0     0.0   0      0      0      _cmiodalassistants N/A    N/A   N/A   N/A   N/A   N/A  
+=== system_profiler SPSoftwareDataType ===
+Software:
+
+    System Software Overview:
+
+      System Version: macOS 26.7.3 (25G342)
+      Kernel Version: Darwin 25.6.0
+      Boot Volume: Macintosh HD
+      Boot Mode: Normal
+      User Name: System Administrator (root)
+      Secure Virtual Memory: Enabled
+      System Integrity Protection: Disabled
+      Time since boot: 4 hours, 1 minute
+
+=== ALL SMOKE DONE ===
+
+==================== BATERIA MODO=completo (macOS 26.7.3) ====================
+=== BATERÍA TAHOE (modo=completo, objetivo=/content/macos26-completo, reps=1) ===
+--- 1. Discos (discos.sh) ---
+== diskutil list: salida 0
+VEREDICTO: correcto (discos anunciados y avisos idle enviados)
+--- 2. Llaveros (llaveros.sh) ---
+create rc=0
+unlock_user rc=0
+add rc=0
+find rc=0 val=w
+Testing system unlock of /Library/Keychains/System.keychain
+(If you are prompted for a passphrase, cancel)
+System unlock is working
+systemkeychain rc=0
+unlock_sys rc=0
+add_sys rc=0
+find_sys rc=0 val=sysw
+Keychain "/Library/Keychains/System.keychain" lock-on-sleep timeout=300s
+info rc=0
+--- 3. Inventario con launchd (shell_survey.sh x1) ---
+recorrido 1: OK=70 NO_DISP=2 ERR=3 COLGADA=4 SEÑAL=0
+  [FALLO] recorrido 1 fuera de umbral
+COLGADA   system_profiler SPSoftwareDataType       
+COLGADA   diskutil list                            
+ERR 1     python3 -c "print(1)"                    xcode-select: error: No developer tools were found and no install could be requested (poss
+COLGADA   ruby -e "puts 1"                         
+ERR 1     open -h                                  xcode-select: error: Unable to get active developer directory. Use `sudo xcode-select --sw
+ERR 1     osascript -e "return 1"                  osascript: can't open default scripting component.
+COLGADA   say -v ?                                 
+--- 4. Shell, PTY y señales externas ---
+shell: 23/24 aprobados; fallos: ['trap_cruzado(139)']
+senales_externas: rc=0 (3/3)
+pty: 4/4 modos
+--- 5. Memoria (WindowServer, t=60..120 s) ---
+t=105 pid=464346 (macOS 258) Pss 59 MB  VmSize: 9780 MB  RssAnon: 26 MB  RssShmem: 8 MB  
+t=110 pid=464346 (macOS 258) Pss 59 MB  VmSize: 9780 MB  RssAnon: 26 MB  RssShmem: 8 MB  
+t=115 pid=464346 (macOS 258) Pss 58 MB  VmSize: 9780 MB  RssAnon: 26 MB  RssShmem: 8 MB  
+t=120 pid=464346 (macOS 258) Pss 67 MB  VmSize: 9787 MB  RssAnon: 34 MB  RssShmem: 8 MB  
+== smaps entre t=60 y t=120
+Anonymous: 26.1 MB -> 34.2 MB (8.2 MB más), regiones 470 -> 477
+--- 6. Pruebas unitarias Rust (nucleo) ---
+test result: ok. 158 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+--- 7. Limpieza y verificación de /dev/shm ---
+Procesos tahoe-run: 0  PSS_total=0.0 MB  VmRSS_suma=0.0 MB  sesiones_activas=0
+/dev/shm activos:      0 archivos | real=    0.0 MB | aparente=     0.0 MB
+/dev/shm huérfanos:    0 archivos | real=    0.0 MB | aparente=     0.0 MB
+=== RESUMEN BATERÍA: fallos=1 (salidas en /tmp/tahoe-diag-completo/bateria) ===
+
+==================== SHELL_SURVEY MODO=completo ====================
+launchd arrancado (pid 425872 en Linux); esperando 25 s a los servicios...
+(launchd listo tras 0 s)
+OK        sw_vers                                  
+OK        uname -a                                 
+OK        id                                       
+OK        whoami                                   
+OK        hostname                                 
+OK        date                                     
+OK        uptime                                   
+OK        ls -la /                                 
+OK        ps ax                                    
+OK        top -l 1 -n 5                            
+OK        df -h                                    
+OK        mount                                    
+OK        du -sh /usr/bin                          
+OK        stat /                                   
+OK        file /bin/ls                             
+OK        which ls                                 
+OK        env                                      
+OK        ulimit -a                                
+OK        sysctl hw.ncpu hw.memsize kern.osversion 
+OK        vm_stat                                  
+OK        memory_pressure -Q                       
+COLGADA   system_profiler SPSoftwareDataType       
+OK        ifconfig                                 
+OK        netstat -rn                              
+OK        ping -c 1 127.0.0.1                      
+OK        scutil --get ComputerName                
+OK        networksetup -listallnetworkservices     
+OK        launchctl list                           
+OK        launchctl print system                   
+OK        defaults read -g                         
+OK        defaults write com.tahoe.survey k v      
+OK        plutil -p /System/Library/CoreServices/SystemVersion.plist 
+COLGADA   diskutil list                            
+OK        diskutil info /                          
+OK        hdiutil info                             
+OK        csrutil status                           
+OK        nvram -p                                 
+OK        ioreg -l -w0 -d2                         
+OK        pmset -g                                 
+OK        log show --last 1m                       
+OK        dscl . -list /Users                      
+OK        dscacheutil -q user -a name root         
+OK        security list-keychains                  
+OK        codesign -dv /bin/ls                     
+OK        spctl --status                           
+OK        tar -cf /tmp/s.tar /etc/hosts            
+cut: stdin: Illegal byte sequence
+OK        gzip -c /etc/hosts                       
+OK        zip -q /tmp/s.zip /etc/hosts             
+OK        perl -e "print 1"                        
+ERR 1     python3 -c "print(1)"                    xcode-select: error: No developer tools were found and no install could be requested (poss
+COLGADA   ruby -e "puts 1"                         
+OK        vim --version                            
+OK        less --version                           
+OK        grep --version                           
+OK        awk "BEGIN{print 1}"                     
+OK        printf "hola\n" | sed "s/hola/ok/"       
+OK        find /etc -maxdepth 1                    
+OK        printf "a b\n" | xargs echo              
+OK        sort /etc/hosts                          
+OK        curl -V                                  
+OK        ssh -V                                   
+OK        kill -0 $$                               
+OK        sleep 1                                  
+OK        touch /tmp/s && rm /tmp/s                
+OK        mkdir -p /tmp/s/d && rm -r /tmp/s        
+OK        ln -s /tmp /tmp/sl && rm /tmp/sl         
+OK        chmod 600 /etc/hosts                     
+OK        chown root /etc/hosts                    
+OK        xattr -l /etc/hosts                      
+ERR 1     open -h                                  xcode-select: error: Unable to get active developer directory. Use `sudo xcode-select --sw
+ERR 1     osascript -e "return 1"                  osascript: can't open default scripting component.
+COLGADA   say -v ?                                 
+OK        caffeinate -t 1                          
+OK        shutdown -k now                          
+OK        softwareupdate -l                        
+OK        installer -help                          
+NO DISP   startosinstall --usage                   no instalado: startosinstall
+NO DISP   resetpassword -h                         no instalado: resetpassword
+OK        bless --getBoot                          
+Resumen: 70 OK, 2 NO DISP, 3 ERR, 4 COLGADA, 0 SEÑAL (total 79; 70/77 disponibles)
+
+==================== ARRANQUE 30s (macOS 26.7.3) ====================
+total 212 cargas, 167 programas distintos
+   8  distnoted                        [123, 1037, 1571, 1564, 1713, 2244, 2533, 4438]  carga_media=0.1ms
+   6  apfs.util                        [1173, 1178, 1357, 1358, 1492, 1496]  carga_media=0.0ms
+   4  loginwindow                      [394, 2125, 4391, 5222]  carga_media=0.1ms
+   4  mds                              [92, 1264, 3057, 5101]  carga_media=0.1ms
+   3  bash                             [873, 1275, 1275]  carga_media=0.0ms
+   3  com.apple.audio.Core-Audio-Driver-Service [1717, 2366, 3008]  carga_media=0.1ms
+   3  fsck_apfs                        [1179, 1364, 1502]  carga_media=0.0ms
+   3  security                         [1758, 2231, 2491]  carga_media=0.1ms
+   3  triald_system                    [2103, 4501, 5284]  carga_media=0.1ms
+   3  watchdogd                        [93, 4147, 5190]  carga_media=0.1ms
+   2  BootCacheControl                 [22, 69]  carga_media=0.0ms
+   2  ManagedClient                    [94, 3886]  carga_media=0.1ms
+   2  automount                        [566, 5177]  carga_media=0.1ms
+   2  cloudd                           [2919, 5081]  carga_media=0.1ms
+   2  com.apple.MobileSoftwareUpdate.CleanupPreparePathService [2526, 4842]  carga_media=0.1ms
+
+==================== VIGILANCIA MEMORIA 45s (macOS 26.7.3) ====================
+[t=  0.0s] procs=140 PSS=  817.8 MB shm_act=166( 53.7MB) shm_huerf=  0(  0.0MB)
+[t= 15.4s] procs=137 PSS=  806.4 MB shm_act=171( 54.5MB) shm_huerf=  0(  0.0MB)
+[t= 30.8s] procs=139 PSS=  817.6 MB shm_act=175( 55.1MB) shm_huerf=  0(  0.0MB)
+[t= 45.4s] procs=138 PSS=  836.5 MB shm_act=175( 55.2MB) shm_huerf=  0(  0.0MB)
+Resumen vigilancia: ΔPSS=+18.7 MB  Δshm_activo=+1.5 MB  huérfanos_final=0
+  Δ  +45.8 MB  pid=519787  lsd (34.8 -> 80.6 MB)
+  Δ  +12.0 MB  pid=517062  dasd (7.4 -> 19.4 MB)
+  Δ   -1.4 MB  pid=519472  coreaudiod (52.3 -> 50.9 MB)
+  Δ   -1.8 MB  pid=517059  tahoe-run (1.8 -> 0.0 MB)
+  Δ   -1.8 MB  pid=517044  contextstored (14.1 -> 12.3 MB)
+
+==================== REGRESION BATERIA MODO=recovery (26.6.2) ====================
+=== BATERÍA TAHOE (modo=recovery, objetivo=/content/reextraccion-final-afmfr9lj, reps=1) ===
+--- 1. Discos (discos.sh) ---
+== diskutil list: salida 0
+VEREDICTO: correcto (discos anunciados y avisos idle enviados)
+--- 2. Llaveros (llaveros.sh) ---
+create rc=0
+unlock_user rc=0
+add rc=0
+find rc=0 val=w
+Testing system unlock of /Library/Keychains/System.keychain
+(If you are prompted for a passphrase, cancel)
+System unlock is working
+systemkeychain rc=0
+unlock_sys rc=0
+add_sys rc=0
+find_sys rc=0 val=sysw
+Keychain "/Library/Keychains/System.keychain" lock-on-sleep timeout=300s
+info rc=0
+--- 3. Inventario con launchd (shell_survey.sh x1) ---
+recorrido 1: OK=61 NO_DISP=17 ERR=0 COLGADA=0 SEÑAL=1
+--- 4. Shell, PTY y señales externas ---
+shell: 23/24 aprobados; fallos: ['trap_cruzado(139)']
+senales_externas: rc=0 (3/3)
+pty: 4/4 modos
+--- 5. Memoria (WindowServer, t=25..55 s) ---
+t=40 pid=616729 (macOS 156) Pss 49 MB  VmSize: 4602 MB  RssAnon: 24 MB  RssShmem: 7 MB  
+t=45 pid=616729 (macOS 156) Pss 49 MB  VmSize: 4602 MB  RssAnon: 24 MB  RssShmem: 7 MB  
+t=50 pid=616729 (macOS 156) Pss 49 MB  VmSize: 4602 MB  RssAnon: 24 MB  RssShmem: 7 MB  
+t=55 pid=616729 (macOS 156) Pss 49 MB  VmSize: 4602 MB  RssAnon: 24 MB  RssShmem: 7 MB  
+== smaps entre t=25 y t=55
+Anonymous: 24.3 MB -> 24.5 MB (0.2 MB más), regiones 321 -> 331
+--- 7. Limpieza y verificación de /dev/shm ---
+Procesos tahoe-run: 0  PSS_total=0.0 MB  VmRSS_suma=0.0 MB  sesiones_activas=0
+/dev/shm activos:      0 archivos | real=    0.0 MB | aparente=     0.0 MB
+/dev/shm huérfanos:    0 archivos | real=    0.0 MB | aparente=     0.0 MB
+=== RESUMEN BATERÍA: fallos=0 (salidas en /tmp/tahoe-diag-rec-reg/bateria) ===
+
