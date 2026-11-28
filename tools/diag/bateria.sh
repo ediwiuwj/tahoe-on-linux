@@ -117,7 +117,7 @@ for i in $(seq 1 "$REPS"); do
 	if [ "$MODO" = "completo" ]; then
 		# En macOS completo sin Xcode CLT, solo python3 y open -h (búsqueda de cabeceras SDK) devuelven ERR 1 esperado.
 		err_inesp=$(grep '^ERR ' "$O/recorrido$i.txt" | grep -Ev 'python3 -c|open -h' | wc -l || true)
-		if [ "$n_ok" -lt 74 ] || [ "$err_inesp" -gt 0 ] || [ "$n_col" -gt 1 ] || [ "$n_sig" -gt 0 ]; then
+		if [ "$n_ok" -lt 75 ] || [ "$err_inesp" -gt 0 ] || [ "$n_col" -gt 1 ] || [ "$n_sig" -gt 0 ]; then
 			echo "  [FALLO] recorrido $i fuera de umbral (err_inesperados=$err_inesp)"
 			grep -E '^(ERR |COLGADA|SEÑAL)' "$O/recorrido$i.txt" | head -n 10
 			FALLOS=$((FALLOS + 1))

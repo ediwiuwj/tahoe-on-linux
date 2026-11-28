@@ -20,7 +20,7 @@ case "${1:-}" in
 	-h|--help)
 		printf '%s\n' \
 			'Uso: tools/shell_survey.sh [orden ...]' \
-			'Sin argumentos, prueba las 79 órdenes del inventario con launchd.' \
+			'Sin argumentos, prueba las 80 órdenes del inventario con launchd.' \
 			'  -h, --help  Muestra esta ayuda.' \
 			'Variables: PLAZO (15 s por orden), LISTO (180 s para launchd), DEPURAR y ANTES.' \
 			"Ejemplo: tools/shell_survey.sh 'sw_vers' 'id'"
@@ -42,7 +42,7 @@ if [ $# -eq 0 ]; then
 		'printf "hola\n" | sed "s/hola/ok/"' 'find /etc -maxdepth 1' 'printf "a b\n" | xargs echo' 'sort /etc/hosts' 'curl -V' 'ssh -V' \
 		'kill -0 $$' 'sleep 1' 'touch /tmp/s && rm /tmp/s' 'mkdir -p /tmp/s/d && rm -r /tmp/s' \
 		'ln -s /tmp /tmp/sl && rm /tmp/sl' 'chmod 600 /etc/hosts' 'chown root /etc/hosts' 'xattr -l /etc/hosts' \
-		'open -h' 'osascript -e "return 1"' 'say -v ?' 'caffeinate -t 1' 'shutdown -k now' \
+		'open -h' 'osascript -e "return 1"' 'osascript -l JavaScript -e "21 * 2"' 'say -v ?' 'caffeinate -t 1' 'shutdown -k now' \
 		'softwareupdate -l' 'installer -help' 'startosinstall --usage' 'resetpassword -h' 'bless --getBoot'
 fi
 SCRIPT="n_ok=0; n_nd=0; n_err=0; n_col=0; n_sig=0

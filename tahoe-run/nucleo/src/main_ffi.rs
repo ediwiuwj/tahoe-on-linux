@@ -20,22 +20,24 @@
 #![allow(dead_code)]
 
 use core::arch::{global_asm, x86_64::_rdtsc};
+use core::cell::UnsafeCell;
 use core::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void, CStr};
 use core::ptr;
 use core::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
 
 use crate::runtime::{
-    apply_slide_v2_buf, buscar_home_passwd, buscar_rebanada_fat_x86_64, emulate_sidt_decodificar,
-    es_lib_cpu_sidt, es_subcache_nombre, guest_strip_root, parsear_macho_hdr64, parsear_proc_stat,
-    parsear_proc_status, patch_cpu_sidt_match, put_bsdinfo, put_bsdshortinfo, resolve_skip,
-    round_up, watch_path_args, ProcInfoSnap, SlideInfo2, PAGE, REG_EFL, REG_R10, REG_R8, REG_R9,
-    REG_RAX, REG_RBP, REG_RDI, REG_RDX, REG_RIP, REG_RSI, REG_RSP,
+    apply_slide_v2_buf, buscar_home_passwd, buscar_rebanada_fat_x86_64,
+    buscar_seccion_all_image_info, emulate_sidt_decodificar, es_lib_cpu_sidt, es_subcache_nombre,
+    guest_strip_root, parsear_macho_hdr64, parsear_proc_stat, parsear_proc_status,
+    patch_cpu_sidt_match, put_bsdinfo, put_bsdshortinfo, resolve_skip, round_up, watch_path_args,
+    ProcInfoSnap, SlideInfo2, PAGE, REG_EFL, REG_R10, REG_R8, REG_R9, REG_RAX, REG_RBP, REG_RDI,
+    REG_RDX, REG_RIP, REG_RSI, REG_RSP,
 };
 #[cfg(not(test))]
 use crate::runtime::NOCANCEL_ALIASES;
 use crate::runtime_ffi::{
-    Ctx, EmuFn, D_EBADF, D_EFAULT, D_EINTR, D_EINVAL, D_ENOENT, D_ENOSYS, D_ENOTSUP, D_EPERM,
-    D_ERANGE, D_EROFS, D_ESRCH, FD_INTERNAL_BASE, FD_INTERNAL_LIMIT,
+    kobj_lookup, Ctx, EmuFn, D_EBADF, D_EFAULT, D_EINTR, D_EINVAL, D_ENOENT, D_ENOSYS, D_ENOTSUP,
+    D_EPERM, D_ERANGE, D_EROFS, D_ESRCH, FD_INTERNAL_BASE, FD_INTERNAL_LIMIT, KO_THREAD,
 };
 
 mod sysnames {
@@ -119,13 +121,20 @@ const SIGUSR1: c_int = 10;
 const SIGSEGV: c_int = 11;
 const SIGUSR2: c_int = 12;
 const SIGSYS: c_int = 31;
+const SIG_THREAD_SUSPEND: c_int = 40; // SIGRTMIN (34) + 6
 
 const SA_SIGINFO: c_ulong = 4;
 const SA_RESTORER: c_ulong = 0x0400_0000;
 const SA_ONSTACK: c_ulong = 0x0800_0000;
+const SA_RESTART: c_ulong = 0x1000_0000;
 const SA_NODEFER: c_ulong = 0x4000_0000;
 const SS_DISABLE: c_int = 2;
 const SI_KERNEL: c_int = 0x80;
+
+const ESRCH: c_int = 3;
+const FUTEX_WAIT_PRIVATE: c_int = 128;
+const FUTEX_WAKE_PRIVATE: c_int = 129;
+const KERN_TERMINATED: i32 = 37;
 
 // Números de syscall de Linux x86_64.
 const SYS_READ: c_long = 0;
@@ -138,7 +147,9 @@ const SYS_RT_SIGACTION: c_long = 13;
 const SYS_GETRUSAGE: c_long = 98;
 const SYS_ARCH_PRCTL: c_long = 158;
 const SYS_GETTID: c_long = 186;
+const SYS_FUTEX: c_long = 202;
 const SYS_GETDENTS64: c_long = 217;
+const SYS_TGKILL: c_long = 234;
 const SYS_OPENAT: c_long = 257;
 const SYS_DUP3: c_long = 292;
 const SYS_GETRANDOM: c_long = 318;
@@ -535,6 +546,417 @@ pub static mut g_entry_rsp: u64 = 0;
 static LOGFD: AtomicI32 = AtomicI32::new(2);
 static MEMFD: AtomicI32 = AtomicI32::new(-1);
 static NEXT_PORT: AtomicU32 = AtomicU32::new(0x1103);
+static DYLD_ALL_IMAGE_INFO_ADDR: AtomicU64 = AtomicU64::new(0);
+static DYLD_ALL_IMAGE_INFO_SIZE: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn dyld_all_image_info_set(addr: u64, size: u64) {
+    DYLD_ALL_IMAGE_INFO_ADDR.store(addr, Ordering::Relaxed);
+    DYLD_ALL_IMAGE_INFO_SIZE.store(size, Ordering::Relaxed);
+}
+
+pub(crate) fn dyld_all_image_info_get() -> (u64, u64) {
+    (
+        DYLD_ALL_IMAGE_INFO_ADDR.load(Ordering::Relaxed),
+        DYLD_ALL_IMAGE_INFO_SIZE.load(Ordering::Relaxed),
+    )
+}
+
+// =========================================================================
+// Registro lock-free de hilos locales y suspensión Mach (thread_suspend/resume/get_state)
+// =========================================================================
+
+const MAX_LOCAL_THREADS: usize = 256;
+
+#[repr(C)]
+struct LocalThreadSlot {
+    port: AtomicU32,
+    tid: AtomicI32,
+    suspend_count: AtomicI32,
+    seq: AtomicU32,
+    parked: AtomicU32,
+    parked_seq: AtomicU32,
+    dirty: AtomicU32,
+    regs: UnsafeCell<[u64; 21]>,
+}
+
+// SAFETY: el acceso a `regs` está sincronizado mediante el protocolo atómico `parked`/`parked_seq`
+// (solo el hilo detenido escribe `regs` antes de publicar `parked_seq == parked`; el lector solo lee
+// cuando `parked_seq == parked` y el hilo está bloqueado en `futex`).
+unsafe impl Sync for LocalThreadSlot {}
+
+impl LocalThreadSlot {
+    const fn new() -> Self {
+        Self {
+            port: AtomicU32::new(0),
+            tid: AtomicI32::new(0),
+            suspend_count: AtomicI32::new(0),
+            seq: AtomicU32::new(0),
+            parked: AtomicU32::new(0),
+            parked_seq: AtomicU32::new(0),
+            dirty: AtomicU32::new(0),
+            regs: UnsafeCell::new([0u64; 21]),
+        }
+    }
+}
+
+static LOCAL_THREADS: [LocalThreadSlot; MAX_LOCAL_THREADS] =
+    [const { LocalThreadSlot::new() }; MAX_LOCAL_THREADS];
+
+fn thread_reg_register(port: u32, tid: i32) {
+    if port == 0 || tid <= 0 {
+        return;
+    }
+    for slot in &LOCAL_THREADS {
+        if slot.port.load(Ordering::Acquire) == port {
+            slot.suspend_count.store(0, Ordering::Relaxed);
+            slot.parked.store(0, Ordering::Relaxed);
+            slot.parked_seq.store(0, Ordering::Relaxed);
+            slot.dirty.store(0, Ordering::Relaxed);
+            slot.tid.store(tid, Ordering::Release);
+            return;
+        }
+    }
+    for slot in &LOCAL_THREADS {
+        if slot
+            .port
+            .compare_exchange(0, port, Ordering::AcqRel, Ordering::Relaxed)
+            .is_ok()
+        {
+            slot.suspend_count.store(0, Ordering::Relaxed);
+            slot.parked.store(0, Ordering::Relaxed);
+            slot.parked_seq.store(0, Ordering::Relaxed);
+            slot.dirty.store(0, Ordering::Relaxed);
+            slot.tid.store(tid, Ordering::Release);
+            return;
+        }
+    }
+}
+
+fn thread_reg_unregister(port: u32) {
+    if port == 0 {
+        return;
+    }
+    for slot in &LOCAL_THREADS {
+        if slot.port.load(Ordering::Acquire) == port {
+            slot.tid.store(0, Ordering::Release);
+            slot.parked.store(0, Ordering::Release);
+            slot.suspend_count.store(0, Ordering::Release);
+            slot.dirty.store(0, Ordering::Release);
+            // SAFETY: despierta cualquier `thread_suspend` concurrente esperando `parked_seq`.
+            unsafe {
+                let _ = syscall(SYS_FUTEX, slot.parked_seq.as_ptr(), FUTEX_WAKE_PRIVATE, i32::MAX);
+                let _ = syscall(SYS_FUTEX, slot.parked.as_ptr(), FUTEX_WAKE_PRIVATE, i32::MAX);
+            }
+            slot.port.store(0, Ordering::Release);
+            return;
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn thread_reg_forked_child() {
+    for slot in &LOCAL_THREADS {
+        slot.tid.store(0, Ordering::Relaxed);
+        slot.suspend_count.store(0, Ordering::Relaxed);
+        slot.seq.store(0, Ordering::Relaxed);
+        slot.parked.store(0, Ordering::Relaxed);
+        slot.parked_seq.store(0, Ordering::Relaxed);
+        slot.dirty.store(0, Ordering::Relaxed);
+        slot.port.store(0, Ordering::Relaxed);
+    }
+    // SAFETY: consulta el TID real del hilo sobreviviente tras `fork()`.
+    let tid = unsafe { syscall(SYS_GETTID) as i32 };
+    thread_reg_register(tahoe_g_thread_port_get(), tid);
+}
+
+fn thread_reg_find_by_port(port: u32) -> Option<&'static LocalThreadSlot> {
+    if port == 0 {
+        return None;
+    }
+    for slot in &LOCAL_THREADS {
+        if slot.port.load(Ordering::Acquire) == port {
+            return Some(slot);
+        }
+    }
+    let mut kt: c_int = 0;
+    let mut tid: i32 = 0;
+    // SAFETY: `kobj_lookup` escribe en `kt` y `tid`.
+    if unsafe { kobj_lookup(port, &mut kt, &mut tid) } != 0 && kt == KO_THREAD && tid > 0 {
+        for slot in &LOCAL_THREADS {
+            if slot.tid.load(Ordering::Acquire) == tid && slot.port.load(Ordering::Acquire) != 0 {
+                return Some(slot);
+            }
+        }
+    }
+    None
+}
+
+fn thread_reg_find_by_port_or_tid(port: u32, tid: i32) -> Option<&'static LocalThreadSlot> {
+    for slot in &LOCAL_THREADS {
+        if slot.port.load(Ordering::Acquire) == port {
+            return Some(slot);
+        }
+    }
+    if tid > 0 {
+        for slot in &LOCAL_THREADS {
+            if slot.tid.load(Ordering::Acquire) == tid && slot.port.load(Ordering::Acquire) != 0 {
+                return Some(slot);
+            }
+        }
+    }
+    None
+}
+
+extern "C" fn on_sig_suspend(_sig: c_int, _si: *mut c_void, v: *mut c_void) {
+    // SAFETY: manejador de señal async-signal-safe; no toma cerrojos ni usa memoria dinámica.
+    unsafe {
+        let tls = tahoe_core_tls();
+        let prev_sel = (*tls).selector;
+        (*tls).selector = SYSCALL_DISPATCH_FILTER_ALLOW;
+        let port = tahoe_g_thread_port_get();
+        let my_tid = syscall(SYS_GETTID) as i32;
+        if let Some(slot) = thread_reg_find_by_port_or_tid(port, my_tid) {
+            loop {
+                let target_seq = slot.parked.load(Ordering::Acquire);
+                if target_seq == 0 {
+                    break;
+                }
+                // Si el hilo está dentro de `on_sigsys`, su contexto invitado está en `(*t_cur).uc`.
+                let t_cur = (*tls).t_cur;
+                let guest_uc = if !t_cur.is_null() && !(*t_cur).uc.is_null() {
+                    (*t_cur).uc
+                } else {
+                    v
+                };
+                if !guest_uc.is_null() {
+                    let g_ptr = guest_uc.cast::<u8>().add(UC_GREGS_OFF).cast::<u64>();
+                    let mut gregs = [0u64; 18];
+                    ptr::copy_nonoverlapping(g_ptr, gregs.as_mut_ptr(), 18);
+                    let st = crate::mach_mig::gregs_a_x86_thread_state64(&gregs);
+                    ptr::write(slot.regs.get(), st);
+                }
+                slot.parked_seq.store(target_seq, Ordering::Release);
+                let _ = syscall(
+                    SYS_FUTEX,
+                    slot.parked_seq.as_ptr(),
+                    FUTEX_WAKE_PRIVATE,
+                    i32::MAX,
+                );
+                while slot.parked.load(Ordering::Acquire) == target_seq {
+                    let _ = syscall(
+                        SYS_FUTEX,
+                        slot.parked.as_ptr(),
+                        FUTEX_WAIT_PRIVATE,
+                        target_seq,
+                        ptr::null::<Timespec>(),
+                    );
+                }
+                if slot.dirty.swap(0, Ordering::AcqRel) != 0 && !guest_uc.is_null() {
+                    let g_ptr = guest_uc.cast::<u8>().add(UC_GREGS_OFF).cast::<u64>();
+                    let mut gregs = [0u64; 18];
+                    ptr::copy_nonoverlapping(g_ptr, gregs.as_mut_ptr(), 18);
+                    let st = ptr::read(slot.regs.get());
+                    crate::mach_mig::x86_thread_state64_a_gregs(&st, &mut gregs);
+                    ptr::copy_nonoverlapping(gregs.as_ptr(), g_ptr, 18);
+                }
+            }
+        }
+        (*tls).selector = prev_sel;
+    }
+}
+
+fn wait_for_parked(slot: &LocalThreadSlot, target_seq: u32, tid: i32) -> bool {
+    let ts = Timespec {
+        tv_sec: 0,
+        tv_nsec: 5_000_000, // 5 ms por intento antes de re-señalar si hubo carrera
+    };
+    let mut tries = 0u32;
+    while slot.parked_seq.load(Ordering::Acquire) != target_seq {
+        if slot.tid.load(Ordering::Acquire) != tid || slot.parked.load(Ordering::Acquire) != target_seq {
+            return false;
+        }
+        let cur_pseq = slot.parked_seq.load(Ordering::Acquire);
+        if cur_pseq == target_seq {
+            break;
+        }
+        // SAFETY: `FUTEX_WAIT_PRIVATE` sobre `slot.parked_seq` con plazo acotado.
+        unsafe {
+            let _ = syscall(
+                SYS_FUTEX,
+                slot.parked_seq.as_ptr(),
+                FUTEX_WAIT_PRIVATE,
+                cur_pseq,
+                &ts as *const Timespec,
+            );
+        }
+        if slot.parked_seq.load(Ordering::Acquire) == target_seq {
+            break;
+        }
+        tries += 1;
+        if tries >= 200 {
+            return false;
+        }
+        // SAFETY: reenvía `SIG_THREAD_SUSPEND` si la señal previa coincidió con salida de handler.
+        let r = unsafe { syscall(SYS_TGKILL, getpid() as c_long, tid as c_long, SIG_THREAD_SUSPEND as c_long) };
+        if r < 0 && unsafe { *__errno_location() } == ESRCH {
+            return false;
+        }
+    }
+    true
+}
+
+pub(crate) fn mach_thread_suspend(port: u32) -> i32 {
+    let Some(slot) = thread_reg_find_by_port(port) else {
+        return KERN_TERMINATED;
+    };
+    let tid = slot.tid.load(Ordering::Acquire);
+    if tid <= 0 {
+        return KERN_TERMINATED;
+    }
+    // SAFETY: `SYS_GETTID`.
+    let my_tid = unsafe { syscall(SYS_GETTID) as i32 };
+    if tid == my_tid {
+        slot.suspend_count.fetch_add(1, Ordering::AcqRel);
+        return KERN_SUCCESS as i32;
+    }
+    let prev = slot.suspend_count.fetch_add(1, Ordering::AcqRel);
+    if prev == 0 {
+        let my_seq = slot.seq.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+        let my_seq = if my_seq == 0 {
+            slot.seq.fetch_add(1, Ordering::AcqRel).wrapping_add(1)
+        } else {
+            my_seq
+        };
+        slot.parked.store(my_seq, Ordering::Release);
+        // SAFETY: envía `SIG_THREAD_SUSPEND` al hilo destino del mismo proceso.
+        let r = unsafe { syscall(SYS_TGKILL, getpid() as c_long, tid as c_long, SIG_THREAD_SUSPEND as c_long) };
+        if r < 0 && unsafe { *__errno_location() } == ESRCH {
+            slot.parked.store(0, Ordering::Release);
+            slot.suspend_count.fetch_sub(1, Ordering::AcqRel);
+            return KERN_TERMINATED;
+        }
+        if !wait_for_parked(slot, my_seq, tid) {
+            slot.parked.store(0, Ordering::Release);
+            slot.suspend_count.fetch_sub(1, Ordering::AcqRel);
+            // SAFETY: despierta el hilo si llegó a entrar tarde al manejador.
+            unsafe {
+                let _ = syscall(SYS_FUTEX, slot.parked.as_ptr(), FUTEX_WAKE_PRIVATE, i32::MAX);
+            }
+            return KERN_TERMINATED;
+        }
+    } else {
+        let cur_seq = slot.parked.load(Ordering::Acquire);
+        if cur_seq != 0 {
+            let _ = wait_for_parked(slot, cur_seq, tid);
+        }
+    }
+    KERN_SUCCESS as i32
+}
+
+pub(crate) fn mach_thread_resume(port: u32) -> i32 {
+    let Some(slot) = thread_reg_find_by_port(port) else {
+        return KERN_TERMINATED;
+    };
+    loop {
+        let cur = slot.suspend_count.load(Ordering::Acquire);
+        if cur <= 0 {
+            return KERN_FAILURE as i32;
+        }
+        if slot
+            .suspend_count
+            .compare_exchange(cur, cur - 1, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            if cur == 1 {
+                slot.parked.store(0, Ordering::Release);
+                // SAFETY: despierta el hilo pausado en `on_sig_suspend`.
+                unsafe {
+                    let _ = syscall(SYS_FUTEX, slot.parked.as_ptr(), FUTEX_WAKE_PRIVATE, i32::MAX);
+                }
+            }
+            return KERN_SUCCESS as i32;
+        }
+    }
+}
+
+pub(crate) fn mach_thread_get_state(port: u32, out: &mut [u64; 21]) -> i32 {
+    // SAFETY: consulta el hilo actual.
+    let my_port = tahoe_g_thread_port_get();
+    let my_tid = unsafe { syscall(SYS_GETTID) as i32 };
+    if port == my_port {
+        // SAFETY: lee el `ucontext_t` del invitado actual desde `(*t_cur).uc`.
+        unsafe {
+            let t_cur = (*tahoe_core_tls()).t_cur;
+            if !t_cur.is_null() && !(*t_cur).uc.is_null() {
+                let g_ptr = (*t_cur).uc.cast::<u8>().add(UC_GREGS_OFF).cast::<u64>();
+                let mut gregs = [0u64; 18];
+                ptr::copy_nonoverlapping(g_ptr, gregs.as_mut_ptr(), 18);
+                *out = crate::mach_mig::gregs_a_x86_thread_state64(&gregs);
+                return KERN_SUCCESS as i32;
+            }
+        }
+        out.fill(0);
+        return KERN_SUCCESS as i32;
+    }
+    let Some(slot) = thread_reg_find_by_port(port) else {
+        return KERN_TERMINATED;
+    };
+    let tid = slot.tid.load(Ordering::Acquire);
+    if tid <= 0 {
+        return KERN_TERMINATED;
+    }
+    if tid == my_tid {
+        return mach_thread_get_state(my_port, out);
+    }
+    let cur_seq = slot.parked.load(Ordering::Acquire);
+    if cur_seq != 0 {
+        if !wait_for_parked(slot, cur_seq, tid) {
+            return KERN_TERMINATED;
+        }
+        // SAFETY: el hilo está pausado en `on_sig_suspend` con `parked_seq == cur_seq`.
+        *out = unsafe { ptr::read(slot.regs.get()) };
+        return KERN_SUCCESS as i32;
+    }
+    // Hilo en ejecución: suspender brevemente para capturar una foto coherente de registros.
+    let kr = mach_thread_suspend(port);
+    if kr != KERN_SUCCESS as i32 {
+        return kr;
+    }
+    // SAFETY: el hilo quedó pausado por `mach_thread_suspend`.
+    *out = unsafe { ptr::read(slot.regs.get()) };
+    let _ = mach_thread_resume(port);
+    KERN_SUCCESS as i32
+}
+
+pub(crate) fn mach_thread_set_state(port: u32, st: &[u64; 21]) -> i32 {
+    let my_port = tahoe_g_thread_port_get();
+    if port == my_port {
+        // SAFETY: modifica el `ucontext_t` invitado del hilo actual.
+        unsafe {
+            let t_cur = (*tahoe_core_tls()).t_cur;
+            if !t_cur.is_null() && !(*t_cur).uc.is_null() {
+                let g_ptr = (*t_cur).uc.cast::<u8>().add(UC_GREGS_OFF).cast::<u64>();
+                let mut gregs = [0u64; 18];
+                ptr::copy_nonoverlapping(g_ptr, gregs.as_mut_ptr(), 18);
+                crate::mach_mig::x86_thread_state64_a_gregs(st, &mut gregs);
+                ptr::copy_nonoverlapping(gregs.as_ptr(), g_ptr, 18);
+            }
+        }
+        return KERN_SUCCESS as i32;
+    }
+    let Some(slot) = thread_reg_find_by_port(port) else {
+        return KERN_TERMINATED;
+    };
+    if slot.tid.load(Ordering::Acquire) <= 0 {
+        return KERN_TERMINATED;
+    }
+    if slot.parked.load(Ordering::Acquire) != 0 {
+        // SAFETY: el hilo está pausado en `on_sig_suspend`.
+        unsafe { ptr::write(slot.regs.get(), *st) };
+        slot.dirty.store(1, Ordering::Release);
+    }
+    KERN_SUCCESS as i32
+}
 static SC_COUNT: [AtomicU64; 4] = [
     AtomicU64::new(0),
     AtomicU64::new(0),
@@ -1721,6 +2143,11 @@ fn load_macho(path: *const c_char, slide: u64) -> LoadedImage {
             }
             pos += cmdsize;
         }
+        if mh.filetype == 7 {
+            if let Some((addr, size)) = buscar_seccion_all_image_info(cmds, mh.ncmds, slide) {
+                dyld_all_image_info_set(addr, size);
+            }
+        }
         if have_main && out.mh != 0 {
             out.entry = out.mh.wrapping_add(entryoff);
         }
@@ -2610,6 +3037,18 @@ unsafe extern "C" fn bsd_proc_info(c: *mut Ctx) -> c_long {
         let bufsz = (*c).a[5] as usize;
 
         if call == 15 {
+            // PROC_INFO_CALL_SETDYLD_INFO: dyld actualiza la ubicación de `dyld_all_image_infos`
+            // (p. ej. al pivotar a la copia residente en `dyld_shared_cache`).
+            if (pid == 0 || pid == getpid()) && buf != 0 && bufsz > 0 {
+                dyld_all_image_info_set(buf, bufsz as u64);
+                if trace_all != 0 {
+                    logf_(
+                        c"    proc_info(SETDYLD_INFO): addr=0x%lx size=0x%zx\n".as_ptr(),
+                        buf,
+                        bufsz,
+                    );
+                }
+            }
             return 0;
         }
         if call == 1 {
@@ -3447,6 +3886,7 @@ pub extern "C" fn reenable_dispatch() {
 pub extern "C" fn guest_thread_done() {
     // SAFETY: desactiva el despacho de syscalls y libera la pila alterna del hilo actual.
     unsafe {
+        thread_reg_unregister(tahoe_g_thread_port_get());
         emu_signal_thread_done();
         let tls = tahoe_core_tls();
         (*tls).selector = SYSCALL_DISPATCH_FILTER_ALLOW;
@@ -3488,6 +3928,7 @@ pub extern "C" fn enter_guest_thread(
         emu_signal_thread_enter();
         let tls = tahoe_core_tls();
         (*tls).g_thread_port = a1 as u32;
+        thread_reg_register(a1 as u32, syscall(SYS_GETTID) as i32);
         if (*tls).alt_stack.is_null() {
             let sp = mmap(
                 ptr::null_mut(),
@@ -3621,6 +4062,20 @@ fn install_dispatch() {
     unsafe {
         tahoe_sigaction(SIGSEGV, on_sigsegv);
         tahoe_sigaction(SIGBUS, on_sigsegv);
+        let ks_susp = KernelSigaction {
+            handler: on_sig_suspend as *const () as *const c_void,
+            flags: SA_SIGINFO | SA_RESTART | SA_ONSTACK | SA_RESTORER,
+            restorer: tahoe_restorer as *const () as *const c_void,
+            mask: 0,
+        };
+        let _ = syscall(
+            SYS_RT_SIGACTION,
+            SIG_THREAD_SUSPEND,
+            &ks_susp as *const KernelSigaction,
+            ptr::null::<c_void>(),
+            8usize,
+        );
+        thread_reg_register(PORT_THREAD_SELF, syscall(SYS_GETTID) as i32);
         let ks_ill = KernelSigaction {
             handler: on_sigill as *const () as *const c_void,
             flags: SA_SIGINFO | SA_ONSTACK | SA_RESTORER,

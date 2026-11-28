@@ -555,6 +555,45 @@ pub fn buscar_rebanada_fat_x86_64(cabecera_fat: &[u8]) -> Option<u64> {
     None
 }
 
+/// Busca la sección `__all_image_info` en los comandos `LC_SEGMENT_64` de un binario Mach-O
+/// (típicamente `dyld`, en `__DATA_DIRTY,__all_image_info` o `__DATA,__all_image_info`) y devuelve
+/// `(direccion_deslizada, tamano)`.
+pub fn buscar_seccion_all_image_info(cmds: &[u8], ncmds: u32, slide: u64) -> Option<(u64, u64)> {
+    const LC_SEGMENT_64: u32 = 0x19;
+    const SEG64_SIZE: usize = 72;
+    const SECT64_SIZE: usize = 80;
+    let mut pos = 0usize;
+    for _ in 0..ncmds {
+        if pos + 8 > cmds.len() {
+            break;
+        }
+        let cmd = u32::from_le_bytes(cmds[pos..pos + 4].try_into().unwrap());
+        let cmdsize = u32::from_le_bytes(cmds[pos + 4..pos + 8].try_into().unwrap()) as usize;
+        if cmdsize < 8 || pos + cmdsize > cmds.len() {
+            break;
+        }
+        if cmd == LC_SEGMENT_64 && cmdsize >= SEG64_SIZE {
+            let nsects = u32::from_le_bytes(cmds[pos + 64..pos + 68].try_into().unwrap()) as usize;
+            let seg_end = pos + cmdsize;
+            for i in 0..nsects {
+                let so = pos + SEG64_SIZE + i * SECT64_SIZE;
+                if so + SECT64_SIZE > seg_end {
+                    break;
+                }
+                let raw_name = &cmds[so..so + 16];
+                let name_len = raw_name.iter().position(|&b| b == 0).unwrap_or(16);
+                if &raw_name[..name_len] == b"__all_image_info" {
+                    let addr = u64::from_le_bytes(cmds[so + 32..so + 40].try_into().unwrap());
+                    let size = u64::from_le_bytes(cmds[so + 40..so + 48].try_into().unwrap());
+                    return Some((addr.wrapping_add(slide), size));
+                }
+            }
+        }
+        pos += cmdsize;
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -710,5 +749,32 @@ mod tests {
         let pw = b"root:x:0:0:root:/root:/bin/bash\nuser:x:1000:1000::/home/user:/bin/sh\n";
         assert_eq!(buscar_home_passwd(pw, 1000), Some(&b"/home/user"[..]));
         assert_eq!(buscar_home_passwd(pw, 999), None);
+    }
+
+    #[test]
+    fn busca_seccion_all_image_info_en_macho() {
+        // Construye un comando LC_SEGMENT_64 (72 bytes) con 2 secciones (2 * 80 bytes).
+        let cmdsize = 72 + 2 * 80;
+        let mut cmds = vec![0u8; cmdsize];
+        cmds[0..4].copy_from_slice(&0x19u32.to_le_bytes()); // LC_SEGMENT_64
+        cmds[4..8].copy_from_slice(&(cmdsize as u32).to_le_bytes());
+        cmds[8..20].copy_from_slice(b"__DATA_DIRTY");
+        cmds[64..68].copy_from_slice(&2u32.to_le_bytes()); // nsects = 2
+        // Sección 0: __data
+        let s0 = 72;
+        cmds[s0..s0 + 6].copy_from_slice(b"__data");
+        // Sección 1: __all_image_info en 0xd7000, tamaño 0x170
+        let s1 = 72 + 80;
+        cmds[s1..s1 + 16].copy_from_slice(b"__all_image_info");
+        cmds[s1 + 32..s1 + 40].copy_from_slice(&0xd_7000u64.to_le_bytes());
+        cmds[s1 + 40..s1 + 48].copy_from_slice(&0x170u64.to_le_bytes());
+
+        assert_eq!(
+            buscar_seccion_all_image_info(&cmds, 1, 0x7ff0_0000_0000),
+            Some((0x7ff0_000d_7000, 0x170))
+        );
+        // Sin sección coincidente -> None
+        cmds[s1..s1 + 16].copy_from_slice(b"__otra_seccion\0\0");
+        assert_eq!(buscar_seccion_all_image_info(&cmds, 1, 0), None);
     }
 }

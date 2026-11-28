@@ -289,6 +289,7 @@ extern "C" {
     fn fileport_forked_child();
     fn memfd_reopen();
     fn reenable_dispatch();
+    fn thread_reg_forked_child();
     fn execwatch_notify();
     fn ports_inherit_env(out: *mut [c_char; 40], max: c_int) -> c_int;
     fn cred_euid() -> u32;
@@ -2917,6 +2918,7 @@ unsafe extern "C" fn bsd_fork(c: *mut Ctx) -> c_long {
             ports_forked_child();
             fileport_forked_child();
             reenable_dispatch();
+            thread_reg_forked_child();
         }
     }
     // SAFETY: `c` es válido.

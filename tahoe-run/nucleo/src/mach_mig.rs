@@ -37,6 +37,132 @@ pub fn ool(id:i32,direccion:u64,len:u32,cantidad:u32,puertos:u32,extra:u32,tiene
     else {u32_en(&mut r.bytes,52,cantidad);}
     r
 }
+pub const TASK_DYLD_ALL_IMAGE_INFO_64: i32 = 1;
+pub const X86_THREAD_STATE64: i32 = 4;
+pub const X86_EXCEPTION_STATE64: i32 = 6;
+pub const X86_THREAD_STATE: i32 = 7;
+
+/// Convierte `ucontext_t.uc_mcontext.gregs` (Linux x86_64, 18 registros `R8..EFL`)
+/// en `x86_thread_state64_t` de Darwin (21 `u64`: `rax..r15, rip, rflags, cs, fs, gs`).
+pub fn gregs_a_x86_thread_state64(g: &[u64; 18]) -> [u64; 21] {
+    [
+        g[13], // rax
+        g[11], // rbx
+        g[14], // rcx
+        g[12], // rdx
+        g[8],  // rdi
+        g[9],  // rsi
+        g[10], // rbp
+        g[15], // rsp
+        g[0],  // r8
+        g[1],  // r9
+        g[2],  // r10
+        g[3],  // r11
+        g[4],  // r12
+        g[5],  // r13
+        g[6],  // r14
+        g[7],  // r15
+        g[16], // rip
+        g[17], // rflags
+        0x2b,  // cs (usuario x86_64 en macOS)
+        0,     // fs
+        0,     // gs
+    ]
+}
+
+/// Aplica un `x86_thread_state64_t` de Darwin sobre `gregs` de Linux x86_64.
+pub fn x86_thread_state64_a_gregs(st: &[u64; 21], g: &mut [u64; 18]) {
+    g[13] = st[0];  // rax
+    g[11] = st[1];  // rbx
+    g[14] = st[2];  // rcx
+    g[12] = st[3];  // rdx
+    g[8] = st[4];   // rdi
+    g[9] = st[5];   // rsi
+    g[10] = st[6];  // rbp
+    g[15] = st[7];  // rsp
+    g[0] = st[8];   // r8
+    g[1] = st[9];   // r9
+    g[2] = st[10];  // r10
+    g[3] = st[11];  // r11
+    g[4] = st[12];  // r12
+    g[5] = st[13];  // r13
+    g[6] = st[14];  // r14
+    g[7] = st[15];  // r15
+    g[16] = st[16]; // rip
+    g[17] = st[17]; // rflags
+}
+
+/// Serializa la respuesta de `thread_get_state` (`flavor = 4, 6 o 7`) en palabras de 32 bits.
+pub fn codificar_thread_state(flavor: i32, st: &[u64; 21], cap: u32, out: &mut [u8; 176]) -> Option<u32> {
+    out.fill(0);
+    match flavor {
+        X86_THREAD_STATE64 => {
+            if cap < 42 {
+                return None;
+            }
+            for (i, &w) in st.iter().enumerate() {
+                out[i * 8..i * 8 + 8].copy_from_slice(&w.to_le_bytes());
+            }
+            Some(42)
+        }
+        X86_THREAD_STATE => {
+            if cap < 44 {
+                return None;
+            }
+            out[0..4].copy_from_slice(&X86_THREAD_STATE64.to_le_bytes());
+            out[4..8].copy_from_slice(&42i32.to_le_bytes());
+            for (i, &w) in st.iter().enumerate() {
+                out[8 + i * 8..16 + i * 8].copy_from_slice(&w.to_le_bytes());
+            }
+            Some(44)
+        }
+        X86_EXCEPTION_STATE64 => {
+            if cap < 4 {
+                return None;
+            }
+            Some(4)
+        }
+        _ => None,
+    }
+}
+
+/// Decodifica `new_state` de `thread_set_state` (`flavor = 4 o 7`) en `[u64; 21]`.
+pub fn decodificar_thread_state(flavor: i32, raw: &[u8]) -> Option<[u64; 21]> {
+    let body = match flavor {
+        X86_THREAD_STATE64 if raw.len() >= 168 => &raw[..168],
+        X86_THREAD_STATE if raw.len() >= 176 => {
+            let inner = i32::from_le_bytes(raw[0..4].try_into().unwrap());
+            if inner != X86_THREAD_STATE64 {
+                return None;
+            }
+            &raw[8..176]
+        }
+        _ => return None,
+    };
+    let mut st = [0u64; 21];
+    for (i, slot) in st.iter_mut().enumerate() {
+        *slot = u64::from_le_bytes(body[i * 8..i * 8 + 8].try_into().unwrap());
+    }
+    Some(st)
+}
+
+/// Serializa `struct task_dyld_info` (`flavor = 17`) según la capacidad solicitada en palabras
+/// de 32 bits (`TASK_DYLD_INFO_COUNT = 5`, o `4` en el formato previo sin `all_image_info_format`).
+pub fn codificar_task_dyld_info(addr: u64, size: u64, cap: i32, out: &mut [u8; 20]) -> Option<i32> {
+    if cap < 4 {
+        return None;
+    }
+    out.fill(0);
+    out[0..8].copy_from_slice(&addr.to_le_bytes());
+    out[8..16].copy_from_slice(&size.to_le_bytes());
+    if cap >= 5 {
+        out[16..20].copy_from_slice(&TASK_DYLD_ALL_IMAGE_INFO_64.to_le_bytes());
+        Some(5)
+    } else {
+        Some(4)
+    }
+}
+
 pub fn disposicion_recibida(tx:u32) -> u32 {
     match tx { 16=>16,17|19|20=>17,18|21=>18,_=>tx }
 }
@@ -55,5 +181,35 @@ mod tests {
         let r=ool(419,0x123456789abc,4,1,1,0,0);assert_eq!(r.len,56);
         assert_eq!(&r.bytes[28..36],&0x123456789abcu64.to_le_bytes());assert_eq!(r.bytes[38],17);assert_eq!(r.bytes[39],2);assert_eq!(word(&r,52),1);
         let r=ool(204,4096,80,20,0,2,1);assert_eq!(r.len,60);assert_eq!(r.bytes[37],1);assert_eq!(r.bytes[39],1);assert_eq!(word(&r,40),80);assert_eq!(word(&r,52),2);assert_eq!(word(&r,56),20);
+    }
+    #[test] fn task_dyld_info_codifica_formatos_y_valida_capacidad(){
+        let mut buf = [0u8; 20];
+        assert_eq!(codificar_task_dyld_info(0x7ff8_4352_0000, 0x170, 3, &mut buf), None);
+        assert_eq!(codificar_task_dyld_info(0x7ff8_4352_0000, 0x170, 4, &mut buf), Some(4));
+        assert_eq!(u64::from_le_bytes(buf[0..8].try_into().unwrap()), 0x7ff8_4352_0000);
+        assert_eq!(u64::from_le_bytes(buf[8..16].try_into().unwrap()), 0x170);
+        assert_eq!(i32::from_le_bytes(buf[16..20].try_into().unwrap()), 0);
+        assert_eq!(codificar_task_dyld_info(0x7ff8_4352_0000, 0x170, 5, &mut buf), Some(5));
+        assert_eq!(i32::from_le_bytes(buf[16..20].try_into().unwrap()), TASK_DYLD_ALL_IMAGE_INFO_64);
+    }
+    #[test] fn thread_state64_roundtrip_y_codificacion(){
+        let mut g = [0u64; 18];
+        for (i, slot) in g.iter_mut().enumerate() { *slot = 0x1000 + i as u64; }
+        let st = gregs_a_x86_thread_state64(&g);
+        assert_eq!(st[0], g[13]); // rax
+        assert_eq!(st[7], g[15]); // rsp
+        assert_eq!(st[16], g[16]); // rip
+        assert_eq!(st[18], 0x2b); // cs
+        let mut g2 = [0u64; 18];
+        x86_thread_state64_a_gregs(&st, &mut g2);
+        assert_eq!(g2, g);
+
+        let mut raw = [0u8; 176];
+        assert_eq!(codificar_thread_state(X86_THREAD_STATE64, &st, 41, &mut raw), None);
+        assert_eq!(codificar_thread_state(X86_THREAD_STATE64, &st, 42, &mut raw), Some(42));
+        assert_eq!(decodificar_thread_state(X86_THREAD_STATE64, &raw[..168]), Some(st));
+        assert_eq!(codificar_thread_state(X86_THREAD_STATE, &st, 44, &mut raw), Some(44));
+        assert_eq!(decodificar_thread_state(X86_THREAD_STATE, &raw), Some(st));
+        assert_eq!(codificar_thread_state(X86_EXCEPTION_STATE64, &st, 4, &mut raw), Some(4));
     }
 }

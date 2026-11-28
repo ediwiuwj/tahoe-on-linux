@@ -1230,6 +1230,22 @@ fn mig_task_info(req: &MachHdr, m: &[u8], r: &mut [u8]) -> usize {
             kpid = pid_actual();
         }
     }
+    if flavor == 17 {
+        let (addr, size) = if kpid == pid_actual() {
+            crate::main_ffi::dyld_all_image_info_get()
+        } else {
+            (0, 0)
+        };
+        let mut o = [0u8; 20];
+        let Some(words) = mach_mig::codificar_task_dyld_info(addr, size, cap, &mut o) else {
+            return reply_begin(r, req, KERN_INVALID_ARG);
+        };
+        let n = reply_begin(r, req, KERN_SUCCESS);
+        r[n..n + 4].copy_from_slice(&words.to_le_bytes());
+        let nb = (words as usize) * 4;
+        r[n + 4..n + 4 + nb].copy_from_slice(&o[..nb]);
+        return n + 4 + nb;
+    }
     let need = match flavor {
         5 => 10,
         20 => 12,
@@ -1869,9 +1885,52 @@ unsafe extern "C" fn mach_msg2(c: *mut Ctx) -> c_long {
 
     // Despacho MIG de objetos del núcleo.
     let mut n: usize = match h.id {
-        217 | 3616 | 3440 | 3420 | 4803 | 4809 | 4810 | 225 | 413 | 414 | 416 | 8000 | 8001 => {
+        // 3413 = task_set_exception_ports, 3613 = thread_set_exception_ports
+        217 | 3413 | 3613 | 3616 | 3440 | 3420 | 4803 | 4809 | 4810 | 225 | 413 | 414 | 416 | 8000 | 8001 => {
             reply_begin(rep, &h, KERN_SUCCESS)
         }
+        3603 => {
+            if req.len() < 40 {
+                reply_begin(rep, &h, KERN_INVALID_ARG)
+            } else {
+                let flavor = i32::from_le_bytes(req[32..36].try_into().unwrap());
+                let cap = u32::from_le_bytes(req[36..40].try_into().unwrap());
+                let mut st = [0u64; 21];
+                let kr = crate::main_ffi::mach_thread_get_state(h.remote, &mut st);
+                if kr != KERN_SUCCESS {
+                    reply_begin(rep, &h, kr)
+                } else {
+                    let mut buf = [0u8; 176];
+                    if let Some(words) = mach_mig::codificar_thread_state(flavor, &st, cap, &mut buf) {
+                        let n = reply_begin(rep, &h, KERN_SUCCESS);
+                        rep[n..n + 4].copy_from_slice(&words.to_le_bytes());
+                        let nb = (words as usize) * 4;
+                        rep[n + 4..n + 4 + nb].copy_from_slice(&buf[..nb]);
+                        n + 4 + nb
+                    } else {
+                        reply_begin(rep, &h, KERN_INVALID_ARG)
+                    }
+                }
+            }
+        }
+        3604 => {
+            if req.len() < 40 {
+                reply_begin(rep, &h, KERN_INVALID_ARG)
+            } else {
+                let flavor = i32::from_le_bytes(req[32..36].try_into().unwrap());
+                let cnt = u32::from_le_bytes(req[36..40].try_into().unwrap()) as usize;
+                let nb = cnt.saturating_mul(4);
+                if 40 + nb > req.len() {
+                    reply_begin(rep, &h, KERN_INVALID_ARG)
+                } else if let Some(st) = mach_mig::decodificar_thread_state(flavor, &req[40..40 + nb]) {
+                    reply_begin(rep, &h, crate::main_ffi::mach_thread_set_state(h.remote, &st))
+                } else {
+                    reply_begin(rep, &h, KERN_INVALID_ARG)
+                }
+            }
+        }
+        3605 => reply_begin(rep, &h, crate::main_ffi::mach_thread_suspend(h.remote)),
+        3606 => reply_begin(rep, &h, crate::main_ffi::mach_thread_resume(h.remote)),
         5403 | 3442 => reply_begin(rep, &h, KERN_NOT_SUPPORTED),
         3415 => reply_begin(rep, &h, KERN_FAILURE),
         412 => reply_begin(rep, &h, KERN_INVALID_ARG),

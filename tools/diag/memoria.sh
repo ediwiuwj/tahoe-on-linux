@@ -24,7 +24,10 @@ rm -f "$D/smaps.1" "$D/smaps.2"; : > "$D/memoria.txt"
 # Pid de Linux del proceso cuyo programa de macOS (el último ejecutable que cargó, tipo=2) es $PROG.
 pid_de() {
 	local ns s n p
-	for p in $(pgrep -x tahoe-run); do ns=$(readlink /proc/$p/ns/pid 2>/dev/null) && [ -n "$ns" ] && break; done
+	for p in $(pgrep -x tahoe-run); do
+		[ "$(awk '/^NSpid/{if (NF > 2) print $NF}' /proc/$p/status 2>/dev/null)" = 1 ] || continue
+		ns=$(readlink /proc/$p/ns/pid 2>/dev/null) && [ -n "$ns" ] && break
+	done
 	[ -z "$ns" ] && return
 	local progs; progs=$(tail -n +"$desde" "$LOG" 2>/dev/null | LC_ALL=C grep -ao "<[0-9]*> cargado [^ ]* .* tipo=2" |
 		awk '{gsub(/[<>]/,"",$1); p[$1]=$3} END{for (k in p) print k, p[k]}')
