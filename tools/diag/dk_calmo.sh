@@ -2,6 +2,7 @@
 # dk_calmo.sh [espera]: diskutil con el sistema ya asentado (no en pleno arranque, que tarda 2–3 min en calmarse).
 # Arranca el macOS completo, espera a que launchd responda y luego «espera» segundos más (150), y cronometra órdenes de
 # disco (repetidas) con su código de salida, tiempo y número de líneas. Siempre limpia.
+case "${1:-}" in -h|--help) awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0"; exit 0 ;; esac
 DIAG="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"; REPO="$(cd "$DIAG/../.." && pwd)"
 D="${TAHOE_DIAG_DIR:-$HOME/.cache/tahoe-diag}"; O="$D/dk_calmo"; rm -rf "$O"; mkdir -p "$O"
 cd "$REPO" || exit 1

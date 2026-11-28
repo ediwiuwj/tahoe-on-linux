@@ -7,6 +7,7 @@
 #   MSGS/IOKS   programas cuyos mensajes Mach / actividad IOKit se trazan (como en discos.sh); al final se resumen
 #               con mensajes.py e iokit.py
 # Salida en ~/.cache/tahoe-diag: memoria.txt (muestreo), smaps.1, smaps.2, memoria.log (registro de este arranque).
+case "${1:-}" in -h|--help) awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0"; exit 0 ;; esac
 DIAG="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 D="${TAHOE_DIAG_DIR:-$HOME/.cache/tahoe-diag}"; mkdir -p "$D"
 PROG="${1:?indica el programa de macOS (p. ej. WindowServer)}"; T1="${2:-30}"; T2="${3:-60}"
@@ -38,7 +39,8 @@ while [ $t -lt $T2 ]; do
 	sleep 5; t=$((t + 5))
 	read -r P N < <(pid_de)
 	if [ -z "$P" ]; then echo "t=$t $PROG no está vivo" >> "$D/memoria.txt"; continue; fi
-	echo "t=$t pid=$P (macOS $N) $(awk '/^RssAnon|^RssShmem|^VmSize/{printf "%s %d MB  ", $1, $2/1024}' /proc/$P/status 2>/dev/null)" >> "$D/memoria.txt"
+	pss=$(awk '/^Pss:/{printf "%d", $2/1024}' /proc/$P/smaps_rollup 2>/dev/null || echo "?")
+	echo "t=$t pid=$P (macOS $N) Pss ${pss} MB  $(awk '/^RssAnon|^RssShmem|^VmSize/{printf "%s %d MB  ", $1, $2/1024}' /proc/$P/status 2>/dev/null)" >> "$D/memoria.txt"
 	[ $t -ge "$T1" ] && [ ! -f "$D/smaps.1" ] && cp /proc/$P/smaps "$D/smaps.1" 2>/dev/null && echo "$N" > "$D/smaps.pid"
 done
 [ -n "$P" ] && cp /proc/$P/smaps "$D/smaps.2" 2>/dev/null

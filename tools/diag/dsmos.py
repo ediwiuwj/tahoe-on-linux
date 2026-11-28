@@ -5,6 +5,18 @@ modo CBC por páginas de 4 KiB, vector inicial cero, salvo las 3 primeras págin
 de TAHOE_OSK_FILE o ~/.config/tahoe-run/osk. Si el archivo es universal, se queda con la parte x86_64.
 La copia descifrada es un binario de Apple: no se sube al repositorio (déjala en /tmp).
 """
+import sys as _sys
+if any(_a in ("-h", "--help") for _a in _sys.argv[1:]):
+    if __doc__:
+        print(__doc__.strip())
+    else:
+        _h = []
+        for _i, _l in enumerate(open(__file__, encoding="utf-8", errors="replace")):
+            if _i == 0 and _l.startswith("#!"): continue
+            if _l.startswith("#"): _h.append(_l[2:] if _l.startswith("# ") else _l[1:])
+            else: break
+        print("".join(_h).strip() or f"Uso: {_sys.argv[0]}")
+    raise SystemExit(0)
 import os
 import re
 import struct

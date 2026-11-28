@@ -12,6 +12,18 @@
 # Formato: cada miembro es un flujo pbzx (bloques xz) con entradas: "YAA1"/"AA01", u16 tamaño de cabecera y campos
 # CLAVE(3)+subtipo(1): 1/2/4/8 enteros, P ruta (u16+bytes), T fecha (s+ns, 12 bytes), S fecha (8), A/B/C tamaño de un
 # bloque de datos (u16/u32/u64) que va detrás de la cabecera, F/G/H/I sumas (20/32/48/64 bytes).
+import sys as _sys
+if any(_a in ("-h", "--help") for _a in _sys.argv[1:]):
+    if __doc__:
+        print(__doc__.strip())
+    else:
+        _h = []
+        for _i, _l in enumerate(open(__file__, encoding="utf-8", errors="replace")):
+            if _i == 0 and _l.startswith("#!"): continue
+            if _l.startswith("#"): _h.append(_l[2:] if _l.startswith("# ") else _l[1:])
+            else: break
+        print("".join(_h).strip() or f"Uso: {_sys.argv[0]}")
+    raise SystemExit(0)
 import lzma, os, struct, sys, zipfile
 
 FIELD_LEN = {"1": 1, "2": 2, "4": 4, "8": 8, "T": 12, "S": 8, "F": 20, "G": 32, "H": 48, "I": 64}

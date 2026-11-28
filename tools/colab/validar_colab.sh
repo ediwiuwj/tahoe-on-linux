@@ -17,6 +17,7 @@
 #                  /content/work-migracion).
 #   COLAB_ROOT     Recovery extraída en la VM.
 #   COLAB_XNU      cabeceras de XNU en la VM.
+case "${1:-}" in -h|--help) awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0"; exit 0 ;; esac
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -47,7 +48,7 @@ tar -C "$REPO" -czf "$TARBALL" \
     --exclude='tahoe-run/bf_pi.h' \
     --exclude='tools/macos/bin' \
     --exclude='tools/macos/obj' \
-    tahoe-run tools/probar-shell.py tools/probar-shell-pty.py tools/probar-senales-externas.py tools/probar-sigint-info.py tools/macos-shell.sh tools/shell_survey.sh tools/mem_guard.sh tools/diag/shm_fugas.py tools/macos test/sud test/run_add_arrays test/add_arrays.vulkan1.2.spv
+    tahoe-run tools/probar-shell.py tools/probar-shell-pty.py tools/probar-senales-externas.py tools/probar-sigint-info.py tools/macos-shell.sh tools/shell_survey.sh tools/mem_guard.sh tools/diag tools/macos test/sud test/run_add_arrays test/add_arrays.vulkan1.2.spv
 
 SHA=$(sha256sum "$TARBALL" | awk '{print $1}')
 HEAD=$(git -C "$REPO" rev-parse --short HEAD)

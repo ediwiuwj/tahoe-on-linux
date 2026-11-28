@@ -7,6 +7,7 @@
 #   tools/smbios.sh [modelo]          # por omisión MacBookPro16,2: portátil Intel con solo gráfica integrada, admitido por macOS 26
 #
 # Modelos Intel admitidos por macOS 26: MacBookPro16,1/16,2/16,4, iMac20,1/20,2, MacPro7,1. No sobrescribe un archivo existente.
+case "${1:-}" in -h|--help) awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0"; exit 0 ;; esac
 set -e
 MODELO="${1:-MacBookPro16,2}"
 DEST="${TAHOE_SMBIOS_FILE:-$HOME/.config/tahoe-run/smbios.json}"

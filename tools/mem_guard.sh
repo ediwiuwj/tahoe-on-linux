@@ -4,6 +4,7 @@
 # desde que arrancó (el que ya usaban otros programas no cuenta), mata todo tahoe-run. El swap en zram (RAM comprimida)
 # no cuenta: no hace trabajar al disco y lo que ocupa ya se descuenta de la RAM disponible.
 # Parar con: touch /dev/shm/tahoe-guard-stop
+case "${1:-}" in -h|--help) awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0"; exit 0 ;; esac
 swap_used() { awk 'NR > 1 && $1 !~ /zram/ {u += $4} END {print int(u / 1024)}' /proc/swaps; }   # KiB usados en disco
 sw0=$(swap_used)
 while [ ! -e /dev/shm/tahoe-guard-stop ]; do

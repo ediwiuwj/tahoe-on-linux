@@ -1,5 +1,6 @@
 #!/bin/bash
 # Repite el arranque de launchd N veces (con ionice idle, como la condición que reveló la carrera de kqueue) y resume los procesos vivos.
+case "${1:-}" in -h|--help) awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0"; exit 0 ;; esac
 cd ~/.claude-tmp
 rm -f ticks2.out
 for r in 1 2 3; do

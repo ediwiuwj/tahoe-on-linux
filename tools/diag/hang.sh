@@ -8,6 +8,7 @@
 # Admite las variables de diagnóstico de msh.sh (el registro queda en msh.log). Con STACKS=<proceso> (el mismo), además
 # las pilas de macOS de cada hilo, simbolizadas. ESPERA: segundos de arranque antes de la orden (12; el macOS completo
 # necesita más, p. ej. 60).
+case "${1:-}" in -h|--help) awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0"; exit 0 ;; esac
 DIAG="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 D="${TAHOE_DIAG_DIR:-$HOME/.cache/tahoe-diag}"; mkdir -p "$D"
 RUN="${TAHOE_RUN:-$DIAG/../../tahoe-run/tahoe-run}"

@@ -1,7 +1,12 @@
 # tahoe-on-linux — macOS 26 (Tahoe) sobre el kernel de Linux, sin XNU
 
 
-El propósito no es crear un sistema operativo propio ni una reimplementación de macOS: es ejecutar los binarios originales del userland de **macOS 26** sobre Linux. Linux conserva su kernel; `tahoe-run`, escrito en Rust (`tahoe-run/nucleo/`), implementa en espacio de usuario parte de las interfaces BSD/Mach que esos binarios esperan y arranca el `launchd` original de Apple. El kernel XNU no se ejecuta.
+El propósito no es crear un sistema operativo propio ni una reimplementación de macOS: es ejecutar los binarios originales del userland de **macOS 26** sobre Linux. Linux conserva su kernel; `tahoe-run`, escrito **100 % en Rust** (`tahoe-run/nucleo/`), implementa en espacio de usuario las interfaces BSD, Mach e IOKit que esos binarios esperan y arranca el `launchd` original de Apple. El kernel XNU no se ejecuta.
+
+### ¿Por qué es diferente?
+- **Sin máquina virtual ni módulos del kernel de Linux:** intercepta las syscalls de macOS desde espacio de usuario con `PR_SET_SYSCALL_USER_DISPATCH` (Linux ≥ 5.11), así que corre incluso en contenedores estándar como Google Colab.
+- **Binarios reales de Apple, 100 % Rust en el emulador:** carga `dyld`, la caché compartida y `launchd` como PID 1 en un espacio de nombres Linux aislado, con 0 archivos `.c`/`.inc` activos y pruebas unitarias (`cargo test --lib`) en cada subsistema.
+- **Documentación y herramientas listas para aprender:** las 54 herramientas de terminal admiten `-h` / `--help`. Consulta la **[Guía de herramientas](docs/herramientas.md)** para compilar, abrir la shell, correr las baterías de pruebas y depurar servicios o memoria.
 
 Para compilar, `tahoe-run/build.sh` consulta un árbol fuente de XNU para generar `sysnames.rs` con nombres de syscalls BSD y trampas Mach, compila la biblioteca estática Rust y enlaza el binario estático sin PIE con Clang; no requiere el código fuente completo de macOS. Para ejecutar los componentes Apple se necesitan binarios aportados por el usuario desde una Recovery o instalador que pueda utilizar. Este repositorio no los distribuye.
 

@@ -3,6 +3,18 @@
 # Los símbolos se sacan con `ipsw dyld symaddr` (https://github.com/blacktop/ipsw) y se guardan por imagen en
 # ~/.cache/tahoe-syms. Sin ipsw, o si la imagen no tiene el símbolo, da imagen + desplazamiento.
 # TAHOE_ROOT: sistema de macOS extraído (por omisión ~/macos26/base/macOS Base System).
+import sys as _sys
+if any(_a in ("-h", "--help") for _a in _sys.argv[1:]):
+    if __doc__:
+        print(__doc__.strip())
+    else:
+        _h = []
+        for _i, _l in enumerate(open(__file__, encoding="utf-8", errors="replace")):
+            if _i == 0 and _l.startswith("#!"): continue
+            if _l.startswith("#"): _h.append(_l[2:] if _l.startswith("# ") else _l[1:])
+            else: break
+        print("".join(_h).strip() or f"Uso: {_sys.argv[0]}")
+    raise SystemExit(0)
 import bisect, os, re, struct, subprocess, sys
 ROOT = os.environ.get("TAHOE_ROOT", os.path.expanduser("~/macos26/base/macOS Base System"))
 def find_cache(root):

@@ -7,6 +7,7 @@
 # Solo toca enlaces absolutos ROTOS cuyo destino se encuentre dentro de la raíz; sin --aplicar solo los lista.
 #   tools/fix_symlinks.sh                       # raíz por omisión: ~/macos26/base/macOS Base System
 #   tools/fix_symlinks.sh "$TAHOE_ROOT" --aplicar
+case "${1:-}" in -h|--help) awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0"; exit 0 ;; esac
 ROOT="${1:-$HOME/macos26/base/macOS Base System}"
 [ "$1" = "--aplicar" ] && ROOT="$HOME/macos26/base/macOS Base System"
 APLICAR=0; for a in "$@"; do [ "$a" = "--aplicar" ] && APLICAR=1; done

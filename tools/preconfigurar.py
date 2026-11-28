@@ -20,6 +20,18 @@ aplicar:
   Si algo falla a mitad, se deshace lo hecho.
 deshacer: restaura la copia de seguridad, borra el usuario y su carpeta y quita .AppleSetupDone.
 """
+import sys as _sys
+if any(_a in ("-h", "--help") for _a in _sys.argv[1:]):
+    if __doc__:
+        print(__doc__.strip())
+    else:
+        _h = []
+        for _i, _l in enumerate(open(__file__, encoding="utf-8", errors="replace")):
+            if _i == 0 and _l.startswith("#!"): continue
+            if _l.startswith("#"): _h.append(_l[2:] if _l.startswith("# ") else _l[1:])
+            else: break
+        print("".join(_h).strip() or f"Uso: {_sys.argv[0]}")
+    raise SystemExit(0)
 import getpass
 import hashlib
 import json

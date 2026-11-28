@@ -2,6 +2,7 @@
 # ab.sh <N> [binario]: N arranques de la shell unida a launchd (orden: sleep 8) y, por cada uno, el número de procesos que
 # llegaron a cargarse y las caídas por proceso y señal. Sirve para comparar dos versiones de tahoe-run antes de dar por
 # bueno un cambio:  ab.sh 4 /ruta/al/tahoe-run-anterior ; ab.sh 4
+case "${1:-}" in -h|--help) awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0"; exit 0 ;; esac
 DIAG="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 D="${TAHOE_DIAG_DIR:-$HOME/.cache/tahoe-diag}"; L="$D/msh.log"
 G="env LC_ALL=C grep -a"

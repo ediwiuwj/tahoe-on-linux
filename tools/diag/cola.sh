@@ -4,6 +4,7 @@
 # vez se pisan (región de puertos, memoria de la PC), así que los diagnósticos se encolan con esto, uno detrás de otro.
 # Las variables de entorno (STACKS, IOK, ESPERA, TAHOE_ROOT...) pasan tal cual.
 #   tools/diag/cola.sh /tmp/ws.out hang.sh true 'WindowServer hidd' 40
+case "${1:-}" in -h|--help) awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0"; exit 0 ;; esac
 DIAG="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 if [ "$1" != --ya ]; then                                   # desligado de la terminal (o de ssh): sobrevive al cerrarla
 	[ -x "$DIAG/$2" ] || { echo "no existe tools/diag/$2" >&2; exit 1; }

@@ -10,6 +10,18 @@
 # Algunas carpetas de la plantilla son solo de root en macOS (p. ej. private/var/db/dslocal/nodes/Default, sin permiso de
 # paso para nadie más): sin ser root, el script se vuelve a ejecutar en un espacio de usuario donde el usuario es root
 # (unshare -r), igual que tahoe-run, y así puede leerlas; los archivos siguen siendo del usuario.
+import sys as _sys
+if any(_a in ("-h", "--help") for _a in _sys.argv[1:]):
+    if __doc__:
+        print(__doc__.strip())
+    else:
+        _h = []
+        for _i, _l in enumerate(open(__file__, encoding="utf-8", errors="replace")):
+            if _i == 0 and _l.startswith("#!"): continue
+            if _l.startswith("#"): _h.append(_l[2:] if _l.startswith("# ") else _l[1:])
+            else: break
+        print("".join(_h).strip() or f"Uso: {_sys.argv[0]}")
+    raise SystemExit(0)
 import os, shutil, sys
 
 def copia(src, dst):

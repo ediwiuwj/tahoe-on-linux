@@ -22,12 +22,12 @@ case "${1:-}" in
 			'Uso: tools/shell_survey.sh [orden ...]' \
 			'Sin argumentos, prueba las 79 órdenes del inventario con launchd.' \
 			'  -h, --help  Muestra esta ayuda.' \
-			'Variables: PLAZO (10 s por orden), LISTO (180 s para launchd), DEPURAR y ANTES.' \
+			'Variables: PLAZO (15 s por orden), LISTO (180 s para launchd), DEPURAR y ANTES.' \
 			"Ejemplo: tools/shell_survey.sh 'sw_vers' 'id'"
 		exit 0 ;;
 esac
 TOOLS="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
-PLAZO="${PLAZO:-10}"
+PLAZO="${PLAZO:-15}"
 if [ $# -eq 0 ]; then
 	set -- 'sw_vers' 'uname -a' 'id' 'whoami' 'hostname' 'date' 'uptime' 'ls -la /' 'ps ax' 'top -l 1 -n 5' \
 		'df -h' 'mount' 'du -sh /usr/bin' 'stat /' 'file /bin/ls' 'which ls' 'env' 'ulimit -a' \

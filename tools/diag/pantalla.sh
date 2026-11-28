@@ -5,6 +5,7 @@
 #   TAHOE_ROOT: el macOS (por omisión el completo); TAHOE_RUN: otro binario; DEPURAR=1: modo depuración.
 # Salida en $TAHOE_DIAG_DIR/pantalla (por omisión ~/.cache/tahoe-diag/pantalla): t<seg>.png, pantalla.txt y el registro
 # de este arranque (pantalla.log). Siempre limpia.
+case "${1:-}" in -h|--help) awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0"; exit 0 ;; esac
 DIAG="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 D="${TAHOE_DIAG_DIR:-$HOME/.cache/tahoe-diag}"; O="$D/pantalla"; rm -rf "$O"; mkdir -p "$O"
 export TAHOE_ROOT="${TAHOE_ROOT:-$HOME/macos26/completo/macOS}"

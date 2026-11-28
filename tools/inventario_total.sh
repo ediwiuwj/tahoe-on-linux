@@ -8,6 +8,7 @@
 #   TAHOE_RUN: otro binario de tahoe-run. Siempre limpia.
 # Se saltan los que acaban o alteran el arranque (reboot, halt, shutdown, killall, pkill...) y los servicios de launchd del propio sistema
 # (su programa está en un plist de LaunchDaemons/LaunchAgents): otra copia sin argumentos estorbaría a la que ya corre.
+case "${1:-}" in -h|--help) awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0"; exit 0 ;; esac
 TOOLS="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 D="${TAHOE_DIAG_DIR:-$HOME/.cache/tahoe-diag}"; mkdir -p "$D"
 export TAHOE_ROOT="${TAHOE_ROOT:-$HOME/macos26/completo/macOS}"
