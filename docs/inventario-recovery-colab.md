@@ -108,7 +108,7 @@ Consulta el [registro de Colab](../tools/colab/logs/validacion_lsof.out). La sec
 
 ## Validación de `lsof` en macOS 26.7.3 (`25G342`)
 
-Colab CPU x86_64 con RAM ampliada, Linux `6.6.159+`, `rustc 1.100.1`, Clang 18.1.3. El sistema es el instalador oficial 26.7.3 (`25G342`), montado por `fuse2fs` en una imagen ext4. El binario medido pesa 9 759 304 bytes y su SHA-256 es `de92c9b1f363f22943b7c40ff0cbd27b8640567ecf06179b230d2541a5b25165`.
+Colab CPU x86_64 con RAM ampliada (50 GiB), Linux `6.6.159+`, `rustc 1.100.1`, Clang 18.1.3. El sistema es el instalador oficial 26.7.3 (`25G342`), extraído en `/content/macos26-nativo` sobre el overlay nativo de la VM. El binario medido pesa 9 759 304 bytes y su SHA-256 es `de92c9b1f363f22943b7c40ff0cbd27b8640567ecf06179b230d2541a5b25165`.
 
 `cargo test --lib` terminó con **171/171** pruebas en 0,30 s. Emitió 17 avisos `suspicious definition` de `read` y `write`, los mismos de la base, y la línea de resumen `generated 17 warnings`. Ninguno sale de `proc_info`.
 
@@ -117,11 +117,11 @@ Colab CPU x86_64 con RAM ampliada, Linux `6.6.159+`, `rustc 1.100.1`, Clang 18.1
 - Sin `launchd` y con `launchd`, `lsof -n -P -p $$` mostró el descriptor 7 en `/private/etc/hosts` y el 8 en `/Volumes/Linux/etc/hostname`. Las dos rutas, consultadas por nombre, devolvieron esas mismas líneas. Código 0 en los tres casos.
 - En un PTY, los descriptores 0, 1 y 2 de bash y de `lsof` eran `/dev/ttys000`.
 - `lsof -n -P -i` sobre un proceso perl en loopback mostró, en IPv4 y en IPv6, un TCP `LISTEN`, dos TCP `ESTABLISHED` y un UDP.
-- El `lsof -n -P` global bajo `launchd` terminó con código 0 y 0 bytes en su `stderr`. La salida incluye a `launchd` con PID 1 y las siete piezas de `dyld_shared_cache_x86_64h`.
+- El `lsof -n -P` global bajo `launchd` terminó con código 0 y 0 bytes en su `stderr`. La salida incluye a `launchd` con PID 1 (59 líneas) y las siete piezas de `dyld_shared_cache_x86_64h`.
 
-`bateria.sh` en modo completo (`OMITIR_CARGO=1`, dos pasadas) terminó con **`fallos=8`**. `iokit_linux.sh` quedó en `fallos=0`. `discos.sh` marcó `diskutil list` como `COLGADA` y dejó el proceso vivo; `diskutil_completo.sh` acumuló 9 plazos agotados. `llaveros.sh` terminó con código 124. Cada inventario dio `OK=47`, `NO_DISP=2`, `ERR=1` (`python3`, el fallo esperado sin Xcode) y `COLGADA=31`. La suite de Bash quedó 0/24, todas con código -9; PTY 0/4 y señales externas 0/3. `WindowServer` mantuvo 1,2 MB anónimos entre los 60 y los 120 s. Al final, `/dev/shm` tenía 0 archivos activos y 0 huérfanos (`shm_fugas.py --verificar-limpio`, código 0).
+`bateria.sh` en modo completo (`OMITIR_CARGO=1`, `REPETICIONES=2`, `MEM_T1=60`, `MEM_T2=120`) terminó con **`fallos=0`**. `discos.sh` dio `salida 0` y `VEREDICTO: correcto`. `diskutil_completo.sh` quedó en 11/11 (`fallos=0`), con capacidades consumidas 23 520 038 912, 1 112 170 496 y 5 790 617 600 bytes. `iokit_linux.sh` quedó en 9/9. `llaveros.sh` terminó con `System unlock is working`. Cada inventario dio `OK=77`, `NO_DISP=2` (`startosinstall`, `resetpassword`), `ERR=2` (`python3` y `open -h`, sin Xcode) y `COLGADA=0`. `lsof -n -P -p $$` fue `OK` en las dos pasadas. La suite de Bash quedó 23/24 (`trap_cruzado(139)`); señales externas 3/3 y PTY 4/4. `WindowServer` mantuvo 31,1 MB anónimos entre los 60 y los 120 s (regiones 524 → 525). Al final, `/dev/shm` tenía 0 archivos activos y 0 huérfanos (`shm_fugas.py --verificar-limpio`, código 0).
 
-En un arranque nuevo, ya sin esa batería, las mismas órdenes bajo `launchd` midieron: `sw_vers` 1 s, `id` 0 s, `ls -la /` 1 s y `lsof -n -P -p $$` 0 s, todas con código 0. `diskutil list` volvió en 1 s con código 1 y el texto «Unable to run because unable to use the DiskManagement framework» / DiskArbitration no disponible. Ese arranque no repitió los 31 cuelgues del inventario.
+En un `discos.sh` anterior, con el arranque todavía frío (`ESPERA=15`, `kickstart -k` y plazo de 40 s), `@@registro` no salió vacío: `diskarbitrationd -d` arrancó y sondeó los tres volúmenes APFS, pero no envió `idle` a `storagekitd` y `diskutil list` seguía vivo al vencer el plazo. El mismo script, en el arranque siguiente, anunció los ocho discos, envió `idle` y `diskutil list` salió con código 0. La batería registrada arriba es la de ese sistema ya asentado.
 
 El registro está en [validacion_lsof_macos26.out](../tools/colab/logs/validacion_lsof_macos26.out).
 
