@@ -1176,6 +1176,88 @@ fn guest_dev(d: u64) -> u32 {
     darwin_dev_calc(linux_major(d), linux_minor(d))
 }
 
+fn linux_stat_a_vinfo(s: &LinuxStat) -> super::proc_info::VinfoStat {
+    super::proc_info::VinfoStat {
+        dev: guest_dev(s.st_dev),
+        mode: s.st_mode as u16,
+        nlink: s.st_nlink as u16,
+        ino: s.st_ino,
+        uid: guest_uid(s.st_uid),
+        gid: guest_gid(s.st_gid),
+        atime: s.st_atim.tv_sec,
+        atimensec: s.st_atim.tv_nsec,
+        mtime: s.st_mtim.tv_sec,
+        mtimensec: s.st_mtim.tv_nsec,
+        ctime: s.st_ctim.tv_sec,
+        ctimensec: s.st_ctim.tv_nsec,
+        birthtime: s.st_ctim.tv_sec,
+        birthtimensec: s.st_ctim.tv_nsec,
+        size: s.st_size,
+        blocks: s.st_blocks,
+        blksize: s.st_blksize as i32,
+        flags: 0,
+        gen: 0,
+        rdev: darwin_dev_calc(linux_major(s.st_rdev), linux_minor(s.st_rdev)),
+    }
+}
+
+/// Traduce una ruta del anfitrión Linux a la ruta canónica de macOS (incluyendo `/dev/ttysNNN`,
+/// `/Volumes/Linux` y firmlinks). Devuelve la longitud sin el NUL final.
+pub(crate) fn traducir_ruta_host_a_guest(host: &[u8], out_guest: &mut [u8]) -> usize {
+    if let Some(n) = super::proc_info::formatear_ttys_desde_pts(host, out_guest) {
+        return n;
+    }
+    host_a_guest(host, out_guest);
+    fl_canon_in_place(out_guest);
+    cstr_bytes(out_guest).len()
+}
+
+/// Obtiene `VinfoStat`, `fsid` y ruta invitada coherentes con `stat64`/`getfsstat64`/`F_GETPATH`.
+/// `stat_path` puede ser `/proc/<pid>/fd/<n>` (sigue el enlace mágico incluso si el archivo fue
+/// borrado) o una ruta directa del anfitrión; `host_target` es la ruta real del objetivo.
+pub(crate) fn vinfo_de_proc_link(
+    stat_path: &[u8],
+    host_target: &[u8],
+    out_guest: &mut [u8],
+) -> Option<(super::proc_info::VinfoStat, [i32; 2], usize)> {
+    let mut sp_c = [0u8; 4200];
+    escribir_cstr(&mut sp_c, &[stat_path]);
+    let mut st = linux_stat_zero();
+    if sys_stat(sp_c.as_ptr().cast(), &mut st) != 0 {
+        return None;
+    }
+    if !vol_fix_host(&mut st, host_target) {
+        vol_fix(&mut st, AT_FDCWD, sp_c.as_ptr().cast(), 0);
+    }
+    let mut sf = linux_statfs_zero();
+    let fsid = if sys_statfs(sp_c.as_ptr().cast(), &mut sf) == 0 {
+        let mut on_buf = [0u8; 1024];
+        let (_, from, _, ftype, _, _) = resolver_gmount_de_dev(&sf, st.st_dev, &mut on_buf);
+        let raw = fsid_of(&sf, from, ftype);
+        [raw[0] as i32, raw[1] as i32]
+    } else {
+        [guest_dev(st.st_dev) as i32, 0]
+    };
+    let vinfo = linux_stat_a_vinfo(&st);
+    let glen = if host_target.is_empty() {
+        escribir_cstr(out_guest, &[b""])
+    } else {
+        traducir_ruta_host_a_guest(host_target, out_guest)
+    };
+    Some((vinfo, fsid, glen))
+}
+
+/// Obtiene `VinfoStat` y `fsid` de la raíz del sistema invitado (`/`).
+pub(crate) fn vinfo_de_raiz_guest(
+    out_guest: &mut [u8],
+) -> Option<(super::proc_info::VinfoStat, [i32; 2], usize)> {
+    let rb = root_bytes();
+    let host_root = if rb.is_empty() { b"/".as_slice() } else { rb };
+    let (vinfo, fsid, _) = vinfo_de_proc_link(host_root, host_root, out_guest)?;
+    let glen = escribir_cstr(out_guest, &[b"/"]);
+    Some((vinfo, fsid, glen))
+}
+
 fn resolve_bytes<'a>(guest: &'a [u8], buf: &'a mut [u8]) -> &'a [u8] {
     let skip = resolve_skip(guest);
     let g = &guest[skip..];

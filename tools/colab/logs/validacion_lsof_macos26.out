@@ -1,0 +1,723 @@
+=== COMPILACION Y CARGO TEST ===
+---
+rustc rustc 1.100.1 (20ddd0171 2026-11-25)
+clang Ubuntu clang version 18.1.3 (1ubuntu1)
+=== caches ===
+total 5.4G
+-rw-r--r-- 1 root root 955M Dec  2 01:45 dyld_shared_cache_x86_64h
+-rw-r--r-- 1 root root 848M Dec  2 01:45 dyld_shared_cache_x86_64h.01
+-rw-r--r-- 1 root root 768M Dec  2 01:46 dyld_shared_cache_x86_64h.02
+-rw-r--r-- 1 root root 743M Dec  2 01:46 dyld_shared_cache_x86_64h.03
+-rw-r--r-- 1 root root 760M Dec  2 01:46 dyld_shared_cache_x86_64h.04
+-rw-r--r-- 1 root root 665M Dec  2 01:46 dyld_shared_cache_x86_64h.05
+-rw-r--r-- 1 root root 786M Dec  2 01:46 dyld_shared_cache_x86_64h.06
+=== tarball ===
+-rw-r--r-- 1 root root 659K Dec  2 01:30 /tmp/src-lsof.tar.gz
+=== disco ===
+overlay         226G   28G  199G  13% /
+overlay        15073280 14387 15058893    1% /
+=== unpack ===
+=== build ===
+-rwxr-xr-x 1 root root 9759304 Dec  2 02:31 tahoe-run
+de92c9b1f363f22943b7c40ff0cbd27b8640567ecf06179b230d2541a5b25165  /content/work/tahoe-run/tahoe-run
+=== cargo test ===
+2:warning: suspicious definition of the runtime `read` symbol used by the standard library
+14:warning: suspicious definition of the runtime `read` symbol used by the standard library
+25:warning: suspicious definition of the runtime `read` symbol used by the standard library
+36:warning: suspicious definition of the runtime `write` symbol used by the standard library
+47:warning: suspicious definition of the runtime `read` symbol used by the standard library
+58:warning: suspicious definition of the runtime `read` symbol used by the standard library
+69:warning: suspicious definition of the runtime `write` symbol used by the standard library
+80:warning: suspicious definition of the runtime `read` symbol used by the standard library
+91:warning: suspicious definition of the runtime `read` symbol used by the standard library
+102:warning: suspicious definition of the runtime `read` symbol used by the standard library
+113:warning: suspicious definition of the runtime `write` symbol used by the standard library
+124:warning: suspicious definition of the runtime `read` symbol used by the standard library
+135:warning: suspicious definition of the runtime `read` symbol used by the standard library
+146:warning: suspicious definition of the runtime `read` symbol used by the standard library
+157:warning: suspicious definition of the runtime `read` symbol used by the standard library
+168:warning: suspicious definition of the runtime `read` symbol used by the standard library
+179:warning: suspicious definition of the runtime `write` symbol used by the standard library
+190:warning: `nucleo` (lib test) generated 17 warnings
+WARNINGS 18
+SUSPICIOUS 1
+316:test proc_info::tests::buscar_region_maps_itera_y_filtra_rutas ... ok
+317:test proc_info::tests::fdinfo_flags_y_tcp_states ... ok
+318:test proc_info::tests::parsear_fdinfo_y_clasificar_targets ... ok
+319:test proc_info::tests::parsear_proc_net_y_serializar_socket_fdinfo ... ok
+320:test proc_info::tests::parsear_stat_completo_y_comm_con_espacios ... ok
+321:test proc_info::tests::serializar_vnode_pipe_kqueue_y_region ... ok
+322:test proc_info::tests::tamanos_abi_coinciden_con_lsof_macos_26 ... ok
+test senales::tests::limites_y_senales ... ok
+test senales::tests::parada_y_continuacion ... ok
+test senales::tests::salidas_normales ... ok
+test rwlock::pruebas::lector_antes_que_escritor_solo_entra_el_lector ... ok
+test senales::tests::terminacion_y_core ... ok
+test rwlock::pruebas::lectores_sin_escritores_entran_todos_y_se_solapan ... ok
+test rwlock::pruebas::reinicio_del_cerrojo_borra_preposts ... ok
+test spawn::tests::layout_ffi ... ok
+test spawn::tests::cuenta_no_se_trunca ... ok
+test spawn::tests::plan_fds_altos_y_repetidos ... ok
+test spawn::tests::plan_limite_de_acciones ... ok
+test spawn::tests::ruta_y_flags ... ok
+test stat_darwin::tests::layout_y_campos_reservados ... ok
+test spawn::tests::tipos_y_descriptores ... ok
+test stat_darwin::tests::statfs_reserva_campos_y_termina_nombres ... ok
+test sysctl::tests::parsers_proc_loadavg_swap_y_route ... ok
+test sysctl::tests::smbios_y_boot_session ... ok
+test sysctl::tests::recorrido_completo_de_mib_en_orden_estricto ... ok
+test rwlock::pruebas::varias_direcciones_y_tabla_llena ... ok
+test candado::pruebas::espera_con_aviso_y_con_plazo ... ok
+test candado::pruebas::dueno_muerto_se_recupera ... ok
+test candado::pruebas::dueno_zombi_se_recupera ... ok
+
+test result: ok. 171 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+
+CARGO_RC 0
+BUILD_TEST_OK
+RC 0
+
+=== LSOF EN MACOS 26.7.3 ===
+---
+LIST ['dyld_shared_cache_x86_64h', 'dyld_shared_cache_x86_64h.01', 'dyld_shared_cache_x86_64h.02', 'dyld_shared_cache_x86_64h.03', 'dyld_shared_cache_x86_64h.04', 'dyld_shared_cache_x86_64h.05', 'dyld_shared_cache_x86_64h.06']
+
+[0;31m---------------------------------------------------------------------------
+[0m
+[0;31merror
+[0m                                     Traceback (most recent call last)
+[0;32m/tmp/ipykernel_10172/1759113079.py
+[0m in 
+[0;36m<cell line: 0>
+[0;34m()
+[0m
+
+[1;32m      9
+[0m     
+[0mdyn
+[0m
+[0;34m,
+[0m 
+[0mdynsz
+[0m 
+[0;34m=
+[0m 
+[0mstruct
+[0m
+[0;34m.
+[0m
+[0munpack_from
+[0m
+[0;34m(
+[0m
+[0;34m"<QQ"
+[0m
+[0;34m,
+[0m 
+[0mh
+[0m
+[0;34m,
+[0m 
+[0;36m0x1F0
+[0m
+[0;34m)
+[0m
+[0;34m
+[0m
+[0;34m
+[0m
+[0m
+
+[1;32m     10
+[0m     
+[0mmoff
+[0m 
+[0;34m=
+[0m 
+[0mstruct
+[0m
+[0;34m.
+[0m
+[0munpack_from
+[0m
+[0;34m(
+[0m
+[0;34m"<I"
+[0m
+[0;34m,
+[0m 
+[0mh
+[0m
+[0;34m,
+[0m 
+[0;36m0x10
+[0m
+[0;34m)
+[0m
+[0;34m[
+[0m
+[0;36m0
+[0m
+[0;34m]
+[0m
+[0;34m
+[0m
+[0;34m
+[0m
+[0m
+
+[0;32m---> 11
+[0;31m     
+[0maddr
+[0m 
+[0;34m=
+[0m 
+[0mstruct
+[0m
+[0;34m.
+[0m
+[0munpack_from
+[0m
+[0;34m(
+[0m
+[0;34m"<Q"
+[0m
+[0;34m,
+[0m 
+[0mh
+[0m
+[0;34m,
+[0m 
+[0mmoff
+[0m
+[0;34m)
+[0m
+[0;34m[
+[0m
+[0;36m0
+[0m
+[0;34m]
+[0m
+[0;34m
+[0m
+[0;34m
+[0m
+[0m
+
+[0m
+[1;32m     12
+[0m     
+[0mprint
+[0m
+[0;34m(
+[0m
+[0mname
+[0m
+[0;34m,
+[0m 
+[0;34m"addr"
+[0m
+[0;34m,
+[0m 
+[0mhex
+[0m
+[0;34m(
+[0m
+[0maddr
+[0m
+[0;34m)
+[0m
+[0;34m,
+[0m 
+[0;34m"subcaches"
+[0m
+[0;34m,
+[0m 
+[0msubc
+[0m
+[0;34m,
+[0m 
+[0;34m"dyn"
+[0m
+[0;34m,
+[0m 
+[0mhex
+[0m
+[0;34m(
+[0m
+[0mdyn
+[0m
+[0;34m)
+[0m
+[0;34m,
+[0m 
+[0mhex
+[0m
+[0;34m(
+[0m
+[0mdynsz
+[0m
+[0;34m)
+[0m
+[0;34m,
+[0m 
+[0;34m"bytes"
+[0m
+[0;34m,
+[0m 
+[0mos
+[0m
+[0;34m.
+[0m
+[0mpath
+[0m
+[0;34m.
+[0m
+[0mgetsize
+[0m
+[0;34m(
+[0m
+[0mname
+[0m
+[0;34m)
+[0m
+[0;34m)
+[0m
+[0;34m
+[0m
+[0;34m
+[0m
+[0m
+
+[0;31merror
+[0m: unpack_from requires a buffer of at least 560 bytes for unpacking 8 bytes at offset 552 (actual buffer size is 544)
+=== sw_vers ===
+ProductName:		macOS
+ProductVersion:		26.7.3
+BuildVersion:		25G342
+RC_SW=0
+rc=0
+ASERCIONES sw_vers True
+=== propio ===
+COMMAND   PID USER   FD     TYPE             DEVICE   SIZE/OFF    NODE NAME
+bash    27011 root  cwd      DIR                1,3       4096       2 /
+bash    27011 root  rtd      DIR                1,3       4096       2 /
+bash    27011 root  txt      REG                1,7    9759304 6033101 /Volumes/Linux/content/work/tahoe-run/tahoe-run
+bash    27011 root  txt      REG                1,3    1290128  202503 /bin/bash
+bash    27011 root  txt      REG                1,3      81288  238085 /usr/share/locale/en_US.UTF-8/LC_COLLATE
+bash    27011 root  txt      REG               0,74    4194312      11 /dev/shm/tahoe.6b0f85132a6a87d.fid
+bash    27011 root  txt      REG               0,74  276115544      10 /dev/shm/tahoe-ports-6b0f85132a6a87d
+bash    27011 root  txt      REG                1,3  888946688      21 /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h
+bash    27011 root  txt      REG                1,7  888946688 6033441 /Volumes/Linux/content/cache/dyld_shared_cache_x86_64h.34fc4000.6b0f7851.slid
+bash    27011 root  txt      REG                1,3  805224448      22 /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h.01
+bash    27011 root  txt      REG                1,7  805224448 6033442 /Volumes/Linux/content/cache/dyld_shared_cache_x86_64h.01.2ffec000.6b0f7858.slid
+bash    27011 root  txt      REG                1,3  778338304      23 /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h.02
+bash    27011 root  txt      REG                1,7  778338304 6033443 /Volumes/Linux/content/cache/dyld_shared_cache_x86_64h.02.2e648000.6b0f785f.slid
+bash    27011 root  txt      REG                1,3  796835840      24 /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h.03
+bash    27011 root  txt      REG                1,7  796835840 6033444 /Volumes/Linux/content/cache/dyld_shared_cache_x86_64h.03.2f7ec000.6b0f7867.slid
+bash    27011 root  txt      REG                1,3  697171968      25 /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h.04
+bash    27011 root  txt      REG                1,7  697171968 6033445 /Volumes/Linux/content/cache/dyld_shared_cache_x86_64h.04.298e0000.6b0f786c.slid
+bash    27011 root  txt      REG                1,3  823672832      26 /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h.05
+bash    27011 root  txt      REG                1,7  823672832 6033446 /Volumes/Linux/content/cache/dyld_shared_cache_x86_64h.05.31184000.6b0f7872.slid
+bash    27011 root  txt      REG                1,3 1000374272      20 /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h.06
+bash    27011 root  txt      REG                1,7 1000374272 6033447 /Volumes/Linux/content/cache/dyld_shared_cache_x86_64h.06.3ba08000.6b0f7847.slid
+bash    27011 root    0     PIPE 0xffff00000001be53       4096         
+bash    27011 root    1     PIPE 0xffff00000007db9d       4096         
+bash    27011 root    2     PIPE 0xffff00000007db9d       4096         
+bash    27011 root    3u  PSXSHM                         24576         sesiones
+bash    27011 root    4u    unix 0xffff00000007ee03        0t0         /private/var/run/syslog
+bash    27011 root    7r     REG                1,3        213  476675 /private/etc/hosts
+bash    27011 root    8r     REG                1,7         13      78 /Volumes/Linux/etc/hostname
+RC_SELF=0
+rc=0
+ASERCIONES propio True
+=== propio-launchd ===
+launchd arrancado (pid 27122 en Linux); esperando 18 s a los servicios...
+COMMAND PID USER   FD     TYPE             DEVICE   SIZE/OFF    NODE NAME
+bash      2 root  cwd      DIR                1,3       4096       2 /
+bash      2 root  rtd      DIR                1,3       4096       2 /
+bash      2 root  txt      REG                1,7    9759304 6033101 /Volumes/Linux/content/work/tahoe-run/tahoe-run
+bash      2 root  txt      REG                1,3    1290128  202503 /bin/bash
+bash      2 root  txt      REG                1,3      81288  238085 /usr/share/locale/en_US.UTF-8/LC_COLLATE
+bash      2 root  txt      REG               0,74    4194312      15 /dev/shm/tahoe.6b0f85281022e647.fid
+bash      2 root  txt      REG               0,74  276115544      13 /dev/shm/tahoe-ports-6b0f85281022e647
+bash      2 root  txt      REG                1,5  888946688      21 /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h
+bash      2 root  txt      REG                1,7  888946688 6033441 /Volumes/Linux/content/cache/dyld_shared_cache_x86_64h.34fc4000.6b0f7851.slid
+bash      2 root  txt      REG                1,5  805224448      22 /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h.01
+bash      2 root  txt      REG                1,7  805224448 6033442 /Volumes/Linux/content/cache/dyld_shared_cache_x86_64h.01.2ffec000.6b0f7858.slid
+bash      2 root  txt      REG                1,5  778338304      23 /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h.02
+bash      2 root  txt      REG                1,7  778338304 6033443 /Volumes/Linux/content/cache/dyld_shared_cache_x86_64h.02.2e648000.6b0f785f.slid
+bash      2 root  txt      REG                1,5  796835840      24 /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h.03
+bash      2 root  txt      REG                1,7  796835840 6033444 /Volumes/Linux/content/cache/dyld_shared_cache_x86_64h.03.2f7ec000.6b0f7867.slid
+bash      2 root  txt      REG                1,5  697171968      25 /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h.04
+bash      2 root  txt      REG                1,7  697171968 6033445 /Volumes/Linux/content/cache/dyld_shared_cache_x86_64h.04.298e0000.6b0f786c.slid
+bash      2 root  txt      REG                1,5  823672832      26 /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h.05
+bash      2 root  txt      REG                1,7  823672832 6033446 /Volumes/Linux/content/cache/dyld_shared_cache_x86_64h.05.31184000.6b0f7872.slid
+bash      2 root  txt      REG                1,5 1000374272      20 /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h.06
+bash      2 root  txt      REG                1,7 1000374272 6033447 /Volumes/Linux/content/cache/dyld_shared_cache_x86_64h.06.3ba08000.6b0f7847.slid
+bash      2 root    0     PIPE 0xffff00000001be53       4096         
+bash      2 root    1     PIPE 0xffff00000007eb68       4096         
+bash      2 root    2     PIPE 0xffff00000007eb68       4096         
+bash      2 root    3u  PSXSHM                         24576         sesiones
+bash      2 root    7r     REG                1,4        213  476675 /private/etc/hosts
+bash      2 root    8r     REG                1,7         13      78 /Volumes/Linux/etc/hostname
+RC_SELF=0
+rc=0
+ASERCIONES propio-launchd True
+=== rutas ===
+[lsof /etc/hosts]
+COMMAND   PID USER   FD   TYPE DEVICE SIZE/OFF   NODE NAME
+bash    27354 root    7r   REG    1,3      213 476675 /private/etc/hosts
+RC_HOSTS=0
+[lsof /Volumes/Linux/etc/hostname]
+COMMAND   PID USER   FD   TYPE DEVICE SIZE/OFF NODE NAME
+bash    27354 root    8r   REG    1,7       13   78 /Volumes/Linux/etc/hostname
+RC_LINUX=0
+rc=0
+ASERCIONES rutas True
+=== pty ===
+COMMAND     PID USER   FD     TYPE             DEVICE   SIZE/OFF    NODE NAME
+
+docker-in     1 root    0u     CHR                1,3        0t0       5 /dev/null
+
+docker-in     1 root    1     PIPE 0xffff00000000037d       4096         
+
+docker-in     1 root    2     PIPE 0xffff00000000037e       4096         
+
+node          7 root    0u     CHR                1,3        0t0       5 /dev/null
+
+node          7 root    1     PIPE 0xffff00000000037d       4096         
+
+node          7 root    2     PIPE 0xffff00000000037e       4096         
+
+oom_monit     9 root    0r     CHR                1,3        0t0       5 /dev/null
+
+oom_monit     9 root    1     PIPE 0xffff00000000037d       4096         
+
+oom_monit     9 root    2     PIPE 0xffff00000000037e       4096         
+
+run.sh       11 root    0r     CHR                1,3        0t0       5 /dev/null
+
+run.sh       11 root    1     PIPE 0xffff00000000037d       4096         
+
+run.sh       11 root    2     PIPE 0xffff00000000037e       4096         
+
+kernel_ma    12 root    0r     CHR                1,3        0t0       5 /dev/null
+
+kernel_ma    12 root    1     PIPE 0xffff00000000037d       4096         
+
+kernel_ma    12 root    2     PIPE 0xffff00000000037e       4096         
+
+tail         46 root    0r     CHR                1,3        0t0       2 /dev/null (like character special /dev/null)
+
+tail         46 root    1     PIPE 0xffff000000001be3       4096         
+
+tail         46 root    2     PIPE 0xffff000000001be4       4096         
+
+tail         52 root    0r     CHR                1,3        0t0       2 /dev/null (like character special /dev/null)
+
+tail         52 root    1     PIPE 0xffff000000006004       4096         
+
+tail         52 root    2     PIPE 0xffff000000006005       4096         
+
+colab-fil    83 root    0r     CHR                1,3        0t0       5 /dev/null
+
+colab-fil    83 root    1     PIPE 0xffff00000000037d       4096         
+
+colab-fil    83 root    2     PIPE 0xffff00000000037e       4096         
+
+run.sh      100 root    0r     CHR                1,3        0t0       5 /dev/null
+
+run.sh      100 root    1     PIPE 0xffff00000000037d       4096         
+
+run.sh      100 root    2     PIPE 0xffff00000000037e       4096         
+
+sshd        101 root    0r     CHR                1,3        0t0       5 /dev/null
+
+sshd        101 root    1     PIPE 0xffff00000000037d       4096         
+
+sshd        101 root    2     PIPE 0xffff00000000037e       4096         
+
+jupyter-s   117 root    0u    unix 0xffff00000000549c        0t0         ->(none)
+
+jupyter-s   117 root    1u    unix 0xffff00000000549e        0t0         ->(none)
+
+jupyter-s   117 root    2u    unix 0xffff0000000054a0        0t0         ->(none)
+
+python3    1862 root    0     PIPE 0xffff000000010e8c       4096         
+
+python3    1862 root    1u    unix 0xffff00000000549e        0t0         ->(none)
+
+python3    1862 root    2u    unix 0xffff0000000054a0        0t0         ->(none)
+
+python3   10172 root    0     PIPE 0xffff00000001be53       4096         
+
+python3   10172 root    1u    unix 0xffff00000000549e        0t0         ->(none)
+
+python3   10172 root    2u    unix 0xffff0000000054a0        0t0         ->(none)
+
+fuse2fs   10798 root    0u     CHR                1,3        0t0       5 /dev/null
+
+fuse2fs   10798 root    1u     CHR                1,3        0t0       5 /dev/null
+
+fuse2fs   10798 root    2u     CHR                1,3        0t0       5 /dev/null
+
+bash      27466 root  cwd      DIR                1,3       4096       2 /
+
+bash      27466 root  rtd      DIR                1,3       4096       2 /
+
+bash      27466 root  txt      REG                1,7    9759304 6033101 /Volumes/Linux/content/work/tahoe-run/tahoe-run
+
+bash      27466 root  txt      REG                1,3    1290128  202503 /bin/bash
+
+bash      27466 root  txt      REG                1,3      81288  238085 /usr/share/locale/en_US.UTF-8/LC_COLLATE
+
+bash      27466 root  txt      REG               0,74    4194312      21 /dev/shm/tahoe.6b0f85541e38724e.fid
+
+bash      27466 root  txt      REG               0,74  276115544      20 /dev/shm/tahoe-ports-6b0f85541e38724e
+
+bash      27466 root  txt      REG                1,3  888946688      21 /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h
+
+bash      27466 root  txt      REG                1,7  888946688 6033441 /Volumes/Linux/content/cache/dyld_shared_cache_x86_64h.34fc4000.6b0f7851.slid
+
+bash      27466 root  txt      REG                1,3  805224448      22 /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h.01
+
+bash      27466 root  txt      REG                1,7  805224448 6033442 /Volumes/Linux/content/cache/dyld_shared_cache_x86_64h.01.2ffec000.6b0f7858.slid
+
+bash      27466 root  txt      REG                1,3  778338304      23 /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h.02
+
+bash      27466 root  txt      REG                1,7  778338304 6033443 /Volumes/Linux/content/cache/dyld_shared_cache_x86_64h.02.2e648000.6b0f785f.slid
+
+bash      27466 root  txt      REG                1,3  796835840      24 /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h.03
+
+bash      27466 root  txt      REG                1,7  796835840 6033444 /Volumes/Linux/content/cache/dyld_shared_cache_x86_64h.03.2f7ec000.6b0f7867.slid
+
+bash      27466 root  txt      REG                1,3  697171968      25 /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h.04
+
+bash      27466 root  txt      REG                1,7  697171968 6033445 /Volumes/Linux/content/cache/dyld_shared_cache_x86_64h.04.298e0000.6b0f786c.slid
+
+bash      27466 root  txt      REG                1,3  823672832      26 /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h.05
+
+bash      27466 root  txt      REG                1,7  823672832 6033446 /Volumes/Linux/content/cache/dyld_shared_cache_x86_64h.05.31184000.6b0f7872.slid
+
+bash      27466 root  txt      REG                1,3 1000374272      20 /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h.06
+
+bash      27466 root  txt      REG                1,7 1000374272 6033447 /Volumes/Linux/content/cache/dyld_shared_cache_x86_64h.06.3ba08000.6b0f7847.slid
+
+bash      27466 root    0u     CHR               16,0        0t0       3 /dev/ttys000
+
+bash      27466 root    1u     CHR               16,0        0t0       3 /dev/ttys000
+
+bash      27466 root    2u     CHR               16,0        0t0       3 /dev/ttys000
+
+bash      27466 root    3u  PSXSHM                         24576         sesiones
+
+bash      27466 root    4u    unix 0xffff000000081287        0t0         /private/var/run/syslog
+
+lsof      27570 root    0u     CHR               16,0        0t0       3 /dev/ttys000
+
+lsof      27570 root    1u     CHR               16,0        0t0       3 /dev/ttys000
+
+lsof      27570 root    2u     CHR               16,0        0t0       3 /dev/ttys000
+
+RC_PTY=0
+
+rc=0
+ASERCIONES pty True
+=== sockets ===
+COMMAND   PID USER   FD   TYPE             DEVICE SIZE/OFF NODE NAME
+perl    27668 root    4u  IPv4 0xffff000000082281      0t0  TCP 127.0.0.1:39969 (LISTEN)
+perl    27668 root    5u  IPv4 0xffff00000008228d      0t0  TCP 127.0.0.1:56496->127.0.0.1:39969 (ESTABLISHED)
+perl    27668 root    6u  IPv4 0xffff00000008228e      0t0  TCP 127.0.0.1:39969->127.0.0.1:56496 (ESTABLISHED)
+perl    27668 root    7u  IPv4 0xffff00000008228f      0t0  UDP 127.0.0.1:57978
+perl    27668 root    8u  IPv6 0xffff000000082291      0t0  TCP [::1]:33065 (LISTEN)
+perl    27668 root    9u  IPv6 0xffff000000082292      0t0  TCP [::1]:39770->[::1]:33065 (ESTABLISHED)
+perl    27668 root   10u  IPv6 0xffff000000082293      0t0  TCP [::1]:33065->[::1]:39770 (ESTABLISHED)
+perl    27668 root   11u  IPv6 0xffff000000082295      0t0  UDP [::1]:60221
+RC_INET=0
+rc=0
+ASERCIONES sockets True
+=== global ===
+launchd arrancado (pid 27694 en Linux); esperando 18 s a los servicios...
+LSOF_RC=0
+STDERR_BYTES= 0
+--- stderr ---
+--- pid1 ---
+launchd   1 root  cwd      DIR                1,3       4096       2 /
+launchd   1 root  rtd      DIR                1,3       4096       2 /
+launchd   1 root  txt      REG                1,7    9759304 6033101 /Volumes/Linux/content/work/tahoe-run/tahoe-run
+launchd   1 root  txt      REG                1,3    1236208  202505 /sbin/launchd
+launchd   1 root  txt      REG               0,74  276115544      26 /dev/shm/tahoe-ports-6b0f85831ce69571
+launchd   1 root  txt      REG                1,3    2562016  202516 /usr/lib/dyld
+launchd   1 root  txt      REG                1,5  888946688      21 /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h
+launchd   1 root  txt      REG                1,7  888946688 6033441 /Volumes/Linux/content/cache/dyld_shared_cache_x86_64h.34fc4000.6b0f7851.slid
+launchd   1 root  txt      REG                1,5  805224448      22 /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h.01
+launchd   1 root  txt      REG                1,7  805224448 6033442 /Volumes/Linux/content/cache/dyld_shared_cache_x86_64h.01.2ffec000.6b0f7858.slid
+launchd   1 root  txt      REG                1,5  778338304      23 /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h.02
+launchd   1 root  txt      REG                1,7  778338304 6033443 /Volumes/Linux/content/cache/dyld_shared_cache_x86_64h.02.2e648000.6b0f785f.slid
+launchd   1 root  txt      REG                1,5  796835840      24 /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h.03
+launchd   1 root  txt      REG                1,7  796835840 6033444 /Volumes/Linux/content/cache/dyld_shared_cache_x86_64h.03.2f7ec000.6b0f7867.slid
+launchd   1 root  txt      REG                1,5  697171968      25 /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h.04
+launchd   1 root  txt      REG                1,7  697171968 6033445 /Volumes/Linux/content/cache/dyld_shared_cache_x86_64h.04.298e0000.6b0f786c.slid
+launchd   1 root  txt      REG                1,5  823672832      26 /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h.05
+launchd   1 root  txt      REG                1,7  823672832 6033446 /Volumes/Linux/content/cache/dyld_shared_cache_x86_64h.05.31184000.6b0f7872.slid
+launchd   1 root  txt      REG                1,5 1000374272      20 /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h.06
+launchd   1 root  txt      REG                1,7 1000374272 6033447 /Volumes/Linux/content/cache/dyld_shared_cache_x86_64h.06.3ba08000.6b0f7847.slid
+launchd   1 root    0r     CHR                1,3        0t0       5 /dev/null
+launchd   1 root    1w     CHR                1,3        0t0       5 /dev/null
+launchd   1 root    2w     CHR                1,3        0t0       5 /dev/null
+launchd   1 root    3u  PSXSHM                         24576         sesiones
+launchd   1 root    4r     DIR                1,3       4096  171257 /System/Library/Templates/Data
+launchd   1 root    5r     DIR                1,3       4096  175773 /System/Library/Templates/Data/System
+launchd   1 root    6r     DIR                1,3       4096  175774 /System/Library/Templates/Data/System/Library
+launchd   1 root    7r     DIR                1,3       4096  177184 /System/Library/Templates/Data/System/Library/CoreServices
+launchd   1 root    8r     DIR                1,3       4096  177185 /System/Library/Templates/Data/System/Library/CoreServices/CoreTypes.bundle
+launchd   1 root    9r     DIR                1,3       4096  177186 /System/Library/Templates/Data/System/Library/CoreServices/CoreTypes.bundle/Contents
+launchd   1 root   10r     DIR                1,3       4096  177187 /System/Library/Templates/Data/System/Library/CoreServices/CoreTypes.bundle/Contents/Library
+launchd   1 root   11r     DIR                1,3       4096  177388 /System/Library/Templates/Data/System/Library/CoreServices/CoreTypes.bundle/Contents/Library/MobileDevices.bundle
+launchd   1 root   12r     DIR                1,3       4096  177389 /System/Library/Templates/Data/System/Library/CoreServices/CoreTypes.bundle/Contents/Library/MobileDevices.bundle/Contents
+launchd   1 root   13r     DIR                1,3      20480  177391 /System/Library/Templates/Data/System/Library/CoreServices/CoreTypes.bundle/Contents/Library/MobileDevices.bundle/Contents/Resources
+rc=0
+ASERCIONES global False
+FALLO global
+/tmp/ipykernel_10172/4185472017.py:198: FutureWarning: Possible nested set at position 9
+  pid1 = re.search(r"^launchd[[:space:]]+1[[:space:]]", out, re.M)
+/tmp/ipykernel_10172/4185472017.py:198: FutureWarning: Possible nested set at position 22
+  pid1 = re.search(r"^launchd[[:space:]]+1[[:space:]]", out, re.M)
+An exception has occurred, use %tb to see the full traceback.
+
+[0;31mSystemExit
+[0m
+[0;31m:
+[0m 1
+
+/usr/local/lib/python3.13/dist-packages/IPython/core/interactiveshell.py:3561: UserWarning: To exit: use 'exit', 'quit', or Ctrl-D.
+  warn("To exit: use 'exit', 'quit', or Ctrl-D.", stacklevel=1)
+
+=== BATERIA ===
+---
+[validacion-lsof-2673] m-hm-ase1b0-2ldwlgawfqwvu | Hardware: CPU | Shape: High-RAM | Variant: DEFAULT | Status: IDLE
+  Last Execution: .colab/lsof_2673.py at 2026-12-01 20:39:55
+=== disco antes ===
+overlay         226G   29G  197G  13% /
+overlay        15073280 15004 15058276    1% /
+/content/macos.img   55G   27G   23G  54% /content/macos26-completo
+/content/macos.img 3604480 477494 3126986   14% /content/macos26-completo
+=== bateria ===
+=== BATERÍA TAHOE (modo=completo, objetivo=/content/macos26-completo, reps=2) ===
+--- 1. Discos (discos.sh + diskutil_completo.sh) ---
+== diskutil list: salida COLGADA
+== diskutil list: salida COLGADA
+  [FALLO] discos.sh
+=== DISKUTIL COMPLETO (completo=1, root=/content/macos26-completo) ===
+  [FALLO] diskutil list falló (rc=TIMEOUT)
+  [FALLO] faltan discos en diskutil list: ['disk0', 'disk1', 'disk1s1', 'disk2', 'disk2s1', 'disk1s2', 'disk1s3']
+  [FALLO] diskutil apfs list falló (rc=TIMEOUT)
+  [FALLO] APFS Capacity Consumed incompleto o con 0 B: []
+  [FALLO] diskutil info / falló (rc=TIMEOUT)
+  [FALLO] diskutil info /Volumes/Linux falló (rc=TIMEOUT)
+  [FALLO] diskutil info /System/Volumes/Data falló (rc=TIMEOUT)
+  [FALLO] diskutil info /System/Volumes/Preboot falló (rc=TIMEOUT)
+  [FALLO] diskutil listFilesystems falló (rc=TIMEOUT)
+  [OK] mount muestra /dev/disk2s1 en /Volumes/Linux (virtiofs)
+  [OK] df -h muestra /Volumes/Linux
+=== RESUMEN DISKUTIL COMPLETO: fallos=9 (salida: /root/.cache/tahoe-diag/diskutil_completo.out) ===
+  [FALLO] diskutil_completo.sh (rc=1)
+--- 2. Puente IOKit Linux y /Volumes/Linux (iokit_linux.sh) ---
+=== IOKIT LINUX + RAÍZ UNIFICADA (/Volumes/Linux) ===
+  [OK] ioreg TahoeLinuxHostBridge activo con datos en vivo de Linux (modo ro)
+  [OK] ioreg AppleSmartBattery expone fuente de energía Linux
+  [OK] IOKit expone disco puente disk2 / disk2s1
+  [OK] ls /Volumes muestra Linux
+  [OK] lectura de /Volumes/Linux/etc/os-release funciona
+  [OK] cd /Volumes/Linux/etc && pwd -> /Volumes/Linux/etc (F_GETPATH)
+  [OK] protección ro devuelve EROFS tanto en rutas absolutas como relativas
+  [OK] modo --linux-rw escribe y lee archivos reales del anfitrión Linux
+  [OK] modo --sin-linux desactiva /Volumes/Linux y disk2 limpiamente
+=== RESUMEN IOKIT LINUX: fallos=0 (salidas en /root/.cache/tahoe-diag/iokit_linux_*.out) ===
+--- 3. Llaveros (llaveros.sh) ---
+Terminated
+  [FALLO] llaveros.sh (rc=124)
+--- 4. Inventario con launchd (shell_survey.sh x2) ---
+recorrido 1: OK=47 NO_DISP=2 ERR=1 COLGADA=31 SEÑAL=0
+  [FALLO] recorrido 1 fuera de umbral (err_inesperados=0)
+COLGADA   sw_vers                                  
+COLGADA   id                                       
+COLGADA   whoami                                   
+COLGADA   ls -la /                                 
+COLGADA   lsof -n -P -p $$                         
+COLGADA   top -l 1 -n 5                            
+COLGADA   stat /                                   
+COLGADA   system_profiler SPSoftwareDataType       
+COLGADA   scutil --get ComputerName                
+COLGADA   defaults write com.tahoe.survey k v      
+recorrido 2: OK=47 NO_DISP=2 ERR=1 COLGADA=31 SEÑAL=0
+  [FALLO] recorrido 2 fuera de umbral (err_inesperados=0)
+COLGADA   sw_vers                                  
+COLGADA   id                                       
+COLGADA   whoami                                   
+COLGADA   ls -la /                                 
+COLGADA   lsof -n -P -p $$                         
+COLGADA   top -l 1 -n 5                            
+COLGADA   stat /                                   
+COLGADA   system_profiler SPSoftwareDataType       
+COLGADA   scutil --get ComputerName                
+COLGADA   defaults write com.tahoe.survey k v      
+--- 5. Shell, PTY y señales externas ---
+shell: 0/24 aprobados; fallos: ['builtin(-9)', 'version(-9)', 'proceso(-9)', 'tuberia(-9)', 'sustitucion(-9)', 'subshell(-9)', 'wait(-9)', 'redireccion(-9)', 'rm_disponible(-9)', 'crear_borrar(-9)', 'append(-9)', 'descriptor(-9)', 'pipe_estado(-9)', 'cadena_pipes(-9)', 'directorio_temporal(-9)', 'directorio(-9)', 'trap(-9)', 'trap_continuacion(-9)', 'trap_usr2(-9)', 'trap_dos_senales(-9)', 'trap_orden_inverso(-9)', 'trap_cruzado(-9)', 'perl_basico(-9)', 'trap_repetido(-9)']
+senales_externas: rc=1 (0/3)
+pty: 0/4 modos
+--- 6. Memoria (WindowServer, t=60..120 s) ---
+t=105 pid=500762 (macOS 228) Pss 2 MB  VmSize: 6283 MB  RssAnon: 1 MB  RssShmem: 0 MB  
+t=110 pid=500762 (macOS 228) Pss 2 MB  VmSize: 6283 MB  RssAnon: 1 MB  RssShmem: 0 MB  
+t=115 pid=500762 (macOS 228) Pss 2 MB  VmSize: 6283 MB  RssAnon: 1 MB  RssShmem: 0 MB  
+t=120 pid=500762 (macOS 228) Pss 2 MB  VmSize: 6283 MB  RssAnon: 1 MB  RssShmem: 0 MB  
+== smaps entre t=60 y t=120
+Anonymous: 1.2 MB -> 1.2 MB (0.0 MB más), regiones 80 -> 80
+--- 8. Limpieza y verificación de /dev/shm ---
+Procesos tahoe-run: 0  PSS_total=0.0 MB  VmRSS_suma=0.0 MB  sesiones_activas=0
+/dev/shm activos:      0 archivos | real=    0.0 MB | aparente=     0.0 MB
+/dev/shm huérfanos:    0 archivos | real=    0.0 MB | aparente=     0.0 MB
+=== RESUMEN BATERÍA: fallos=8 (salidas en /root/.cache/tahoe-diag/bateria) ===
+BATERIA_RC=1
+=== shm ===
+Procesos tahoe-run: 0  PSS_total=0.0 MB  VmRSS_suma=0.0 MB  sesiones_activas=0
+/dev/shm activos:      0 archivos | real=    0.0 MB | aparente=     0.0 MB
+/dev/shm huérfanos:    0 archivos | real=    0.0 MB | aparente=     0.0 MB
+SHM_RC=0
+RC 0
+
+=== TIEMPOS TRAS LA BATERIA ===
+---
+launchd arrancado (pid 521843 en Linux); esperando 18 s a los servicios...
+CMD [sw_vers] rc=0 sec=1 bytes=      66
+ProductName:		macOS
+ProductVersion:		26.7.3
+BuildVersion:		25G342
+
+---
+CMD [id] rc=0 sec=0 bytes=     142
+uid=0(root) gid=0(wheel) groups=0(wheel),1(daemon),2(kmem),3(sys),4(tty),5(operator),8(procview),9(procmod),20(staff),29(certusers),80(admin)
+
+---
+CMD [ls -la /] rc=0 sec=1 bytes=    1996
+total 152
+drwxr-xr-x  15 root  wheel   4096 Dec  1 18:34 .
+drwxr-xr-x   1 root  wheel   4096 Dec  1 18:33 ..
+----------   1 root  wheel      0 Nov  5 21:12 .file
+drwxr-xr-x   2 root  wheel   4096 Nov  5 21:12 .nofollow
+drwxr-xr-x   2 root  
+---
+CMD [lsof -n -P -p 2] rc=0 sec=0 bytes=    3151
+COMMAND PID USER   FD     TYPE             DEVICE   SIZE/OFF    NODE NAME
+bash      2 root  cwd      DIR                1,3       4096       2 /
+bash      2 root  rtd      DIR                1,3       4096       2 /
+bash      2 root  txt   
+---
+CMD [diskutil list] rc=1 sec=1 bytes=     203
+Unable to run because unable to use the DiskManagement framework.
+Common reasons include, but are not limited to, the DiskArbitration
+framework being unavailable due to being booted in single-user mode.
+
+---
+
+HOST_RC 0

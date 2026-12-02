@@ -3598,8 +3598,20 @@ fn exec_common(
 
     let mut e = 0usize;
     for i in 0..ec {
+        // SAFETY: las `ec` entradas copiadas del invitado son cadenas NUL-terminadas.
+        let entrada = unsafe { ev.add(i).read() };
+        // El invitado no decide qué proceso es responsable de borrar la región.
+        // Una reserva fallida en `read_strv` puede dejar una entrada nula.
+        // SAFETY: toda entrada no nula es una cadena propia NUL-terminada.
+        if entrada.is_null()
+            || unsafe { CStr::from_ptr(entrada) }
+                .to_bytes()
+                .starts_with(b"TAHOE_PORTS_CREATOR_PID=")
+        {
+            continue;
+        }
         // SAFETY: `e < ec + 40`.
-        unsafe { nenv.add(e).write(ev.add(i).read().cast_const()) };
+        unsafe { nenv.add(e).write(entrada.cast_const()) };
         e += 1;
     }
 
@@ -3646,6 +3658,18 @@ fn exec_common(
             // SAFETY: cadena C válida.
             let vb = unsafe { CStr::from_ptr(v) }.to_bytes();
             push_owned(env_var_alloc(key, vb));
+        }
+    }
+    // `execve` conserva el PID. Si reemplaza al creador, el nuevo ejecutable
+    // hereda la limpieza de la región incluso con un entorno explícito vacío.
+    // `posix_spawn` crea otro proceso, así que no le cedemos esa responsabilidad.
+    if !spawn {
+        // SAFETY: nombre fijo NUL-terminado; un resultado no nulo es una cadena C.
+        let v = unsafe { getenv(c"TAHOE_PORTS_CREATOR_PID".as_ptr()) };
+        if !v.is_null() {
+            // SAFETY: se lee y copia la cadena antes de modificar el entorno.
+            let vb = unsafe { CStr::from_ptr(v) }.to_bytes();
+            push_owned(env_var_alloc(b"TAHOE_PORTS_CREATOR_PID", vb));
         }
     }
     let mut b7 = [0u8; 300];

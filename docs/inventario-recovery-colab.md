@@ -59,6 +59,72 @@ Con el binario 100 % Rust (`SHA-256: 69f9cdf613aea5721828bdea31278e21c0fc5bb11c3
   - **17 `NO DISP` (no instaladas en Recovery):** `top`, `du`, `file`, `vm_stat`, `memory_pressure`, `system_profiler`, `networksetup`, `dscacheutil`, `gzip`, `zip`, `python3`, `ruby`, `open`, `osascript`, `say`, `softwareupdate`, `startosinstall`.
   - **Única no-OK entre las 62 instaladas:** `uptime` (`SEÑAL 6`: `dyld: Library not loaded: /usr/lib/libsbuf.dylib`, ausente en la imagen oficial de Recovery).
 
+## Validación de JavaScriptCore y JXA (28 de noviembre de 2026)
+
+El fallo original en `7d404b9` era una trampa deliberada (`UD2`) de JavaScriptCore: el desensamblado muestra que la rama que toma un error de `task_info(TASK_DYLD_INFO)` conduce a la instrucción que disparó `SIGILL`. El commit `e01945e` implementa esa consulta y añade el soporte de puertos de excepción y suspensión/consulta de hilos necesario para JavaScriptCore.
+
+El [registro de Colab](../tools/colab/logs/validacion_javascriptcore.out) muestra:
+
+- **Núcleo:** 164 pruebas aprobadas.
+- **macOS completo 26.7.3 (`25G342`):** `jsc` ejecutó JavaScript y WebAssembly; JXA devolvió `42`, importó Foundation y leyó `/Volumes/Linux`, con salida `0`. `bateria.sh` terminó sin fallos.
+- **Recovery 26.6.2 (`25G83`):** `bateria.sh` terminó con código `1`. `discos.sh` pasó, pero `diskutil_completo.sh` agotó el plazo en `diskutil list` y no obtuvo el resultado esperado de `diskutil info /Volumes/Linux`. La repetición aislada de `diskutil_completo.sh` registró los mismos fallos. No corresponde dar toda la batería por aprobada.
+- **Limpieza final:** 0 archivos activos y 0 huérfanos de Tahoe en `/dev/shm`.
+
+### Comparación A/B en Recovery 26.6.2 (`25G83`)
+
+Se preparó una nueva extracción verificada en Colab CPU x86_64 con RAM ampliada. Se compilaron `7d404b9` y `e01945e` con Rust 1.100.1 y la misma revisión de las tablas de XNU. Pasaron **161/161** y **164/164** pruebas del núcleo, respectivamente. No se incluyeron los cambios locales sin commit en ninguno de los binarios.
+
+Se ejecutó el mismo `diskutil_completo.sh` con ambos binarios: espera de arranque de 18 s, plazo de 45 s por consulta y `/Volumes/Linux` en modo de solo lectura. Para medir `/dev/shm` se omitió el borrado de `clean.sh` en la copia de la sonda, sin alterar las comprobaciones de discos.
+
+| Orden | Primer arranque | Segundo arranque |
+|---|---|---|
+| A → B | `7d404b9`: pasó | `e01945e`: plazo agotado en `diskutil list` y punto de montaje ausente en `diskutil info /Volumes/Linux` |
+| B → A | `e01945e`: pasó | `7d404b9`: mismos fallos |
+
+Los cuatro arranques terminaron con **0 procesos de Tahoe y 0 huérfanos en `/dev/shm`**. En las pasadas fallidas, `mount` y `df` seguían mostrando `/Volumes/Linux`. La prueba reproduce el fallo también **antes** de JXA: en estas dos secuencias coincidió con el segundo arranque, no con un commit específico. Eso no prueba cuál es la causa ni descarta un efecto más sutil del cambio. Esta imagen de Recovery tampoco incluye `/usr/bin/osascript`, por lo que no se puede probar JXA directamente allí.
+
+### Batería completa del candidato
+
+En la nueva extracción, `bateria.sh` con `e01945e` pasó las pruebas de discos, las 9 de IOKit, las 3 de señales externas y los 4 modos PTY. La suite de Bash obtuvo 23/24 (el fallo conocido `trap_cruzado`, código 139), la memoria anónima de WindowServer se mantuvo en 24,6 MB y no quedaron archivos huérfanos de Tahoe en `/dev/shm`.
+
+La batería terminó con **código 1**. Los dos bloques fallidos fueron `llaveros.sh` (plazo agotado después de añadir la contraseña al llavero de prueba) y el inventario (`defaults read -g` devolvió 1). El inventario también registró el fallo conocido de `uptime` por la ausencia de `libsbuf.dylib`. Ya se observaron el agotamiento de plazo de llaveros y el error de preferencias en una [validación anterior a JXA](../tools/colab/logs/validacion_diskutil_iokit_linux.out); no se ha identificado la causa del bloqueo de llaveros.
+
+La misma batería con `7d404b9` también terminó con código 1: `diskutil list` se quedó colgado en `discos.sh`, aunque el siguiente arranque con `diskutil_completo.sh` sí pasó. Llaveros e inventario pasaron según los criterios de la batería en esa pasada. Los dos binarios mantuvieron 23/24 en Bash, 3/3 en señales externas, 4/4 en PTY y cero huérfanos en `/dev/shm`.
+
+Al repetir `llaveros.sh` por separado en Recovery, primero con `e01945e` y después con `7d404b9`, ambos devolvieron `0`: se verificó la lectura de las contraseñas de prueba y el desbloqueo del llavero del sistema. Al finalizar no quedaron procesos de Tahoe ni huérfanos en `/dev/shm`. El bloqueo de la batería no se reprodujo en esta prueba aislada; no se considera corregido.
+
+El inventario ahora comprueba que `defaults` lee el valor que acaba de escribir, en lugar de depender de que exista el dominio global en una Recovery recién arrancada. Las dos operaciones pasaron bajo `launchd` en Colab con `e01945e`; también pasó `defaults read -g` en ese arranque. La batería completa anterior no se cuenta como aprobada a partir de esa prueba aislada.
+
+## Validación de `lsof` en Recovery 26.6.2 (`25G83`)
+
+La instantánea local basada en `e01945e` compiló en Colab x86_64 con RAM ampliada. El binario probado tiene SHA-256 `80bf708cf73c4dfa25e02fbfc7d7e5534589bae7cb042b1dee4d3a773b25ac2a`. Pasaron **171/171** pruebas del núcleo; `cargo test --lib` emitió los mismos 17 avisos de declaraciones FFI que la base, sin avisos nuevos.
+
+- `lsof` mostró los descriptores del proceso con y sin `launchd`, un PTY `/dev/ttys000` y los archivos abiertos en `/etc/hosts` y `/Volumes/Linux/etc/hostname`.
+- En loopback, enumeró sockets TCP IPv4/IPv6 en `LISTEN` y `ESTABLISHED`, y sockets UDP de ambas familias. La lista global incluyó a `launchd` como PID 1, con código 0 y 0 bytes en `stderr` de `lsof`.
+- `exec` con un entorno vacío dejaba tres objetos huérfanos en `/dev/shm`: el nuevo ejecutable perdía la marca de quién debía limpiar la región. Tras conservarla en `execve`, la misma prueba dejó cero objetos nuevos y la prueba global de `lsof` terminó sin huérfanos.
+- `bateria.sh` terminó con código 1: `diskutil list` agotó el plazo en el inventario, aunque las dos pruebas dedicadas de discos pasaron. También pasaron IOKit, llaveros, señales externas (3/3) y PTY (4/4); Bash mantuvo 23/24 (`trap_cruzado`). No hubo archivos huérfanos de Tahoe al final. El bloqueo de `diskutil list` ya se reprodujo con la base.
+
+Consulta el [registro de Colab](../tools/colab/logs/validacion_lsof.out). La sección siguiente mide el mismo lote sobre macOS completo `25G342`.
+
+## Validación de `lsof` en macOS 26.7.3 (`25G342`)
+
+Colab CPU x86_64 con RAM ampliada, Linux `6.6.159+`, `rustc 1.100.1`, Clang 18.1.3. El sistema es el instalador oficial 26.7.3 (`25G342`), montado por `fuse2fs` en una imagen ext4. El binario medido pesa 9 759 304 bytes y su SHA-256 es `de92c9b1f363f22943b7c40ff0cbd27b8640567ecf06179b230d2541a5b25165`.
+
+`cargo test --lib` terminó con **171/171** pruebas en 0,30 s. Emitió 17 avisos `suspicious definition` de `read` y `write`, los mismos de la base, y la línea de resumen `generated 17 warnings`. Ninguno sale de `proc_info`.
+
+`sw_vers` imprimió `ProductVersion: 26.7.3` y `BuildVersion: 25G342`.
+
+- Sin `launchd` y con `launchd`, `lsof -n -P -p $$` mostró el descriptor 7 en `/private/etc/hosts` y el 8 en `/Volumes/Linux/etc/hostname`. Las dos rutas, consultadas por nombre, devolvieron esas mismas líneas. Código 0 en los tres casos.
+- En un PTY, los descriptores 0, 1 y 2 de bash y de `lsof` eran `/dev/ttys000`.
+- `lsof -n -P -i` sobre un proceso perl en loopback mostró, en IPv4 y en IPv6, un TCP `LISTEN`, dos TCP `ESTABLISHED` y un UDP.
+- El `lsof -n -P` global bajo `launchd` terminó con código 0 y 0 bytes en su `stderr`. La salida incluye a `launchd` con PID 1 y las siete piezas de `dyld_shared_cache_x86_64h`.
+
+`bateria.sh` en modo completo (`OMITIR_CARGO=1`, dos pasadas) terminó con **`fallos=8`**. `iokit_linux.sh` quedó en `fallos=0`. `discos.sh` marcó `diskutil list` como `COLGADA` y dejó el proceso vivo; `diskutil_completo.sh` acumuló 9 plazos agotados. `llaveros.sh` terminó con código 124. Cada inventario dio `OK=47`, `NO_DISP=2`, `ERR=1` (`python3`, el fallo esperado sin Xcode) y `COLGADA=31`. La suite de Bash quedó 0/24, todas con código -9; PTY 0/4 y señales externas 0/3. `WindowServer` mantuvo 1,2 MB anónimos entre los 60 y los 120 s. Al final, `/dev/shm` tenía 0 archivos activos y 0 huérfanos (`shm_fugas.py --verificar-limpio`, código 0).
+
+En un arranque nuevo, ya sin esa batería, las mismas órdenes bajo `launchd` midieron: `sw_vers` 1 s, `id` 0 s, `ls -la /` 1 s y `lsof -n -P -p $$` 0 s, todas con código 0. `diskutil list` volvió en 1 s con código 1 y el texto «Unable to run because unable to use the DiskManagement framework» / DiskArbitration no disponible. Ese arranque no repitió los 31 cuelgues del inventario.
+
+El registro está en [validacion_lsof_macos26.out](../tools/colab/logs/validacion_lsof_macos26.out).
+
 ## Pendiente
 
-Pasar al **macOS 26 completo** (que sí incluye las 17 utilidades ausentes en Recovery) para revalidar la shell completa al 100 % con el emulador Rust, dejando la interfaz gráfica (`WindowServer` / escritorio) en baja prioridad para después.
+Determinar por qué el estado de los discos anunciado a `diskutil` varía entre arranques consecutivos y diagnosticar el bloqueo intermitente de llaveros. La comparación A/B no reproduce una regresión exclusiva del commit de JXA, pero tampoco permite dar la batería de Recovery por estable.

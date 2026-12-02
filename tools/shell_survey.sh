@@ -20,7 +20,7 @@ case "${1:-}" in
 	-h|--help)
 		printf '%s\n' \
 			'Uso: tools/shell_survey.sh [orden ...]' \
-			'Sin argumentos, prueba las 80 órdenes del inventario con launchd.' \
+			'Sin argumentos, prueba las 81 órdenes del inventario con launchd.' \
 			'  -h, --help  Muestra esta ayuda.' \
 			'Variables: PLAZO (15 s por orden), LISTO (180 s para launchd), DEPURAR y ANTES.' \
 			"Ejemplo: tools/shell_survey.sh 'sw_vers' 'id'"
@@ -28,12 +28,15 @@ case "${1:-}" in
 esac
 TOOLS="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 PLAZO="${PLAZO:-15}"
+# Una Recovery nueva puede no tener dominio global: probar lectura sobre la
+# preferencia que acaba de escribirse, sin depender de la configuración previa.
 if [ $# -eq 0 ]; then
-	set -- 'sw_vers' 'uname -a' 'id' 'whoami' 'hostname' 'date' 'uptime' 'ls -la /' 'ps ax' 'top -l 1 -n 5' \
+	set -- 'sw_vers' 'uname -a' 'id' 'whoami' 'hostname' 'date' 'uptime' 'ls -la /' 'ps ax' 'lsof -n -P -p $$' 'top -l 1 -n 5' \
 		'df -h' 'mount' 'du -sh /usr/bin' 'stat /' 'file /bin/ls' 'which ls' 'env' 'ulimit -a' \
 		'sysctl hw.ncpu hw.memsize kern.osversion' 'vm_stat' 'memory_pressure -Q' 'system_profiler SPSoftwareDataType' \
 		'ifconfig' 'netstat -rn' 'ping -c 1 127.0.0.1' 'scutil --get ComputerName' 'networksetup -listallnetworkservices' \
-		'launchctl list' 'launchctl print system' 'defaults read -g' 'defaults write com.tahoe.survey k v' \
+		'launchctl list' 'launchctl print system' \
+		'defaults write com.tahoe.survey k v' 'defaults read com.tahoe.survey k | grep -qx v' \
 		'plutil -p /System/Library/CoreServices/SystemVersion.plist' 'diskutil list' 'diskutil info /' 'hdiutil info' \
 		'csrutil status' 'nvram -p' 'ioreg -l -w0 -d2' 'pmset -g' 'log show --last 1m' 'dscl . -list /Users' \
 		'dscacheutil -q user -a name root' 'security list-keychains' 'codesign -dv /bin/ls' 'spctl --status' \

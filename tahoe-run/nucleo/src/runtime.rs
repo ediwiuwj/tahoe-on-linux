@@ -306,6 +306,8 @@ pub struct ProcInfoSnap {
     pub svgid: i32,
     pub comm: [u8; 16],
     pub name: [u8; 32],
+    pub nfiles: u32,
+    pub tdev: u32,
     pub start_sec: u64,
     pub start_usec: u64,
 }
@@ -325,6 +327,8 @@ impl Default for ProcInfoSnap {
             svgid: 0,
             comm: [0; 16],
             name: [0; 32],
+            nfiles: 0,
+            tdev: u32::MAX,
             start_sec: 0,
             start_usec: 0,
         }
@@ -398,7 +402,9 @@ pub fn put_bsdinfo(out: &mut [u8; 136], pi: &ProcInfoSnap, is_session_leader: bo
     out[40..44].copy_from_slice(&(pi.svgid as u32).to_le_bytes());
     out[48..64].copy_from_slice(&pi.comm);
     out[64..96].copy_from_slice(&pi.name);
+    out[96..100].copy_from_slice(&pi.nfiles.to_le_bytes());
     out[100..104].copy_from_slice(&(pi.pgid as u32).to_le_bytes());
+    out[108..112].copy_from_slice(&pi.tdev.to_le_bytes());
     out[112..116].copy_from_slice(&(pi.pgid as u32).to_le_bytes());
     out[120..128].copy_from_slice(&pi.start_sec.to_le_bytes());
     out[128..136].copy_from_slice(&pi.start_usec.to_le_bytes());

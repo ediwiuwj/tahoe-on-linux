@@ -41,6 +41,8 @@ mod kqueue_ffi;
 pub mod senales;
 pub mod proc;
 mod proc_ffi;
+pub mod proc_info;
+mod proc_info_ffi;
 pub mod marco_senal;
 pub mod entrega_senal;
 mod senal_ffi;

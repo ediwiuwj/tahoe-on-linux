@@ -28,7 +28,7 @@ use core::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
 use crate::runtime::{
     apply_slide_v2_buf, buscar_home_passwd, buscar_rebanada_fat_x86_64,
     buscar_seccion_all_image_info, emulate_sidt_decodificar, es_lib_cpu_sidt, es_subcache_nombre,
-    guest_strip_root, parsear_macho_hdr64, parsear_proc_stat, parsear_proc_status,
+    guest_strip_root, parsear_macho_hdr64, parsear_proc_status,
     patch_cpu_sidt_match, put_bsdinfo, put_bsdshortinfo, resolve_skip, round_up, watch_path_args,
     ProcInfoSnap, SlideInfo2, PAGE, REG_EFL, REG_R10, REG_R8, REG_R9, REG_RAX, REG_RBP, REG_RDI,
     REG_RDX, REG_RIP, REG_RSI, REG_RSP,
@@ -2846,7 +2846,11 @@ fn proc_snapshot(mut pid: c_int) -> Option<ProcInfoSnap> {
         if n <= 0 {
             return None;
         }
-        let (status, mut ppid, mut pgid, start_ticks) = parsear_proc_stat(&b[..n as usize])?;
+        let st_full = crate::proc_info::parsear_proc_stat_completo(&b[..n as usize])?;
+        let status = st_full.status_darwin;
+        let mut ppid = st_full.ppid;
+        let mut pgid = st_full.pgid;
+        let start_ticks = st_full.start_ticks;
         if crate::cs_ffi::proc_ns_mismatch() {
             ppid = crate::cs_ffi::proc_inner_pid(ppid);
             // Linux x86_64 `SYS_getpgid = 121`
@@ -2880,10 +2884,16 @@ fn proc_snapshot(mut pid: c_int) -> Option<ProcInfoSnap> {
             ppid,
             pgid,
             status,
+            tdev: crate::proc_info_ffi::darwin_tdev_de_tty_nr(st_full.tty_nr),
+            nfiles: crate::proc_info_ffi::contar_fds_visibles(pid),
             start_sec,
             start_usec,
             ..Default::default()
         };
+        if st_full.comm_len > 0 {
+            snap.comm[..st_full.comm_len].copy_from_slice(&st_full.comm[..st_full.comm_len]);
+            snap.name[..st_full.comm_len].copy_from_slice(&st_full.comm[..st_full.comm_len]);
+        }
 
         snprintf(p.as_mut_ptr(), p.len(), c"%s/status".as_ptr(), dir.as_ptr());
         let sfd = open(p.as_ptr(), O_RDONLY | O_CLOEXEC);
@@ -2902,24 +2912,31 @@ fn proc_snapshot(mut pid: c_int) -> Option<ProcInfoSnap> {
             close(cfd);
             if cn > 0 {
                 let slice = &b[..cn as usize];
-                let mut pos = 0usize;
-                let mut idx = 0usize;
-                while pos < slice.len() && idx < 3 {
-                    let end = slice[pos..]
-                        .iter()
-                        .position(|&x| x == 0)
-                        .map(|d| pos + d)
-                        .unwrap_or(slice.len());
-                    pos = (end + 1).min(slice.len());
-                    idx += 1;
-                }
-                if pos < slice.len() {
-                    let arg3 = cstr_slice_to_bytes(&slice[pos..]);
-                    let base = basename_bytes(arg3);
-                    let c_len = base.len().min(15);
-                    snap.comm[..c_len].copy_from_slice(&base[..c_len]);
-                    let n_len = base.len().min(31);
-                    snap.name[..n_len].copy_from_slice(&base[..n_len]);
+                let arg0 = cstr_slice_to_bytes(slice);
+                if basename_bytes(arg0) == b"tahoe-run" {
+                    let mut pos = 0usize;
+                    let mut idx = 0usize;
+                    while pos < slice.len() && idx < 3 {
+                        let end = slice[pos..]
+                            .iter()
+                            .position(|&x| x == 0)
+                            .map(|d| pos + d)
+                            .unwrap_or(slice.len());
+                        pos = (end + 1).min(slice.len());
+                        idx += 1;
+                    }
+                    if pos < slice.len() {
+                        let arg3 = cstr_slice_to_bytes(&slice[pos..]);
+                        let base = basename_bytes(arg3);
+                        if !base.is_empty() {
+                            snap.comm.fill(0);
+                            snap.name.fill(0);
+                            let c_len = base.len().min(15);
+                            snap.comm[..c_len].copy_from_slice(&base[..c_len]);
+                            let n_len = base.len().min(31);
+                            snap.name[..n_len].copy_from_slice(&base[..n_len]);
+                        }
+                    }
                 }
             }
         }
@@ -3033,6 +3050,7 @@ unsafe extern "C" fn bsd_proc_info(c: *mut Ctx) -> c_long {
         let call = (*c).a[0] as c_int;
         let pid = (*c).a[1] as c_int;
         let flavor = (*c).a[2] as c_int;
+        let arg = (*c).a[3];
         let buf = (*c).a[4];
         let bufsz = (*c).a[5] as usize;
 
@@ -3054,6 +3072,9 @@ unsafe extern "C" fn bsd_proc_info(c: *mut Ctx) -> c_long {
         if call == 1 {
             return proc_listpids(c);
         }
+        if call == 3 {
+            return crate::proc_info_ffi::handle_pidfdinfo(pid, flavor, arg, buf, bufsz);
+        }
         if call == 7 || (0x11..=0x14).contains(&call) {
             return proc_signal_call(c);
         }
@@ -3069,12 +3090,14 @@ unsafe extern "C" fn bsd_proc_info(c: *mut Ctx) -> c_long {
                 -D_EFAULT
             };
         }
-        if call == 2 && (flavor == 3 || flavor == 4 || flavor == 13) {
-            let want = match flavor {
-                3 => 136usize,
-                13 => 64usize,
-                _ => 96usize,
+        if call == 2 && (flavor == 2 || flavor == 4) {
+            let Some(pi) = proc_snapshot(pid) else {
+                return -D_ESRCH;
             };
+            return crate::proc_info_ffi::handle_task_info(pid, flavor, &pi, buf, bufsz);
+        }
+        if call == 2 && (flavor == 3 || flavor == 13) {
+            let want = if flavor == 3 { 136usize } else { 64usize };
             let Some(pi) = proc_snapshot(pid) else {
                 return -D_ESRCH;
             };
@@ -3082,7 +3105,7 @@ unsafe extern "C" fn bsd_proc_info(c: *mut Ctx) -> c_long {
             if flavor == 3 {
                 let sleader = getsid(pi.pid) == pi.pid;
                 put_bsdinfo(&mut b, &pi, sleader);
-            } else if flavor == 13 {
+            } else {
                 let mut short = [0u8; 64];
                 put_bsdshortinfo(&mut short, &pi);
                 b[..64].copy_from_slice(&short);
@@ -3095,6 +3118,13 @@ unsafe extern "C" fn bsd_proc_info(c: *mut Ctx) -> c_long {
             } else {
                 -D_EFAULT
             };
+        }
+        if call == 2 {
+            if let Some(rc) =
+                crate::proc_info_ffi::handle_pidinfo_ext(pid, flavor, arg, buf, bufsz)
+            {
+                return rc;
+            }
         }
         if call == 2 && (flavor == 17 || flavor == 18) {
             let Some(pi) = proc_snapshot(pid) else {
