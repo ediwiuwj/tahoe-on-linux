@@ -125,6 +125,28 @@ En un `discos.sh` anterior, con el arranque todavía frío (`ESPERA=15`, `kickst
 
 El registro está en [validacion_lsof_macos26.out](../tools/colab/logs/validacion_lsof_macos26.out).
 
+## Validación de `vmmap` en macOS 26.7.3 (`25G342`)
+
+Colab CPU x86_64 con RAM ampliada (~50 GiB), Linux `6.6.159+`, `rustc 1.100.1`, Clang 18.1.3. El sistema 26.7.3 (`25G342`) completo se extrajo directamente en `/content/macos26-completo` sobre el overlay nativo de la VM (226 GiB, 15,07 M inodos, sin `fuse2fs`). El binario medido pesa 9 881 768 bytes y su SHA-256 es `eb0dd40181c4d380d59c7cdc5cf42aa639938753f0786c95a8cf9277f0889da4`.
+
+`cargo test --lib` terminó con **176/176** pruebas en 0,30 s, con los mismos 17 avisos `suspicious definition` de `read`/`write` y ningún aviso nuevo.
+
+Además de la base del PR #11 (`Sdyld` compartida en `/dev/shm`, `leer_memoria_pid`/`escribir_memoria_pid`, `mach_vm_region` `4816` y `mach_vm_region_recurse` `4815`), la validación en vivo reveló y corrigió los bloqueos restantes de `vmmap` inter-proceso:
+
+- `task_suspend2` (`3436`) con derecho `MACH_MSG_TYPE_PORT_SEND_ONCE` (`18`), `task_resume2` (`3437`), `task_suspend`/`task_resume` (`3407`/`3408`), `task_dyld_process_info_notify_{register,deregister}` (`3456`/`3459`), `task_map_corpse_info_64` (`3450` -> `KERN_INVALID_ARGUMENT`), `mach_task_is_self` (`3455`) por PID real y `task_threads` (`3402`) sobre `PORT_TASK_SELF`.
+- `task_info` sabor `28` (`TASK_FLAGS_INFO` = `TF_LP64 | TF_64B_DATA`) y `mach_vm_page_range_query` (`4820`) leyendo `/proc/<dir>/pagemap` real.
+- `mach_vm_remap_new` (`4821`) con remapeo de solo lectura/copia entre tareas y `leer_memoria_pid`/`escribir_memoria_pid` usando `proc_dir(pid)` (necesario para PID 1 `launchd`, cuyo hilo líder termina).
+- Ruta invitada (`guest_b`) en la región dinámica `dyld_data v3` de `dyld_shared_cache` en lugar de la ruta del anfitrión, desbloqueando `CSSymbolicatorRef` y la resolución de segmentos (`__TEXT`, `__DATA`, `__OBJC_RO/RW`, `__LINKEDIT`) y zonas `malloc`.
+
+Resultados medidos:
+
+- `vmmap -summary $$` (propio): `rc=0`, `Load Address: 0x100000000`, `2.8G` virtual / `122.1M` residente / `5652` regiones, `DefaultMallocZone` (`13567` asignaciones) y `MallocHelperZone` (`820` asignaciones).
+- `vmmap -summary $$ ; true` (inter-proceso sobre `bash`, sin `--launchd`): `rc=0`, `Load Address: 0x100000000`, `Identifier: bash`, `Version: 144`, `2.0G` virtual / `182.0M` residente / `4095` regiones, `MallocHelperZone` (`28` asignaciones, `144K`).
+- `vmmap -summary 1` (inter-proceso sobre `launchd` PID 1 con `--launchd`): `rc=0`, `Load Address: 0x100000000`, `Identifier: launchd`, `Version: 7.0.0 (3102.160.5.700.1)`, `2.2G` virtual / `202.4M` residente / `4663` regiones, `MallocHelperZone` (`1908` asignaciones, `1674K`). (El remapeo de regiones de 512 MiB de `DefaultMallocZone` queda acotado por el límite de 256 MiB de `mach_vm_remap_new`.)
+- `bateria.sh` en modo completo (`REPETICIONES=2`, `MEM_T1=60`, `MEM_T2=120`) cerró con **`fallos=0`**: `discos.sh` `VEREDICTO: correcto`, `diskutil_completo.sh` 11/11 (capacidades APFS `24124149760`, `1112170496`, `5790617600` B), `iokit_linux.sh` 9/9, `llaveros.sh` OK (`System unlock is working`), `shell_survey.sh` (82 órdenes, ya con `vmmap -summary 1` y `lsof -n -P -p $$`, ambos `OK` en las dos pasadas; pasada 1 `77 OK / 2 NO_DISP / 2 ERR / 1 COLGADA` por `diskutil list` bajo carga de arranque; pasada 2 **`78 OK / 2 NO_DISP / 2 ERR / 0 COLGADA / 0 SEÑAL`**), shell 23/24 (`trap_cruzado(139)`), señales externas 3/3, PTY 4/4, `WindowServer` estable (`Anonymous 16.1 → 16.2 MB`, `Pss 45 MB`) y 0 archivos activos/huérfanos en `/dev/shm` (`shm_fugas.py --verificar-limpio`, código 0).
+
+El registro está en [validacion_vmmap.out](../tools/colab/logs/validacion_vmmap.out).
+
 ## Pendiente
 
 Determinar por qué el estado de los discos anunciado a `diskutil` varía entre arranques consecutivos y diagnosticar el bloqueo intermitente de llaveros. La comparación A/B no reproduce una regresión exclusiva del commit de JXA, pero tampoco permite dar la batería de Recovery por estable.

@@ -79,6 +79,7 @@ const SC_NPROCESSORS_ONLN: c_int = 84;
 const SC_PHYS_PAGES: c_int = 85;
 const ARCH_GET_GS: c_long = 0x1004;
 
+const SYS_PREAD64: c_long = 17;
 const SYS_MREMAP: c_long = 25;
 const SYS_ARCH_PRCTL: c_long = 158;
 const SYS_GETTID: c_long = 186;
@@ -694,8 +695,9 @@ fn prot_of(addr: u64) -> c_int {
     prot
 }
 
-fn mig_mach_vm_remap(req: &MachHdr, m: &[u8], r: &mut [u8]) -> usize {
-    if (req.size as usize) < 92 || m.len() < 92 {
+fn mig_mach_vm_remap(req: &MachHdr, m: &[u8], r: &mut [u8], is_new: bool) -> usize {
+    let min_len = if is_new { 100 } else { 92 };
+    if (req.size as usize) < min_len || m.len() < min_len {
         return reply_begin(r, req, KERN_INVALID_ARG);
     }
     let srctask = u32::from_le_bytes(m[28..32].try_into().unwrap());
@@ -705,27 +707,43 @@ fn mig_mach_vm_remap(req: &MachHdr, m: &[u8], r: &mut [u8]) -> usize {
     let flags = i32::from_le_bytes(m[72..76].try_into().unwrap());
     let src = u64::from_le_bytes(m[76..84].try_into().unwrap());
     let copy = i32::from_le_bytes(m[84..88].try_into().unwrap());
+    let req_max_prot = if is_new { i32::from_le_bytes(m[92..96].try_into().unwrap()) } else { 7 };
 
-    let mut tt: c_int = 0;
-    let mut tp: i32 = 0;
-    // SAFETY: comprueba que origen y destino pertenezcan a este proceso.
-    let diff = (unsafe { kobj_lookup(req.remote, &mut tt, &mut tp) != 0 } && tt == KO_TASK && tp != pid_actual())
-        || (unsafe { kobj_lookup(srctask, &mut tt, &mut tp) != 0 } && tt == KO_TASK && tp != pid_actual());
-    if diff {
-        // SAFETY: formato literal.
-        unsafe { logf_(c"    mach_vm_remap entre tareas distintas: sin implementar\n".as_ptr()) };
-        return reply_begin(r, req, KERN_INVALID_ARG);
+    let dst_pid = match pid_de_tarea(req.remote, false) {
+        Ok(p) => p,
+        Err(kr) => return reply_begin(r, req, kr),
+    };
+    let src_pid = match pid_de_tarea(srctask, false) {
+        Ok(p) => p,
+        Err(kr) => return reply_begin(r, req, kr),
+    };
+    let self_pid = pid_actual();
+    if dst_pid != self_pid {
+        return reply_begin(r, req, KERN_NOT_SUPPORTED);
     }
     let s0 = src & !(PAGE - 1);
     let len = round_up(src.wrapping_add(size)).wrapping_sub(s0);
-    let prot = prot_of(s0);
-    if size == 0 || prot < 0 {
+    if size == 0 || len == 0 || len > (1u64 << 28) {
         return reply_begin(r, req, KERN_INVALID_ADDR);
     }
+    let remote_src = src_pid != self_pid;
+    if remote_src && copy == 0 && (req_max_prot & 2) != 0 {
+        // Alias compartida escribible entre procesos distintos: no falsificarla.
+        return reply_begin(r, req, KERN_NOT_SUPPORTED);
+    }
+    let prot = if remote_src {
+        if (req_max_prot & 2) != 0 { PROT_READ | PROT_WRITE } else { PROT_READ }
+    } else {
+        let p0 = prot_of(s0);
+        if p0 < 0 {
+            return reply_begin(r, req, KERN_INVALID_ADDR);
+        }
+        p0
+    };
     let mut kr = KERN_SUCCESS;
     let want = if (flags & 1) != 0 { 0 } else { addr & !(PAGE - 1) };
     let mut p = MAP_FAILED;
-    if copy == 0 {
+    if !remote_src && copy == 0 {
         // SAFETY: `mremap` con tamaño origen 0 intenta compartir páginas sobre mapeos compartidos.
         let res = if want != 0 {
             unsafe { syscall(SYS_MREMAP, s0 as c_long, 0 as c_long, len as c_long, MREMAP_MAYMOVE | MREMAP_FIXED, want as c_long) }
@@ -765,6 +783,17 @@ fn mig_mach_vm_remap(req: &MachHdr, m: &[u8], r: &mut [u8]) -> usize {
         }
         if p == MAP_FAILED {
             kr = KERN_NO_SPACE;
+        } else if remote_src {
+            // SAFETY: `p` tiene `len` bytes escribibles recién mapeados por `mmap`.
+            let dst = unsafe { slice::from_raw_parts_mut(p, len as usize) };
+            let rkr = vm_leer(src_pid, s0, dst);
+            if rkr != KERN_SUCCESS {
+                // SAFETY: libera el mapeo si falló la lectura remota.
+                unsafe { munmap(p.cast(), len as usize) };
+                return reply_begin(r, req, rkr);
+            }
+            // SAFETY: aplica la protección final (`PROT_READ` o `PROT_READ|PROT_WRITE`).
+            unsafe { mprotect(p.cast(), len as usize, prot) };
         } else {
             // SAFETY: `s0` está mapeado según `/proc/self/maps`; copiamos `len` bytes y aplicamos `prot`.
             unsafe {
@@ -785,7 +814,7 @@ fn mig_mach_vm_remap(req: &MachHdr, m: &[u8], r: &mut [u8]) -> usize {
         unsafe {
             logf_(
                 c"    MT pid=%d vm_remap 0x%lx (0x%lx) copy=%d flags=0x%x -> 0x%lx kr=%d\n".as_ptr(),
-                pid_actual(),
+                self_pid,
                 src as c_ulong,
                 size as c_ulong,
                 copy,
@@ -795,10 +824,11 @@ fn mig_mach_vm_remap(req: &MachHdr, m: &[u8], r: &mut [u8]) -> usize {
             );
         }
     }
+    let out_max = if remote_src { prot as i32 } else { 7i32 };
     let n = reply_begin(r, req, kr);
     r[n..n + 8].copy_from_slice(&out.to_le_bytes());
     r[n + 8..n + 12].copy_from_slice(&(prot as i32).to_le_bytes());
-    r[n + 12..n + 16].copy_from_slice(&7i32.to_le_bytes());
+    r[n + 12..n + 16].copy_from_slice(&out_max.to_le_bytes());
     n + 16
 }
 
@@ -1046,6 +1076,83 @@ fn mig_mach_vm_region_recurse(req: &MachHdr, m: &[u8], r: &mut [u8]) -> usize {
     let nb = (words as usize) * 4;
     r[n..n + nb].copy_from_slice(&info[..nb]);
     n + nb
+}
+
+fn mig_mach_vm_page_range_query(req: &MachHdr, m: &[u8], r: &mut [u8]) -> usize {
+    if m.len() < 64 {
+        return reply_begin(r, req, KERN_INVALID_ARG);
+    }
+    let pid = match pid_de_tarea(req.remote, true) {
+        Ok(p) => p,
+        Err(kr) => return reply_begin(r, req, kr),
+    };
+    let address = u64::from_le_bytes(m[32..40].try_into().unwrap());
+    let size = u64::from_le_bytes(m[40..48].try_into().unwrap());
+    let disp_addr = u64::from_le_bytes(m[48..56].try_into().unwrap());
+    let disp_cap = u64::from_le_bytes(m[56..64].try_into().unwrap());
+    let total_pages = size.saturating_add(4095) / 4096;
+    let count = total_pages.min(disp_cap);
+    if count > 0 && disp_addr == 0 {
+        return reply_begin(r, req, KERN_INVALID_ADDR);
+    }
+    let mut dir = [0u8; 128];
+    // SAFETY: `proc_dir` escribe cadena NUL-terminada en `dir`.
+    if unsafe { proc_dir(pid, dir.as_mut_ptr().cast(), dir.len()) } != 0 {
+        return reply_begin(r, req, KERN_FAILURE);
+    }
+    let mut path = [0u8; 160];
+    copiar_cstr(&mut path, &[cstr_bytes(&dir), b"/pagemap"]);
+    // SAFETY: `path` termina en NUL; si `pagemap` no es accesible, devolvemos ceros limpios.
+    let fd = unsafe { open(path.as_ptr().cast(), O_RDONLY | O_CLOEXEC) };
+    const CHUNK: usize = 512;
+    let mut raw_pm = [0u64; CHUNK];
+    let mut disp_u32 = [0u32; CHUNK];
+    let mut done: u64 = 0;
+    let start_vpn = address / 4096;
+    while done < count {
+        let take = (count - done).min(CHUNK as u64) as usize;
+        let mut got = 0usize;
+        if fd >= 0 {
+            let off = (start_vpn.wrapping_add(done)).wrapping_mul(8) as i64;
+            // SAFETY: `raw_pm` tiene `take * 8` bytes escribibles.
+            let nr = unsafe {
+                syscall(
+                    SYS_PREAD64,
+                    fd,
+                    raw_pm.as_mut_ptr().cast::<c_void>(),
+                    take * 8,
+                    off,
+                )
+            };
+            if nr > 0 {
+                got = (nr as usize) / 8;
+            }
+        }
+        for i in 0..take {
+            disp_u32[i] = if i < got {
+                mach_mig::disposicion_desde_pagemap(raw_pm[i])
+            } else {
+                0
+            };
+        }
+        // SAFETY: `disp_u32[..take]` son `take * 4` bytes contiguos little-endian.
+        let bytes = unsafe { slice::from_raw_parts(disp_u32.as_ptr().cast::<u8>(), take * 4) };
+        if escribir_invitado(disp_addr.wrapping_add(done * 4), bytes).is_err() {
+            if fd >= 0 {
+                // SAFETY: cierra `fd`.
+                unsafe { close(fd) };
+            }
+            return reply_begin(r, req, KERN_INVALID_ADDR);
+        }
+        done += take as u64;
+    }
+    if fd >= 0 {
+        // SAFETY: cierra `fd`.
+        unsafe { close(fd) };
+    }
+    let n = reply_begin(r, req, KERN_SUCCESS);
+    r[n..n + 8].copy_from_slice(&count.to_le_bytes());
+    n + 8
 }
 
 // ------------------------------------------------------------------ host / processor / task / clock
@@ -1448,6 +1555,15 @@ fn mig_task_info(req: &MachHdr, m: &[u8], r: &mut [u8]) -> usize {
         let nb = (words as usize) * 4;
         r[n + 4..n + 4 + nb].copy_from_slice(&o[..nb]);
         return n + 4 + nb;
+    }
+    if flavor == 28 {
+        if cap < 1 {
+            return reply_begin(r, req, KERN_INVALID_ARG);
+        }
+        let n = reply_begin(r, req, KERN_SUCCESS);
+        r[n..n + 4].copy_from_slice(&1i32.to_le_bytes());
+        r[n + 4..n + 8].copy_from_slice(&mach_mig::TASK_FLAGS_LP64_64B_DATA.to_le_bytes());
+        return n + 8;
     }
     let need = match flavor {
         5 => 10,
@@ -2088,10 +2204,17 @@ unsafe extern "C" fn mach_msg2(c: *mut Ctx) -> c_long {
 
     // Despacho MIG de objetos del núcleo.
     let mut n: usize = match h.id {
-        // 3413 = task_set_exception_ports, 3613 = thread_set_exception_ports
-        217 | 3413 | 3613 | 3616 | 3440 | 3420 | 4803 | 4809 | 4810 | 225 | 413 | 414 | 416 | 8000 | 8001 => {
+        // 3407/3408 = task_suspend/resume, 3413 = task_set_exception_ports, 3437 = task_resume2,
+        // 3456/3459 = task_dyld_process_info_notify_{register,deregister}, 3613 = thread_set_exception_ports
+        217 | 3407 | 3408 | 3413 | 3437 | 3456 | 3459 | 3613 | 3616 | 3440 | 3420 | 4803 | 4809 | 4810 | 225 | 413 | 414 | 416 | 8000 | 8001 => {
             reply_begin(rep, &h, KERN_SUCCESS)
         }
+        3436 => match pid_de_tarea(h.remote, false) {
+            // `task_suspension_token_t` es un derecho `MACH_MSG_TYPE_PORT_SEND_ONCE` (18).
+            // SAFETY: devuelve un puerto de token de suspensión único.
+            Ok(_) => reply_port(rep, &h, unsafe { alloc_port() }, 18),
+            Err(kr) => reply_begin(rep, &h, kr),
+        },
         3603 => {
             if req.len() < 40 {
                 reply_begin(rep, &h, KERN_INVALID_ARG)
@@ -2136,7 +2259,7 @@ unsafe extern "C" fn mach_msg2(c: *mut Ctx) -> c_long {
         3606 => reply_begin(rep, &h, crate::main_ffi::mach_thread_resume(h.remote)),
         5403 | 3442 => reply_begin(rep, &h, KERN_NOT_SUPPORTED),
         3415 => reply_begin(rep, &h, KERN_FAILURE),
-        412 => reply_begin(rep, &h, KERN_INVALID_ARG),
+        412 | 3450 => reply_begin(rep, &h, KERN_INVALID_ARG),
         3617 => {
             if req.len() >= 40 {
                 let flavor = u32::from_le_bytes(req[32..36].try_into().unwrap());
@@ -2234,7 +2357,7 @@ unsafe extern "C" fn mach_msg2(c: *mut Ctx) -> c_long {
         }
         3455 => {
             let n0 = reply_begin(rep, &h, KERN_SUCCESS);
-            let yes = u32::from(h.remote == PORT_TASK_SELF);
+            let yes = u32::from(matches!(pid_de_tarea(h.remote, true), Ok(p) if p == pid_actual()));
             rep[n0..n0 + 4].copy_from_slice(&yes.to_le_bytes());
             n0 + 4
         }
@@ -2399,52 +2522,44 @@ unsafe extern "C" fn mach_msg2(c: *mut Ctx) -> c_long {
                 }
             }
         }
-        3402 => {
-            let mut kt: c_int = 0;
-            let mut kpid: i32 = 0;
-            // SAFETY: solo se soporta `task_threads` para tareas ajenas.
-            let valid_other = h.remote != PORT_TASK_SELF
-                && unsafe { kobj_lookup(h.remote, &mut kt, &mut kpid) != 0 }
-                && kt == KO_TASK
-                && kpid != pid_actual();
-            if !valid_other {
-                reply_begin(rep, &h, KERN_NOT_SUPPORTED)
-            } else {
+        3402 => match pid_de_tarea(h.remote, false) {
+            Err(kr) => reply_begin(rep, &h, kr),
+            Ok(kpid) => {
                 let hp = crate::cs_ffi::proc_host_pid(kpid);
                 if hp <= 0 {
                     reply_begin(rep, &h, KERN_FAILURE)
                 } else {
-                let mut th = [0u32; 1024];
-                let mut cnt = 0usize;
-                let mut pb = [0u8; 24];
-                let mut tp = [0u8; 48];
-                copiar_cstr(&mut tp, &[b"/proc/", fmt_u64_dec(hp as u64, &mut pb), b"/task"]);
-                for_each_numeric_dir(tp.as_ptr().cast(), |raw_tid| {
-                    if cnt >= 1024 {
-                        return;
-                    }
-                    let mut tb = [0u8; 24];
-                    let mut sp = [0u8; 96];
-                    copiar_cstr(&mut sp, &[cstr_bytes(&tp), b"/", fmt_u64_dec(raw_tid as u64, &mut tb), b"/stat"]);
-                    if let Some((st, _, _)) = stat_fields_path(sp.as_ptr().cast()) {
-                        if st != b'Z' && st != b'X' {
-                            let it = crate::cs_ffi::proc_inner_tid_of(hp, raw_tid);
-                            if it > 0 {
-                                // SAFETY: crea kobject `KO_THREAD`.
-                                th[cnt] = unsafe { kobj_make(KO_THREAD, it) };
-                                cnt += 1;
+                    let mut th = [0u32; 1024];
+                    let mut cnt = 0usize;
+                    let mut pb = [0u8; 24];
+                    let mut tp = [0u8; 48];
+                    copiar_cstr(&mut tp, &[b"/proc/", fmt_u64_dec(hp as u64, &mut pb), b"/task"]);
+                    for_each_numeric_dir(tp.as_ptr().cast(), |raw_tid| {
+                        if cnt >= 1024 {
+                            return;
+                        }
+                        let mut tb = [0u8; 24];
+                        let mut sp = [0u8; 96];
+                        copiar_cstr(&mut sp, &[cstr_bytes(&tp), b"/", fmt_u64_dec(raw_tid as u64, &mut tb), b"/stat"]);
+                        if let Some((st, _, _)) = stat_fields_path(sp.as_ptr().cast()) {
+                            if st != b'Z' && st != b'X' {
+                                let it = crate::cs_ffi::proc_inner_tid_of(hp, raw_tid);
+                                if it > 0 {
+                                    // SAFETY: crea kobject `KO_THREAD`.
+                                    th[cnt] = unsafe { kobj_make(KO_THREAD, it) };
+                                    cnt += 1;
+                                }
                             }
                         }
+                    });
+                    if cnt == 0 {
+                        reply_begin(rep, &h, KERN_FAILURE)
+                    } else {
+                        reply_ool(rep, &h, Some(&th[..cnt]), None, cnt as u32, None)
                     }
-                });
-                if cnt == 0 {
-                    reply_begin(rep, &h, KERN_FAILURE)
-                } else {
-                    reply_ool(rep, &h, Some(&th[..cnt]), None, cnt as u32, None)
-                }
                 }
             }
-        }
+        },
         3240 => {
             let n0 = reply_begin(rep, &h, KERN_SUCCESS);
             rep[n0..n0 + 8].copy_from_slice(&0u64.to_le_bytes());
@@ -2591,7 +2706,9 @@ unsafe extern "C" fn mach_msg2(c: *mut Ctx) -> c_long {
         4815 => mig_mach_vm_region_recurse(&h, req, rep),
         4816 => mig_mach_vm_region(&h, req, rep),
         4817 => mig_make_memory_entry(&h, req, rep),
-        4813 => mig_mach_vm_remap(&h, req, rep),
+        4820 => mig_mach_vm_page_range_query(&h, req, rep),
+        4821 => mig_mach_vm_remap(&h, req, rep, true),
+        4813 => mig_mach_vm_remap(&h, req, rep, false),
         4807 => {
             if req.len() < 56 {
                 reply_begin(rep, &h, KERN_INVALID_ARG)

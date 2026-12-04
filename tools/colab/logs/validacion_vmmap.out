@@ -1,0 +1,255 @@
+=== Validacion vmmap + bateria.sh completa en Colab (nativo /content, sin fuse2fs) ===
+Fri Dec  4 02:56:52 AM UTC 2026
+Linux 27c0601077d4 6.6.159+ #1 SMP Thu Oct 22 03:07:54 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+Filesystem      Size  Used Avail Use% Mounted on
+overlay         226G   29G  198G  13% /
+Filesystem       Inodes  IUsed    IFree IUse% Mounted on
+overlay        15073280 490658 14582622    4% /
+eb0dd40181c4d380d59c7cdc5cf42aa639938753f0786c95a8cf9277f0889da4  /content/work/tahoe-run/tahoe-run
+
+=== Limpieza previa ===
+limpio: tahoe-run vivos=0 disponible=50620MB
+Procesos tahoe-run: 0  PSS_total=0.0 MB  VmRSS_suma=0.0 MB  sesiones_activas=0
+/dev/shm activos:      0 archivos | real=    0.0 MB | aparente=     0.0 MB
+/dev/shm huérfanos:    0 archivos | real=    0.0 MB | aparente=     0.0 MB
+
+=== Verificacion dedicada vmmap (self, cross-process bash, cross-process launchd PID 1) ===
+--- vmmap -summary $$ (self) ---
+vmmap[55728]: cannot examine itself.
+2026-12-03 18:56:55.390 vmmap[55728:55728] Unable to get thread state for thread 1 of remote process 55728: The operation couldn’t be completed. (Mach error 37 - (os/kern) object terminated)
+2026-12-03 18:56:55.391 vmmap[55728:55728] Unable to retrieve ledger template info in VMUProcessLedger
+Process:         vmmap [55728]
+Path:            /usr/bin/vmmap
+Load Address:    0x100000000
+Identifier:      vmmap
+Version:         64575.39.1
+Code Type:       X86-64
+Platform:        macOS
+Parent Process:  bash [55702]
+Target Type:     live task
+
+Date/Time:       2026-12-03 18:56:55.015 -0800
+Launch Time:     2026-12-03 18:56:54.553 -0800
+OS Version:      macOS 26.7.3 (25G342)
+Report Version:  7
+Analysis Tool:   /usr/bin/vmmap
+----
+
+Writable regions: Total=1.1G written=36.6M(3%) resident=38.8M(3%) swapped_out=0K(0%) unallocated=1.1G(97%)
+
+                                VIRTUAL RESIDENT    DIRTY  SWAPPED VOLATILE   NONVOL    EMPTY   REGION 
+REGION TYPE                        SIZE     SIZE     SIZE     SIZE     SIZE     SIZE     SIZE    COUNT (non-coalesced) 
+===========                     ======= ========    =====  ======= ========   ======    =====  ======= 
+MALLOC                           652.0M    32.6M       0K       0K       0K    32.6M       0K        4 
+VM_ALLOCATE                      340.6M    7396K       0K       0K       0K    7396K       0K       39 
+__CTF                               824       0K       0K       0K       0K       0K       0K        1 
+__DATA                            5714K    1700K       0K       0K       0K    1700K       0K      301 
+__DATA_CONST                      32.1M    9425K       0K       0K       0K    9425K       0K      341 
+__DATA_DIRTY                      1216K     569K       0K       0K       0K     569K       0K      276 
+__FONT_DATA                        2352     2352       0K       0K       0K     2352       0K        1 
+__LINKEDIT                       154.0M    2532K       0K       0K       0K    2532K       0K        2 
+__OBJC_RO                         65.2M    13.5M       0K       0K       0K    13.5M       0K        1 
+__OBJC_RW                         2598K     102K       0K       0K       0K     102K       0K        1 
+__TEXT                           292.4M    38.8M       0K       0K       0K    38.8M       0K      346 
+__TPRO_CONST                         16       16       0K       0K       0K       16       0K        2 
+unused but dirty shlib __DATA      1.3G    16.0M       0K       0K       0K     800K       0K     4337 
+===========                     ======= ========    =====  ======= ========   ======    =====  ======= 
+TOTAL                              2.8G   122.1M       0K       0K       0K   106.9M       0K     5652 
+
+                                    VIRTUAL   RESIDENT      DIRTY    SWAPPED ALLOCATION      BYTES DIRTY+SWAP          REGION
+MALLOC ZONE                            SIZE       SIZE       SIZE       SIZE      COUNT  ALLOCATED  FRAG SIZE  % FRAG   COUNT
+===========                         =======  =========  =========  =========  =========  =========  =========  ======  ======
+DefaultMallocZone_0x7b4e8ccb5000     512.0M      22.3M         0K         0K      13567      1566K         0K      0%       1
+MallocHelperZone_0x7b4e8ccd6000      140.0M      10.2M         0K         0K        820      2036K         0K      0%       3
+===========                         =======  =========  =========  =========  =========  =========  =========  ======  ======
+TOTAL                                652.0M      32.6M         0K         0K      14387      3603K         0K      0%       4
+
+RC_SELF=0
+--- vmmap -summary $$ ; true (cross-process bash, sin --launchd) ---
+2026-12-03 18:56:56.238 vmmap[55766:55766] Unable to get thread state for thread 0 of remote process 55757: The operation couldn’t be completed. (Mach error 37 - (os/kern) object terminated)
+2026-12-03 18:56:56.239 vmmap[55766:55766] Unable to retrieve ledger template info in VMUProcessLedger
+2026-12-03 18:56:56.347 vmmap[55766:55766] *** Symbolication:  Can't read pointers from zone DefaultMallocZone_0x7cb61f317000 (error 5)
+2026-12-03 18:56:56.388 vmmap[55766:55766] *** Symbolication:  Can't read pointers from zone DefaultMallocZone_0x7cb61f317000 (error 5)
+Process:         bash [55757]
+Path:            /bin/bash
+Load Address:    0x100000000
+Identifier:      bash
+Version:         144
+Code Type:       X86-64
+Platform:        macOS
+Parent Process:  bash [55702]
+Target Type:     live task
+
+Date/Time:       2026-12-03 18:56:56.144 -0800
+Launch Time:     2026-12-03 18:56:55.693 -0800
+OS Version:      macOS 26.7.3 (25G342)
+Report Version:  7
+Analysis Tool:   /usr/bin/vmmap
+----
+
+Writable regions: Total=1.1G written=151.9M(14%) resident=168.1M(15%) swapped_out=0K(0%) unallocated=948.4M(85%)
+
+                                VIRTUAL RESIDENT    DIRTY  SWAPPED VOLATILE   NONVOL    EMPTY   REGION 
+REGION TYPE                        SIZE     SIZE     SIZE     SIZE     SIZE     SIZE     SIZE    COUNT (non-coalesced) 
+===========                     ======= ========    =====  ======= ========   ======    =====  ======= 
+MALLOC                           137.0M   137.0M       0K       0K       0K   137.0M       0K        3 
+VM_ALLOCATE                      809.4M    18.8M       0K       0K       0K    18.8M       0K       23 
+__DATA                             340K     330K       0K       0K       0K     330K       0K       35 
+__DATA_CONST                       331K     291K       0K       0K       0K     291K       0K       47 
+__DATA_DIRTY                        98K      97K       0K       0K       0K      97K       0K       36 
+__LINKEDIT                       154.0M     920K       0K       0K       0K     920K       0K        2 
+__OBJC_RO                         65.2M    2412K       0K       0K       0K    2412K       0K        1 
+__OBJC_RW                         2598K    2598K       0K       0K       0K    2598K       0K        1 
+__TEXT                            7060K    4848K       0K       0K       0K    4848K       0K       47 
+__TPRO_CONST                         16       16       0K       0K       0K       16       0K        2 
+unused but dirty shlib __DATA    913.9M    15.0M       0K       0K       0K     112K       0K     3898 
+===========                     ======= ========    =====  ======= ========   ======    =====  ======= 
+TOTAL                              2.0G   182.0M       0K       0K       0K   167.1M       0K     4095 
+
+                                    VIRTUAL   RESIDENT      DIRTY    SWAPPED ALLOCATION      BYTES DIRTY+SWAP          REGION
+MALLOC ZONE                            SIZE       SIZE       SIZE       SIZE      COUNT  ALLOCATED  FRAG SIZE  % FRAG   COUNT
+===========                         =======  =========  =========  =========  =========  =========  =========  ======  ======
+MallocHelperZone_0x7cb61f338000      137.0M     137.0M         0K         0K         28       144K         0K      0%       3
+DefaultMallocZone_0x7cb61f317000         0K         0K         0K         0K          0         0K         0K      0%       0
+===========                         =======  =========  =========  =========  =========  =========  =========  ======  ======
+TOTAL                                137.0M     137.0M         0K         0K         28       144K         0K      0%       3
+
+INNER_RC=0
+RC_CROSS_BASH=0
+--- vmmap -summary 1 (cross-process launchd PID 1, con --launchd) ---
+launchd arrancado (pid 55810 en Linux); esperando 10 s a los servicios...
+2026-12-03 18:57:09.864 vmmap[1289:1289] Unable to get thread state for thread 0 of remote process 1: The operation couldn’t be completed. (Mach error 37 - (os/kern) object terminated)
+2026-12-03 18:57:09.864 vmmap[1289:1289] Unable to retrieve ledger template info in VMUProcessLedger
+2026-12-03 18:57:10.166 vmmap[1289:1289] *** Symbolication:  Can't read pointers from zone DefaultMallocZone_0x7950d3f0d000 (error 5)
+2026-12-03 18:57:10.188 vmmap[1289:1289] *** Symbolication:  Can't read pointers from zone DefaultMallocZone_0x7950d3f0d000 (error 5)
+Process:         launchd [1]
+Path:            /sbin/launchd
+Load Address:    0x100000000
+Identifier:      launchd
+Version:         7.0.0 (3102.160.5.700.1)
+Code Type:       X86-64
+Platform:        macOS
+Parent Process:  ??? [Unknown]
+Target Type:     live task
+
+Date/Time:       2026-12-03 18:57:06.973 -0800
+Launch Time:     2026-12-03 18:56:56.803 -0800
+OS Version:      macOS 26.7.3 (25G342)
+Report Version:  7
+Analysis Tool:   /usr/bin/vmmap
+----
+
+Writable regions: Total=1.1G written=163.6M(14%) resident=181.4M(16%) swapped_out=0K(0%) unallocated=974.7M(84%)
+
+                                VIRTUAL RESIDENT    DIRTY  SWAPPED VOLATILE   NONVOL    EMPTY   REGION 
+REGION TYPE                        SIZE     SIZE     SIZE     SIZE     SIZE     SIZE     SIZE    COUNT (non-coalesced) 
+===========                     ======= ========    =====  ======= ========   ======    =====  ======= 
+MALLOC                            10.5M    10.5M       0K       0K       0K    10.5M       0K        2 
+MALLOC (empty)                   128.0M   128.0M       0K       0K       0K   128.0M       0K        1 
+VM_ALLOCATE                      847.7M    30.8M       0K       0K       0K    30.8M       0K       65 
+__DATA                            1035K     573K       0K       0K       0K     573K       0K       46 
+__DATA_CONST                      3665K     680K       0K       0K       0K     680K       0K       60 
+__DATA_DIRTY                       243K     240K       0K       0K       0K     240K       0K       43 
+__LINKEDIT                       154.1M    1576K       0K       0K       0K    1576K       0K        2 
+__OBJC_RO                         65.2M    2860K       0K       0K       0K    2860K       0K        1 
+__OBJC_RW                         2598K    2598K       0K       0K       0K    2598K       0K        1 
+__TEXT                            13.4M    8124K       0K       0K       0K    8124K       0K       60 
+__TPRO_CONST                         16       16       0K       0K       0K       16       0K        2 
+unused but dirty shlib __DATA      1.0G    16.8M       0K       0K       0K     195K       0K     4380 
+===========                     ======= ========    =====  ======= ========   ======    =====  ======= 
+TOTAL                              2.2G   202.4M       0K       0K       0K   185.8M       0K     4663 
+
+                                    VIRTUAL   RESIDENT      DIRTY    SWAPPED ALLOCATION      BYTES DIRTY+SWAP          REGION
+MALLOC ZONE                            SIZE       SIZE       SIZE       SIZE      COUNT  ALLOCATED  FRAG SIZE  % FRAG   COUNT
+===========                         =======  =========  =========  =========  =========  =========  =========  ======  ======
+MallocHelperZone_0x7950d3f2e000      138.5M     138.5M         0K         0K       1908      1674K         0K      0%       3
+DefaultMallocZone_0x7950d3f0d000         0K         0K         0K         0K          0         0K         0K      0%       0
+===========                         =======  =========  =========  =========  =========  =========  =========  ======  ======
+TOTAL                                138.5M     138.5M         0K         0K       1908      1674K         0K      0%       3
+
+INNER_RC=0
+RC_CROSS_PID1=0
+limpio: tahoe-run vivos=0 disponible=35287MB
+--- shm_fugas tras vmmap ---
+Procesos tahoe-run: 0  PSS_total=0.0 MB  VmRSS_suma=0.0 MB  sesiones_activas=0
+/dev/shm activos:      0 archivos | real=    0.0 MB | aparente=     0.0 MB
+/dev/shm huérfanos:    0 archivos | real=    0.0 MB | aparente=     0.0 MB
+
+=== Bateria completa (tools/diag/bateria.sh) sobre /content/macos26-completo ===
+=== BATERÍA TAHOE (modo=completo, objetivo=/content/macos26-completo, reps=2) ===
+--- 1. Discos (discos.sh + diskutil_completo.sh) ---
+== diskutil list: salida 0
+VEREDICTO: correcto (discos anunciados y avisos idle enviados)
+=== DISKUTIL COMPLETO (completo=1, root=/content/macos26-completo) ===
+  [OK] diskutil list -> rc=0
+  [OK] diskutil list muestra disk0, disk1, disk1s1, disk2, disk2s1, disk1s2, disk1s3
+  [OK] diskutil apfs list -> rc=0
+  [OK] APFS Capacity Consumed sin ceros (3 volúmenes: 24124149760, 1112170496, 5790617600 B)
+  [OK] diskutil info / -> rc=0 (contiene disk1s1)
+  [OK] diskutil info /Volumes/Linux -> rc=0 (contiene /Volumes/Linux)
+  [OK] diskutil info /System/Volumes/Data -> rc=0 (contiene disk1s2)
+  [OK] diskutil info /System/Volumes/Preboot -> rc=0 (contiene disk1s3)
+  [OK] diskutil listFilesystems -> rc=0 (incluye APFS)
+  [OK] mount muestra /dev/disk2s1 en /Volumes/Linux (virtiofs)
+  [OK] df -h muestra /Volumes/Linux
+=== RESUMEN DISKUTIL COMPLETO: fallos=0 (salida: /content/diag-vmmap/diskutil_completo.out) ===
+--- 2. Puente IOKit Linux y /Volumes/Linux (iokit_linux.sh) ---
+=== IOKIT LINUX + RAÍZ UNIFICADA (/Volumes/Linux) ===
+  [OK] ioreg TahoeLinuxHostBridge activo con datos en vivo de Linux (modo ro)
+  [OK] ioreg AppleSmartBattery expone fuente de energía Linux
+  [OK] IOKit expone disco puente disk2 / disk2s1
+  [OK] ls /Volumes muestra Linux
+  [OK] lectura de /Volumes/Linux/etc/os-release funciona
+  [OK] cd /Volumes/Linux/etc && pwd -> /Volumes/Linux/etc (F_GETPATH)
+  [OK] protección ro devuelve EROFS tanto en rutas absolutas como relativas
+  [OK] modo --linux-rw escribe y lee archivos reales del anfitrión Linux
+  [OK] modo --sin-linux desactiva /Volumes/Linux y disk2 limpiamente
+=== RESUMEN IOKIT LINUX: fallos=0 (salidas en /content/diag-vmmap/iokit_linux_*.out) ===
+--- 3. Llaveros (llaveros.sh) ---
+create rc=0
+unlock_user rc=0
+add rc=0
+find rc=0 val=w
+Testing system unlock of /Library/Keychains/System.keychain
+(If you are prompted for a passphrase, cancel)
+System unlock is working
+systemkeychain rc=0
+unlock_sys rc=0
+add_sys rc=0
+find_sys rc=0 val=sysw
+Keychain "/Library/Keychains/System.keychain" lock-on-sleep timeout=300s
+info rc=0
+--- 4. Inventario con launchd (shell_survey.sh x2) ---
+recorrido 1: OK=77 NO_DISP=2 ERR=2 COLGADA=1 SEÑAL=0
+  [AVISO] recorrido 1 tuvo 1 orden(es) lentas bajo carga de arranque:
+COLGADA   diskutil list                            
+recorrido 2: OK=78 NO_DISP=2 ERR=2 COLGADA=0 SEÑAL=0
+--- 5. Shell, PTY y señales externas ---
+shell: 23/24 aprobados; fallos: ['trap_cruzado(139)']
+senales_externas: rc=0 (3/3)
+pty: 4/4 modos
+--- 6. Memoria (WindowServer, t=60..120 s) ---
+t=105 pid=167067 (macOS 261) Pss 45 MB  VmSize: 8986 MB  RssAnon: 16 MB  RssShmem: 8 MB  
+t=110 pid=167067 (macOS 261) Pss 45 MB  VmSize: 8986 MB  RssAnon: 16 MB  RssShmem: 8 MB  
+t=115 pid=167067 (macOS 261) Pss 45 MB  VmSize: 8986 MB  RssAnon: 16 MB  RssShmem: 8 MB  
+t=120 pid=167067 (macOS 261) Pss 45 MB  VmSize: 8986 MB  RssAnon: 16 MB  RssShmem: 8 MB  
+== smaps entre t=60 y t=120
+Anonymous: 16.1 MB -> 16.2 MB (0.1 MB más), regiones 336 -> 343
+--- 7. Pruebas unitarias Rust (nucleo) ---
+test result: ok. 176 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+--- 8. Limpieza y verificación de /dev/shm ---
+Procesos tahoe-run: 0  PSS_total=0.0 MB  VmRSS_suma=0.0 MB  sesiones_activas=0
+/dev/shm activos:      0 archivos | real=    0.0 MB | aparente=     0.0 MB
+/dev/shm huérfanos:    0 archivos | real=    0.0 MB | aparente=     0.0 MB
+=== RESUMEN BATERÍA: fallos=0 (salidas en /content/diag-vmmap/bateria) ===
+BATERIA_RC=0
+
+=== Detalle de vmmap y lsof en recorridos ===
+grep: /content/diag-vmmap/recorrido1.txt: No such file or directory
+grep: /content/diag-vmmap/recorrido2.txt: No such file or directory
+
+=== Verificacion final de fugas /dev/shm ===
+Procesos tahoe-run: 0  PSS_total=0.0 MB  VmRSS_suma=0.0 MB  sesiones_activas=0
+/dev/shm activos:      0 archivos | real=    0.0 MB | aparente=     0.0 MB
+/dev/shm huérfanos:    0 archivos | real=    0.0 MB | aparente=     0.0 MB
+SHM_RC=0

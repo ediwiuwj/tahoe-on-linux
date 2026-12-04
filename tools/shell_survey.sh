@@ -20,7 +20,7 @@ case "${1:-}" in
 	-h|--help)
 		printf '%s\n' \
 			'Uso: tools/shell_survey.sh [orden ...]' \
-			'Sin argumentos, prueba las 81 órdenes del inventario con launchd.' \
+			'Sin argumentos, prueba las 82 órdenes del inventario con launchd.' \
 			'  -h, --help  Muestra esta ayuda.' \
 			'Variables: PLAZO (15 s por orden), LISTO (180 s para launchd), DEPURAR y ANTES.' \
 			"Ejemplo: tools/shell_survey.sh 'sw_vers' 'id'"
@@ -33,7 +33,7 @@ PLAZO="${PLAZO:-15}"
 if [ $# -eq 0 ]; then
 	set -- 'sw_vers' 'uname -a' 'id' 'whoami' 'hostname' 'date' 'uptime' 'ls -la /' 'ps ax' 'lsof -n -P -p $$' 'top -l 1 -n 5' \
 		'df -h' 'mount' 'du -sh /usr/bin' 'stat /' 'file /bin/ls' 'which ls' 'env' 'ulimit -a' \
-		'sysctl hw.ncpu hw.memsize kern.osversion' 'vm_stat' 'memory_pressure -Q' 'system_profiler SPSoftwareDataType' \
+		'sysctl hw.ncpu hw.memsize kern.osversion' 'vm_stat' 'memory_pressure -Q' 'vmmap -summary 1' 'system_profiler SPSoftwareDataType' \
 		'ifconfig' 'netstat -rn' 'ping -c 1 127.0.0.1' 'scutil --get ComputerName' 'networksetup -listallnetworkservices' \
 		'launchctl list' 'launchctl print system' \
 		'defaults write com.tahoe.survey k v' 'defaults read com.tahoe.survey k | grep -qx v' \

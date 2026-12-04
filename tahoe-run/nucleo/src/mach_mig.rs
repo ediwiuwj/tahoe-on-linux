@@ -164,6 +164,28 @@ pub const VM_REGION_SUBMAP_INFO_V1_COUNT_64: u32 = 19;
 pub const VM_INHERIT_COPY: u32 = 1;
 pub const SM_PRIVATE: u32 = 2;
 pub const SM_SHARED: u32 = 4;
+pub const TASK_FLAGS_LP64_64B_DATA: u32 = 0x3; // TF_LP64 | TF_64B_DATA
+pub const VM_PAGE_QUERY_PAGE_PRESENT: u32 = 0x1;
+pub const VM_PAGE_QUERY_PAGE_PAGED_OUT: u32 = 0x2;
+pub const VM_PAGE_QUERY_PAGE_DIRTY: u32 = 0x10;
+
+/// Traduce una entrada de 64 bits de `/proc/<pid>/pagemap` de Linux a la máscara
+/// `VM_PAGE_QUERY_PAGE_*` que devuelve `mach_vm_page_range_query` (MIG 4820).
+pub const fn disposicion_desde_pagemap(entry: u64) -> u32 {
+    if (entry & (1u64 << 63)) != 0 {
+        let mut d = VM_PAGE_QUERY_PAGE_PRESENT;
+        let soft_dirty = (entry & (1u64 << 55)) != 0;
+        let file_or_shared = (entry & (1u64 << 61)) != 0;
+        if soft_dirty || !file_or_shared {
+            d |= VM_PAGE_QUERY_PAGE_DIRTY;
+        }
+        d
+    } else if (entry & (1u64 << 62)) != 0 {
+        VM_PAGE_QUERY_PAGE_PAGED_OUT
+    } else {
+        0
+    }
+}
 
 /// Elige el sabor normalizado y las palabras que hay que devolver en `mach_vm_region`.
 /// `Err(4)` es `KERN_INVALID_ARGUMENT` (sabor desconocido o cuenta demasiado corta).
@@ -494,5 +516,16 @@ mod tests {
         assert_eq!(codificar_thread_state(X86_THREAD_STATE, &st, 44, &mut raw), Some(44));
         assert_eq!(decodificar_thread_state(X86_THREAD_STATE, &raw), Some(st));
         assert_eq!(codificar_thread_state(X86_EXCEPTION_STATE64, &st, 4, &mut raw), Some(4));
+    }
+    #[test] fn pagemap_traduce_residente_sucia_y_swap(){
+        assert_eq!(disposicion_desde_pagemap(0), 0);
+        // Presente y mapeada a archivo (bit 63 + bit 61, sin soft-dirty) -> solo PRESENT
+        assert_eq!(disposicion_desde_pagemap((1u64 << 63) | (1u64 << 61)), VM_PAGE_QUERY_PAGE_PRESENT);
+        // Presente y anónima (bit 63, bit 61 = 0) -> PRESENT | DIRTY
+        assert_eq!(disposicion_desde_pagemap(1u64 << 63), VM_PAGE_QUERY_PAGE_PRESENT | VM_PAGE_QUERY_PAGE_DIRTY);
+        // Presente + archivo + soft-dirty (bit 55) -> PRESENT | DIRTY
+        assert_eq!(disposicion_desde_pagemap((1u64 << 63) | (1u64 << 61) | (1u64 << 55)), VM_PAGE_QUERY_PAGE_PRESENT | VM_PAGE_QUERY_PAGE_DIRTY);
+        // En swap (bit 62, bit 63 = 0) -> PAGED_OUT
+        assert_eq!(disposicion_desde_pagemap(1u64 << 62), VM_PAGE_QUERY_PAGE_PAGED_OUT);
     }
 }

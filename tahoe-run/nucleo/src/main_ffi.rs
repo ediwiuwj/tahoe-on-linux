@@ -1251,21 +1251,21 @@ pub(crate) unsafe fn leer_memoria_pid(pid: i32, addr: u64, buf: *mut c_void, len
     if pid <= 0 || pid == unsafe { getpid() } {
         return unsafe { safe_read(addr, buf, len) };
     }
-    let hp = crate::cs_ffi::proc_host_pid(pid);
-    if hp <= 0 {
-        return -(ENOENT as isize);
-    }
-    let mut path = [0 as c_char; 64];
-    // SAFETY: `path` es un búfer local; `pread` sobre `/proc/<pid>/mem` falla sin SIGSEGV.
+    let mut dir = [0 as c_char; 128];
+    let mut path = [0 as c_char; 160];
+    // SAFETY: `proc_dir` resuelve `/proc/<hp>` o `/proc/<hp>/task/<tid>` (p. ej. PID 1 cuyo hilo líder terminó).
     unsafe {
-        snprintf(path.as_mut_ptr(), path.len(), c"/proc/%d/mem".as_ptr(), hp);
+        if proc_dir(pid, dir.as_mut_ptr(), dir.len()) != 0 {
+            return -(ENOENT as isize);
+        }
+        snprintf(path.as_mut_ptr(), path.len(), c"%s/mem".as_ptr(), dir.as_ptr());
         let fd = open(path.as_ptr(), O_RDONLY | O_CLOEXEC);
         if fd < 0 {
             let e = *__errno_location();
             logf_(
-                c"    memoria de pid %d: open /proc/%d/mem: errno %d\n".as_ptr(),
+                c"    memoria de pid %d: open %s: errno %d\n".as_ptr(),
                 pid,
-                hp,
+                path.as_ptr(),
                 e,
             );
             return if e > 0 { -(e as isize) } else { -1 };
@@ -1306,21 +1306,21 @@ pub(crate) unsafe fn escribir_memoria_pid(pid: i32, addr: u64, buf: *const c_voi
     if pid <= 0 || pid == unsafe { getpid() } {
         return unsafe { safe_write(addr, buf, len) };
     }
-    let hp = crate::cs_ffi::proc_host_pid(pid);
-    if hp <= 0 {
-        return -(ENOENT as isize);
-    }
-    let mut path = [0 as c_char; 64];
-    // SAFETY: `path` es un búfer local; `pwrite` sobre `/proc/<pid>/mem` falla sin SIGSEGV.
+    let mut dir = [0 as c_char; 128];
+    let mut path = [0 as c_char; 160];
+    // SAFETY: `proc_dir` resuelve `/proc/<hp>` o `/proc/<hp>/task/<tid>`.
     unsafe {
-        snprintf(path.as_mut_ptr(), path.len(), c"/proc/%d/mem".as_ptr(), hp);
+        if proc_dir(pid, dir.as_mut_ptr(), dir.len()) != 0 {
+            return -(ENOENT as isize);
+        }
+        snprintf(path.as_mut_ptr(), path.len(), c"%s/mem".as_ptr(), dir.as_ptr());
         let fd = open(path.as_ptr(), O_RDWR | O_CLOEXEC);
         if fd < 0 {
             let e = *__errno_location();
             logf_(
-                c"    memoria de pid %d: open /proc/%d/mem (escritura): errno %d\n".as_ptr(),
+                c"    memoria de pid %d: open %s (escritura): errno %d\n".as_ptr(),
                 pid,
-                hp,
+                path.as_ptr(),
                 e,
             );
             return if e > 0 { -(e as isize) } else { -1 };
@@ -1873,8 +1873,8 @@ fn map_dynamic_region(main_path: *const c_char) {
         dst[36..40].copy_from_slice(&80u32.to_le_bytes());
         if maxsize > 80 {
             let cap = (maxsize as usize) - 80;
-            let n = main_b.len().min(cap - 1);
-            dst[80..80 + n].copy_from_slice(&main_b[..n]);
+            let n = guest_b.len().min(cap - 1);
+            dst[80..80 + n].copy_from_slice(&guest_b[..n]);
             dst[80 + n] = 0;
         }
         const CRYPTEX: &[u8] = b"/System/Volumes/Preboot/Cryptexes/OS";
@@ -1883,7 +1883,7 @@ fn map_dynamic_region(main_path: *const c_char) {
             && guest_b.starts_with(CRYPTEX)
             && guest_b[CRYPTEX.len()] == b'/'
         {
-            let cand = 80 + main_b.len() + 1;
+            let cand = 80 + guest_b.len() + 1;
             if cand + CRYPTEX.len() + 1 <= maxsize as usize {
                 dst[cand..cand + CRYPTEX.len()].copy_from_slice(CRYPTEX);
                 dst[cand + CRYPTEX.len()] = 0;
