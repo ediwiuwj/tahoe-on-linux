@@ -552,6 +552,9 @@ static DYLD_ALL_IMAGE_INFO_SIZE: AtomicU64 = AtomicU64::new(0);
 pub(crate) fn dyld_all_image_info_set(addr: u64, size: u64) {
     DYLD_ALL_IMAGE_INFO_ADDR.store(addr, Ordering::Relaxed);
     DYLD_ALL_IMAGE_INFO_SIZE.store(size, Ordering::Relaxed);
+    // SAFETY: `getpid` no tiene precondiciones. La tabla vive en la región compartida
+    // para que `task_info(TASK_DYLD_INFO)` de otro proceso vea esta dirección.
+    crate::port_ffi::dyld_info_publicar(unsafe { getpid() }, addr, size);
 }
 
 pub(crate) fn dyld_all_image_info_get() -> (u64, u64) {
@@ -1234,6 +1237,94 @@ pub unsafe extern "C" fn safe_read(addr: u64, buf: *mut c_void, len: usize) -> i
         done += n as usize;
     }
     done as isize
+}
+
+/// Lee `len` bytes de la memoria del proceso invitado `pid` (PID de macOS, no el del
+/// espacio de nombres de Linux) hacia `buf`. El proceso actual sigue usando el
+/// descriptor ya abierto de `/proc/self/mem`.
+///
+/// # Safety
+/// `buf` es escribible durante `len` bytes. `pid` identifica un proceso de este arranque.
+pub(crate) unsafe fn leer_memoria_pid(pid: i32, addr: u64, buf: *mut c_void, len: usize) -> isize {
+    if len == 0 {
+        return 0;
+    }
+    // SAFETY: `getpid` no tiene precondiciones.
+    if pid <= 0 || pid == unsafe { getpid() } {
+        return unsafe { safe_read(addr, buf, len) };
+    }
+    let hp = crate::cs_ffi::proc_host_pid(pid);
+    if hp <= 0 {
+        return -1;
+    }
+    let mut path = [0 as c_char; 64];
+    // SAFETY: `path` es un búfer local; `pread` sobre `/proc/<pid>/mem` falla sin SIGSEGV.
+    unsafe {
+        snprintf(path.as_mut_ptr(), path.len(), c"/proc/%d/mem".as_ptr(), hp);
+        let fd = open(path.as_ptr(), O_RDONLY | O_CLOEXEC);
+        if fd < 0 {
+            return -1;
+        }
+        let mut done = 0usize;
+        while done < len {
+            let n = pread(
+                fd,
+                buf.cast::<u8>().add(done).cast(),
+                len - done,
+                addr.wrapping_add(done as u64) as i64,
+            );
+            if n <= 0 {
+                close(fd);
+                return if done > 0 { done as isize } else { -1 };
+            }
+            done += n as usize;
+        }
+        close(fd);
+        done as isize
+    }
+}
+
+/// Escribe `len` bytes en la memoria del proceso invitado `pid`.
+///
+/// # Safety
+/// `buf` es legible durante `len` bytes.
+pub(crate) unsafe fn escribir_memoria_pid(pid: i32, addr: u64, buf: *const c_void, len: usize) -> isize {
+    if len == 0 {
+        return 0;
+    }
+    // SAFETY: `getpid` no tiene precondiciones.
+    if pid <= 0 || pid == unsafe { getpid() } {
+        return unsafe { safe_write(addr, buf, len) };
+    }
+    let hp = crate::cs_ffi::proc_host_pid(pid);
+    if hp <= 0 {
+        return -1;
+    }
+    let mut path = [0 as c_char; 64];
+    // SAFETY: `path` es un búfer local; `pwrite` sobre `/proc/<pid>/mem` falla sin SIGSEGV.
+    unsafe {
+        snprintf(path.as_mut_ptr(), path.len(), c"/proc/%d/mem".as_ptr(), hp);
+        let fd = open(path.as_ptr(), O_RDWR | O_CLOEXEC);
+        if fd < 0 {
+            return -1;
+        }
+        let mut done = 0usize;
+        while done < len {
+            let n = pwrite(
+                fd,
+                buf.cast::<u8>().add(done).cast(),
+                len - done,
+                addr.wrapping_add(done as u64) as i64,
+            );
+            if n <= 0 {
+                close(fd);
+                return if done > 0 { done as isize } else { -1 };
+            }
+            done += n as usize;
+        }
+        close(fd);
+        done as isize
+    }
 }
 
 #[no_mangle]

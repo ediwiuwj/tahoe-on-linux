@@ -206,6 +206,19 @@ struct Shm {
     execw: [Sexecw; MAXEXECW],
     mer: [Meref; MAXMER],
     pid_map: [AtomicU64; 4096],
+    /// `all_image_info` de dyld por PID invitado. Palabras atómicas: se leen sin `lk`
+    /// (igual que `pid_map`) para que `task_info` entre procesos no dependa del candado.
+    dyld: [Sdyld; MAXPROC],
+}
+
+/// Entrada de `dyld_all_image_infos` publicada por el proceso `pid`.
+/// `gen` impar: escritura en curso. El cero de `mmap` es una entrada vacía.
+#[repr(C)]
+struct Sdyld {
+    gen: AtomicU32,
+    pid: AtomicI32,
+    addr: AtomicU64,
+    size: AtomicU64,
 }
 
 const _: () = {
@@ -215,6 +228,7 @@ const _: () = {
     assert!(mem::size_of::<Sport>() == 208);
     assert!(mem::offset_of!(Sport, cv) == 156);
     assert!(mem::offset_of!(SockAddrUn, sun_path) == 2);
+    assert!(mem::size_of::<Sdyld>() == 24);
 };
 
 #[repr(C, align(8))]
@@ -728,11 +742,117 @@ pub(crate) fn shm_pid_map_get(inner: i32) -> i32 {
     }
 }
 
+/// Publica `all_image_info` de `pid` para que otro proceso pueda leerlo con `task_info`.
+pub(crate) fn dyld_info_publicar(pid: i32, addr: u64, size: u64) {
+    if pid <= 0 || addr == 0 {
+        return;
+    }
+    let s = ensure_init();
+    // SAFETY: `s` es la región `Shm` de este arranque; `dyld` son atómicos alineados.
+    unsafe {
+        for n in 0..MAXPROC {
+            let i = ((pid as usize).wrapping_add(n)) % MAXPROC;
+            let slot = addr_of!((*s).dyld).cast::<Sdyld>().add(i);
+            let cur = (*slot).pid.load(Ordering::Acquire);
+            if cur == pid {
+                dyld_escribir(slot, addr, size);
+                return;
+            }
+        }
+        for n in 0..MAXPROC {
+            let i = ((pid as usize).wrapping_add(n)) % MAXPROC;
+            let slot = addr_of!((*s).dyld).cast::<Sdyld>().add(i);
+            let cur = (*slot).pid.load(Ordering::Acquire);
+            let libre = cur == 0 || (cur != pid && pid_muerto(cur));
+            if !libre {
+                continue;
+            }
+            if (*slot)
+                .pid
+                .compare_exchange(cur, pid, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                dyld_escribir(slot, addr, size);
+                return;
+            }
+        }
+        logf_(
+            c"    dyld: sin hueco en la tabla compartida para el pid %d\n".as_ptr(),
+            pid,
+        );
+    }
+}
+
+/// `all_image_info` publicado por `pid`, o `(0, 0)` si todavía no lo anunció.
+pub(crate) fn dyld_info_consultar(pid: i32) -> (u64, u64) {
+    if pid <= 0 {
+        return (0, 0);
+    }
+    let s = SHM_PTR.load(Ordering::Acquire);
+    if s.is_null() {
+        return (0, 0);
+    }
+    // SAFETY: `s` apunta a `Shm` viva; la lectura es un seqlock sobre atómicos.
+    unsafe {
+        for n in 0..MAXPROC {
+            let i = ((pid as usize).wrapping_add(n)) % MAXPROC;
+            let slot = addr_of!((*s).dyld).cast::<Sdyld>().add(i);
+            for _ in 0..8 {
+                let g1 = (*slot).gen.load(Ordering::Acquire);
+                if (g1 & 1) != 0 {
+                    continue;
+                }
+                let p = (*slot).pid.load(Ordering::Acquire);
+                let addr = (*slot).addr.load(Ordering::Acquire);
+                let size = (*slot).size.load(Ordering::Acquire);
+                let g2 = (*slot).gen.load(Ordering::Acquire);
+                if g1 == g2 && p == pid && addr != 0 {
+                    return (addr, size);
+                }
+                if g1 == g2 {
+                    break;
+                }
+            }
+        }
+    }
+    (0, 0)
+}
+
+/// # Safety
+/// `slot` apunta a una `Sdyld` de la región compartida y este hilo acaba de
+/// reclamar `pid` (o ya era el dueño).
+unsafe fn dyld_escribir(slot: *const Sdyld, addr: u64, size: u64) {
+    // SAFETY: el llamador garantiza `slot`. Se deja `gen` impar durante la
+    // escritura y par al terminar, también si un escritor anterior murió a medias.
+    unsafe {
+        let odd = (*slot).gen.load(Ordering::Relaxed) | 1;
+        (*slot).gen.store(odd, Ordering::Release);
+        (*slot).addr.store(addr, Ordering::Relaxed);
+        (*slot).size.store(size, Ordering::Relaxed);
+        (*slot).gen.store(odd.wrapping_add(1), Ordering::Release);
+    }
+}
+
+fn pid_muerto(pid: i32) -> bool {
+    if pid <= 0 {
+        return true;
+    }
+    // SAFETY: `kill` con señal 0 solo comprueba existencia; `ESRCH` es 3 en Linux.
+    unsafe { kill(pid, 0) != 0 && *__errno_location() == 3 }
+}
+
 /// Marca el proceso actual como hijo tras `fork`: no debe borrar la región compartida al salir.
 #[no_mangle]
 pub extern "C" fn ports_forked_child() {
     IS_CREATOR.store(false, Ordering::Release);
     crate::cs_ffi::proc_ns_after_fork();
+    // El hijo hereda el espacio de direcciones, así que la dirección de dyld del padre
+    // sigue siendo válida hasta que el hijo haga `exec` y dyld la vuelva a publicar.
+    let (addr, size) = crate::main_ffi::dyld_all_image_info_get();
+    if addr != 0 {
+        // SAFETY: `getpid` no tiene precondiciones.
+        dyld_info_publicar(unsafe { getpid() }, addr, size);
+    }
 }
 
 fn shm_init() -> *mut Shm {

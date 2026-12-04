@@ -214,6 +214,8 @@ pub struct MapRegion<'a> {
     pub start: u64,
     pub end: u64,
     pub prot: u32,
+    /// `true` si los permisos de `/proc/<pid>/maps` terminan en `s` (`MAP_SHARED`).
+    pub shared: bool,
     pub offset: u64,
     pub inode: u64,
     pub path: &'a [u8],
@@ -1013,12 +1015,14 @@ pub fn parsear_linea_maps(
     if perms.get(2) == Some(&b'x') {
         prot |= 4;
     }
+    let shared = perms.get(3) == Some(&b's');
     let offset = parse_u64_hex(offset_s).unwrap_or(0);
     let inode = parse_u64_dec(inode_s).unwrap_or(0);
     Some(MapRegion {
         start,
         end,
         prot,
+        shared,
         offset,
         inode,
         path,
@@ -1378,14 +1382,21 @@ mod tests {
     #[test]
     fn buscar_region_maps_itera_y_filtra_rutas() {
         let maps = b"00400000-00405000 r-xp 00000000 08:01 12345 /bin/bash\n\
-00600000-00610000 rw-p 00000000 00:00 0 [heap]\n\
+00600000-00610000 rw-s 00000000 00:00 0 [heap]\n\
 7f000000-7f010000 r--p 00001000 08:01 67890 /usr/lib/dyld (deleted)\n";
         let r1 = buscar_region_maps(maps, 0, true).expect("r1");
         assert_eq!(r1.start, 0x0040_0000);
         assert_eq!(r1.end, 0x0040_5000);
         assert_eq!(r1.prot, 5);
+        assert!(!r1.shared);
         assert_eq!(r1.path, b"/bin/bash");
         assert!(!r1.deleted);
+
+        // Hueco: la siguiente región por encima, como `mach_vm_region` cuando la
+        // dirección no está asignada. `rw-s` es un mapa compartido.
+        let hueco = buscar_region_maps(maps, 0x0050_0000, false).expect("hueco");
+        assert_eq!(hueco.start, 0x0060_0000);
+        assert!(hueco.shared);
 
         let r2 = buscar_region_maps(maps, r1.end, true).expect("r2");
         assert_eq!(r2.start, 0x7f00_0000);

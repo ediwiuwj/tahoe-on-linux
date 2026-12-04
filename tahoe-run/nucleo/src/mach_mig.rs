@@ -148,6 +148,116 @@ pub fn decodificar_thread_state(flavor: i32, raw: &[u8]) -> Option<[u64; 21]> {
 
 /// Serializa `struct task_dyld_info` (`flavor = 17`) según la capacidad solicitada en palabras
 /// de 32 bits (`TASK_DYLD_INFO_COUNT = 5`, o `4` en el formato previo sin `all_image_info_format`).
+/// `VM_REGION_BASIC_INFO_64`. El cliente de macOS 26 pide hasta 10 palabras
+/// (`vm_region_basic_info_64` con alineación natural: el `offset` de 8 bytes
+/// empieza en el byte 24).
+pub const VM_REGION_BASIC_INFO_64: i32 = 9;
+/// Sabor de 32 bits; XNU lo convierte a `VM_REGION_BASIC_INFO_64`.
+pub const VM_REGION_BASIC_INFO: i32 = 10;
+pub const VM_REGION_EXTENDED_INFO: i32 = 13;
+pub const VM_REGION_BASIC_INFO_COUNT_64: u32 = 10;
+pub const VM_REGION_EXTENDED_INFO_COUNT: u32 = 9;
+pub const VM_REGION_SUBMAP_SHORT_INFO_COUNT_64: u32 = 13;
+pub const VM_REGION_SUBMAP_INFO_V0_COUNT_64: u32 = 17;
+pub const VM_REGION_SUBMAP_INFO_V1_COUNT_64: u32 = 18;
+pub const VM_INHERIT_COPY: u32 = 1;
+pub const SM_PRIVATE: u32 = 2;
+pub const SM_SHARED: u32 = 4;
+
+/// Elige el sabor normalizado y las palabras que hay que devolver en `mach_vm_region`.
+/// `Err(4)` es `KERN_INVALID_ARGUMENT` (sabor desconocido o cuenta demasiado corta).
+pub fn sabor_region(flavor: i32, count: i32) -> Result<(i32, u32), i32> {
+    let flavor = if flavor == VM_REGION_BASIC_INFO {
+        VM_REGION_BASIC_INFO_64
+    } else {
+        flavor
+    };
+    let need = match flavor {
+        VM_REGION_BASIC_INFO_64 => VM_REGION_BASIC_INFO_COUNT_64,
+        VM_REGION_EXTENDED_INFO => VM_REGION_EXTENDED_INFO_COUNT,
+        _ => return Err(4),
+    };
+    if count < need as i32 {
+        return Err(4);
+    }
+    Ok((flavor, need))
+}
+
+/// Elige cuántas palabras de `vm_region_submap_info_64` caben en `count`
+/// (corta = 13, V0 = 17, V1 = 18). `Err(4)` si no cabe ni la versión corta.
+pub fn cuenta_region_recurse(count: i32) -> Result<u32, i32> {
+    if count < VM_REGION_SUBMAP_SHORT_INFO_COUNT_64 as i32 {
+        return Err(4);
+    }
+    if count >= VM_REGION_SUBMAP_INFO_V1_COUNT_64 as i32 {
+        Ok(VM_REGION_SUBMAP_INFO_V1_COUNT_64)
+    } else if count >= VM_REGION_SUBMAP_INFO_V0_COUNT_64 as i32 {
+        Ok(VM_REGION_SUBMAP_INFO_V0_COUNT_64)
+    } else {
+        Ok(VM_REGION_SUBMAP_SHORT_INFO_COUNT_64)
+    }
+}
+
+fn poner_u32(out: &mut [u8], off: usize, v: u32) {
+    out[off..off + 4].copy_from_slice(&v.to_le_bytes());
+}
+
+fn poner_u64(out: &mut [u8], off: usize, v: u64) {
+    out[off..off + 8].copy_from_slice(&v.to_le_bytes());
+}
+
+/// Escribe `vm_region_basic_info_64` (40 bytes) o `vm_region_extended_info` (36 bytes).
+pub fn codificar_info_region(flavor: i32, prot: u32, shared: bool, offset: u64, out: &mut [u8]) -> Option<u32> {
+    let share = u32::from(shared);
+    if flavor == VM_REGION_BASIC_INFO_64 {
+        if out.len() < 40 {
+            return None;
+        }
+        out[..40].fill(0);
+        poner_u32(out, 0, prot);
+        poner_u32(out, 4, prot);
+        poner_u32(out, 8, VM_INHERIT_COPY);
+        poner_u32(out, 12, share);
+        poner_u64(out, 24, offset);
+        Some(VM_REGION_BASIC_INFO_COUNT_64)
+    } else if flavor == VM_REGION_EXTENDED_INFO {
+        if out.len() < 36 {
+            return None;
+        }
+        out[..36].fill(0);
+        poner_u32(out, 0, prot);
+        let mode = if shared { SM_SHARED } else { SM_PRIVATE };
+        poner_u32(out, 28, mode << 24);
+        Some(VM_REGION_EXTENDED_INFO_COUNT)
+    } else {
+        None
+    }
+}
+
+/// Escribe la versión corta, V0 o V1 de `vm_region_submap_info_64` según `need`.
+pub fn codificar_info_submapa(prot: u32, shared: bool, offset: u64, need: u32, out: &mut [u8]) -> Option<u32> {
+    let nbytes = (need as usize).checked_mul(4)?;
+    if out.len() < nbytes || !matches!(need, 13 | 17 | 18) {
+        return None;
+    }
+    out[..nbytes].fill(0);
+    let mode = if shared { SM_SHARED } else { SM_PRIVATE };
+    if need == VM_REGION_SUBMAP_SHORT_INFO_COUNT_64 {
+        poner_u32(out, 0, prot);
+        poner_u32(out, 4, prot);
+        poner_u32(out, 8, VM_INHERIT_COPY);
+        poner_u64(out, 16, offset);
+        poner_u32(out, 32, mode << 24);
+        return Some(need);
+    }
+    poner_u32(out, 0, prot);
+    poner_u32(out, 4, prot);
+    poner_u32(out, 8, VM_INHERIT_COPY);
+    poner_u64(out, 16, offset);
+    poner_u32(out, 48, mode << 24);
+    Some(need)
+}
+
 pub fn codificar_task_dyld_info(addr: u64, size: u64, cap: i32, out: &mut [u8; 20]) -> Option<i32> {
     if cap < 4 {
         return None;
@@ -191,6 +301,26 @@ mod tests {
         assert_eq!(i32::from_le_bytes(buf[16..20].try_into().unwrap()), 0);
         assert_eq!(codificar_task_dyld_info(0x7ff8_4352_0000, 0x170, 5, &mut buf), Some(5));
         assert_eq!(i32::from_le_bytes(buf[16..20].try_into().unwrap()), TASK_DYLD_ALL_IMAGE_INFO_64);
+    }
+    #[test]
+    fn region_basica_y_recurse_respetan_cuenta_y_alineacion() {
+        assert_eq!(sabor_region(VM_REGION_BASIC_INFO, 10), Ok((VM_REGION_BASIC_INFO_64, 10)));
+        assert_eq!(sabor_region(VM_REGION_BASIC_INFO_64, 9), Err(4));
+        assert_eq!(sabor_region(99, 20), Err(4));
+        let mut info = [0u8; 72];
+        assert_eq!(codificar_info_region(VM_REGION_BASIC_INFO_64, 5, true, 0x1000, &mut info), Some(10));
+        assert_eq!(u32::from_le_bytes(info[0..4].try_into().unwrap()), 5);
+        assert_eq!(u32::from_le_bytes(info[12..16].try_into().unwrap()), 1);
+        assert_eq!(u64::from_le_bytes(info[24..32].try_into().unwrap()), 0x1000);
+        assert_eq!(cuenta_region_recurse(12), Err(4));
+        assert_eq!(cuenta_region_recurse(13), Ok(13));
+        assert_eq!(cuenta_region_recurse(17), Ok(17));
+        assert_eq!(cuenta_region_recurse(19), Ok(18));
+        assert_eq!(codificar_info_submapa(5, false, 0x20, 13, &mut info), Some(13));
+        assert_eq!(u64::from_le_bytes(info[16..24].try_into().unwrap()), 0x20);
+        assert_eq!(u32::from_le_bytes(info[32..36].try_into().unwrap()), SM_PRIVATE << 24);
+        assert_eq!(codificar_info_submapa(5, true, 0, 18, &mut info), Some(18));
+        assert_eq!(u32::from_le_bytes(info[48..52].try_into().unwrap()), SM_SHARED << 24);
     }
     #[test] fn thread_state64_roundtrip_y_codificacion(){
         let mut g = [0u64; 18];
