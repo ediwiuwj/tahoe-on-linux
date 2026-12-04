@@ -77,6 +77,7 @@ const MAP_FIXED_NOREPLACE: c_int = 0x10_0000;
 const MAP_FAILED: *mut u8 = (!0usize) as *mut u8;
 
 const O_RDONLY: c_int = 0;
+const ENOENT: c_int = 2;
 const O_WRONLY: c_int = 1;
 const O_RDWR: c_int = 2;
 const O_CREAT: c_int = 0o100;
@@ -1252,7 +1253,7 @@ pub(crate) unsafe fn leer_memoria_pid(pid: i32, addr: u64, buf: *mut c_void, len
     }
     let hp = crate::cs_ffi::proc_host_pid(pid);
     if hp <= 0 {
-        return -1;
+        return -(ENOENT as isize);
     }
     let mut path = [0 as c_char; 64];
     // SAFETY: `path` es un búfer local; `pread` sobre `/proc/<pid>/mem` falla sin SIGSEGV.
@@ -1260,7 +1261,14 @@ pub(crate) unsafe fn leer_memoria_pid(pid: i32, addr: u64, buf: *mut c_void, len
         snprintf(path.as_mut_ptr(), path.len(), c"/proc/%d/mem".as_ptr(), hp);
         let fd = open(path.as_ptr(), O_RDONLY | O_CLOEXEC);
         if fd < 0 {
-            return -1;
+            let e = *__errno_location();
+            logf_(
+                c"    memoria de pid %d: open /proc/%d/mem: errno %d\n".as_ptr(),
+                pid,
+                hp,
+                e,
+            );
+            return if e > 0 { -(e as isize) } else { -1 };
         }
         let mut done = 0usize;
         while done < len {
@@ -1270,9 +1278,14 @@ pub(crate) unsafe fn leer_memoria_pid(pid: i32, addr: u64, buf: *mut c_void, len
                 len - done,
                 addr.wrapping_add(done as u64) as i64,
             );
-            if n <= 0 {
+            if n < 0 {
+                let e = *__errno_location();
                 close(fd);
-                return if done > 0 { done as isize } else { -1 };
+                return if e > 0 { -(e as isize) } else { -1 };
+            }
+            if n == 0 {
+                close(fd);
+                return done as isize;
             }
             done += n as usize;
         }
@@ -1295,7 +1308,7 @@ pub(crate) unsafe fn escribir_memoria_pid(pid: i32, addr: u64, buf: *const c_voi
     }
     let hp = crate::cs_ffi::proc_host_pid(pid);
     if hp <= 0 {
-        return -1;
+        return -(ENOENT as isize);
     }
     let mut path = [0 as c_char; 64];
     // SAFETY: `path` es un búfer local; `pwrite` sobre `/proc/<pid>/mem` falla sin SIGSEGV.
@@ -1303,7 +1316,14 @@ pub(crate) unsafe fn escribir_memoria_pid(pid: i32, addr: u64, buf: *const c_voi
         snprintf(path.as_mut_ptr(), path.len(), c"/proc/%d/mem".as_ptr(), hp);
         let fd = open(path.as_ptr(), O_RDWR | O_CLOEXEC);
         if fd < 0 {
-            return -1;
+            let e = *__errno_location();
+            logf_(
+                c"    memoria de pid %d: open /proc/%d/mem (escritura): errno %d\n".as_ptr(),
+                pid,
+                hp,
+                e,
+            );
+            return if e > 0 { -(e as isize) } else { -1 };
         }
         let mut done = 0usize;
         while done < len {
@@ -1313,9 +1333,14 @@ pub(crate) unsafe fn escribir_memoria_pid(pid: i32, addr: u64, buf: *const c_voi
                 len - done,
                 addr.wrapping_add(done as u64) as i64,
             );
-            if n <= 0 {
+            if n < 0 {
+                let e = *__errno_location();
                 close(fd);
-                return if done > 0 { done as isize } else { -1 };
+                return if e > 0 { -(e as isize) } else { -1 };
+            }
+            if n == 0 {
+                close(fd);
+                return done as isize;
             }
             done += n as usize;
         }

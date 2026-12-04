@@ -146,8 +146,6 @@ pub fn decodificar_thread_state(flavor: i32, raw: &[u8]) -> Option<[u64; 21]> {
     Some(st)
 }
 
-/// Serializa `struct task_dyld_info` (`flavor = 17`) según la capacidad solicitada en palabras
-/// de 32 bits (`TASK_DYLD_INFO_COUNT = 5`, o `4` en el formato previo sin `all_image_info_format`).
 /// `VM_REGION_BASIC_INFO_64`. En `osfmk/mach/vm_region.h` estas estructuras van
 /// bajo `#pragma pack(4)`: un `uint64` puede empezar en un múltiplo de 4.
 pub const VM_REGION_BASIC_INFO_64: i32 = 9;
@@ -277,6 +275,129 @@ pub fn codificar_task_dyld_info(addr: u64, size: u64, cap: i32, out: &mut [u8; 2
     }
 }
 
+pub const KERN_SUCCESS: i32 = 0;
+pub const KERN_INVALID_ADDRESS: i32 = 1;
+pub const KERN_PROTECTION_FAILURE: i32 = 2;
+pub const KERN_INVALID_ARGUMENT: i32 = 4;
+pub const KERN_FAILURE: i32 = 5;
+
+const EPERM: i32 = 1;
+const ENOENT: i32 = 2;
+const EIO: i32 = 5;
+const EACCES: i32 = 13;
+const EFAULT: i32 = 14;
+
+/// `open("/proc/<pid>/mem")` frente a `pread` de una página no mapeada.
+/// `EPERM`/`EACCES` es `KERN_PROTECTION_FAILURE`; `ENOENT` es `KERN_FAILURE`;
+/// `EFAULT`/`EIO` (página ausente) es `KERN_INVALID_ADDRESS`.
+pub fn kern_de_errno_memoria(errno: i32) -> i32 {
+    match errno {
+        EPERM | EACCES => KERN_PROTECTION_FAILURE,
+        ENOENT => KERN_FAILURE,
+        EFAULT | EIO => KERN_INVALID_ADDRESS,
+        _ => KERN_FAILURE,
+    }
+}
+
+/// Ranura de `all_image_info`. El reclamo deja `pid = -1` antes de tocar `addr`,
+/// así un lector no ve el pid nuevo con la dirección del proceso anterior.
+#[repr(C)]
+pub struct RanuraDyld {
+    pub gen: core::sync::atomic::AtomicU32,
+    pub pid: core::sync::atomic::AtomicI32,
+    pub addr: core::sync::atomic::AtomicU64,
+    pub size: core::sync::atomic::AtomicU64,
+}
+
+impl RanuraDyld {
+    pub const fn vacia() -> Self {
+        Self {
+            gen: core::sync::atomic::AtomicU32::new(0),
+            pid: core::sync::atomic::AtomicI32::new(0),
+            addr: core::sync::atomic::AtomicU64::new(0),
+            size: core::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    /// Publica `nuevo` solo si el pid actual es `esperado` (0, el mismo pid, o uno muerto).
+    pub fn publicar(&self, esperado: i32, nuevo: i32, addr: u64, size: u64) -> bool {
+        use core::sync::atomic::{Ordering, fence};
+        if nuevo <= 0 || addr == 0 {
+            return false;
+        }
+        let g = self.gen.load(Ordering::Acquire);
+        if g & 1 != 0 {
+            return false;
+        }
+        if self
+            .pid
+            .compare_exchange(esperado, -1, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return false;
+        }
+        let impar = self.gen.load(Ordering::Relaxed) | 1;
+        self.gen.store(impar, Ordering::Release);
+        fence(Ordering::Release);
+        self.addr.store(addr, Ordering::Relaxed);
+        self.size.store(size, Ordering::Relaxed);
+        self.pid.store(nuevo, Ordering::Release);
+        self.gen.store(impar.wrapping_add(1), Ordering::Release);
+        true
+    }
+
+    /// Borra la entrada de `pid`. Tras `exec` o la salida no queda la dirección vieja.
+    pub fn olvidar(&self, pid: i32) -> bool {
+        use core::sync::atomic::{Ordering, fence};
+        if pid <= 0 {
+            return false;
+        }
+        let g = self.gen.load(Ordering::Acquire);
+        if g & 1 != 0 {
+            return false;
+        }
+        if self
+            .pid
+            .compare_exchange(pid, -1, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return false;
+        }
+        let impar = self.gen.load(Ordering::Relaxed) | 1;
+        self.gen.store(impar, Ordering::Release);
+        fence(Ordering::Release);
+        self.addr.store(0, Ordering::Relaxed);
+        self.size.store(0, Ordering::Relaxed);
+        self.pid.store(0, Ordering::Release);
+        self.gen.store(impar.wrapping_add(1), Ordering::Release);
+        true
+    }
+
+    pub fn consultar(&self, pid: i32) -> Option<(u64, u64)> {
+        use core::sync::atomic::Ordering;
+        if pid <= 0 {
+            return None;
+        }
+        for _ in 0..8 {
+            let g1 = self.gen.load(Ordering::Acquire);
+            if g1 & 1 != 0 {
+                continue;
+            }
+            let p = self.pid.load(Ordering::Acquire);
+            let addr = self.addr.load(Ordering::Acquire);
+            let size = self.size.load(Ordering::Acquire);
+            let g2 = self.gen.load(Ordering::Acquire);
+            if g1 == g2 && p == pid && addr != 0 {
+                return Some((addr, size));
+            }
+            if g1 == g2 {
+                return None;
+            }
+        }
+        None
+    }
+}
+
 pub fn disposicion_recibida(tx:u32) -> u32 {
     match tx { 16=>16,17|19|20=>17,18|21=>18,_=>tx }
 }
@@ -330,6 +451,29 @@ mod tests {
         assert_eq!(info[47], SM_SHARED as u8);
         assert_eq!(u32::from_le_bytes(info[48..52].try_into().unwrap()), 0);
         assert_eq!(u64::from_le_bytes(info[68..76].try_into().unwrap()), 0);
+    }
+    #[test]
+    fn errno_de_memoria_separa_open_y_pread() {
+        assert_eq!(kern_de_errno_memoria(1), KERN_PROTECTION_FAILURE);
+        assert_eq!(kern_de_errno_memoria(13), KERN_PROTECTION_FAILURE);
+        assert_eq!(kern_de_errno_memoria(2), KERN_FAILURE);
+        assert_eq!(kern_de_errno_memoria(14), KERN_INVALID_ADDRESS);
+        assert_eq!(kern_de_errno_memoria(5), KERN_INVALID_ADDRESS);
+    }
+    #[test]
+    fn centinela_no_entrega_la_direccion_del_proceso_anterior() {
+        use core::sync::atomic::Ordering;
+        let r = RanuraDyld::vacia();
+        assert!(r.publicar(0, 7, 0x1000, 0x20));
+        assert_eq!(r.consultar(7), Some((0x1000, 0x20)));
+        r.pid.store(-1, Ordering::Relaxed);
+        assert!(r.consultar(7).is_none());
+        assert!(r.olvidar(7) == false);
+        r.pid.store(7, Ordering::Relaxed);
+        assert!(r.olvidar(7));
+        assert!(r.consultar(7).is_none());
+        assert!(r.publicar(0, 7, 0x2000, 0x10));
+        assert_eq!(r.consultar(7), Some((0x2000, 0x10)));
     }
     #[test] fn thread_state64_roundtrip_y_codificacion(){
         let mut g = [0u64; 18];

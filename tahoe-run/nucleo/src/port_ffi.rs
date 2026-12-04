@@ -22,6 +22,7 @@ use core::sync::atomic::{AtomicBool, AtomicI8, AtomicI32, AtomicPtr, AtomicU32, 
 
 use super::candado::{self, EOWNERDEAD, ETIMEDOUT, Timespec};
 use super::desborde::{nucleo_desborde_borrar, nucleo_desborde_guardar, nucleo_desborde_leer};
+use super::mach_mig::RanuraDyld;
 use super::mach_cola;
 use super::mach_derechos;
 use super::mach_notificacion::{self, Entry as Dnreq, Note};
@@ -208,17 +209,7 @@ struct Shm {
     pid_map: [AtomicU64; 4096],
     /// `all_image_info` de dyld por PID invitado. Palabras atómicas: se leen sin `lk`
     /// (igual que `pid_map`) para que `task_info` entre procesos no dependa del candado.
-    dyld: [Sdyld; MAXPROC],
-}
-
-/// Entrada de `dyld_all_image_infos` publicada por el proceso `pid`.
-/// `gen` impar: escritura en curso. El cero de `mmap` es una entrada vacía.
-#[repr(C)]
-struct Sdyld {
-    gen: AtomicU32,
-    pid: AtomicI32,
-    addr: AtomicU64,
-    size: AtomicU64,
+    dyld: [RanuraDyld; MAXPROC],
 }
 
 const _: () = {
@@ -228,7 +219,7 @@ const _: () = {
     assert!(mem::size_of::<Sport>() == 208);
     assert!(mem::offset_of!(Sport, cv) == 156);
     assert!(mem::offset_of!(SockAddrUn, sun_path) == 2);
-    assert!(mem::size_of::<Sdyld>() == 24);
+    assert!(mem::size_of::<RanuraDyld>() == 24);
 };
 
 #[repr(C, align(8))]
@@ -658,6 +649,8 @@ unsafe fn bucket_del_locked(s: *mut Shm, idx: usize, name: u32) {
 /// proceso fue el creador del arranque.
 #[no_mangle]
 pub extern "C" fn ports_cleanup() {
+    // SAFETY: `getpid` no tiene precondiciones. Cada salida borra su entrada, no solo el creador.
+    dyld_info_olvidar(unsafe { getpid() });
     if !IS_CREATOR.load(Ordering::Acquire) {
         return;
     }
@@ -751,31 +744,20 @@ pub(crate) fn dyld_info_publicar(pid: i32, addr: u64, size: u64) {
         return;
     }
     let s = ensure_init();
-    // SAFETY: `s` es la región `Shm` de este arranque; `dyld` son atómicos alineados.
+    // SAFETY: `dyld` es un arreglo de `RanuraDyld` (solo atómicos) en la región compartida.
     unsafe {
+        let base = addr_of!((*s).dyld).cast::<RanuraDyld>();
         for n in 0..MAXPROC {
-            let i = ((pid as usize).wrapping_add(n)) % MAXPROC;
-            let slot = addr_of!((*s).dyld).cast::<Sdyld>().add(i);
-            let cur = (*slot).pid.load(Ordering::Acquire);
-            if cur == pid {
-                dyld_escribir(slot, addr, size);
+            let slot = &*base.add(idx_dyld(pid, n));
+            if slot.pid.load(Ordering::Acquire) == pid {
+                let _ = slot.publicar(pid, pid, addr, size);
                 return;
             }
         }
         for n in 0..MAXPROC {
-            let i = ((pid as usize).wrapping_add(n)) % MAXPROC;
-            let slot = addr_of!((*s).dyld).cast::<Sdyld>().add(i);
-            let cur = (*slot).pid.load(Ordering::Acquire);
-            let libre = cur == 0 || (cur != pid && pid_muerto(cur));
-            if !libre {
-                continue;
-            }
-            if (*slot)
-                .pid
-                .compare_exchange(cur, pid, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok()
-            {
-                dyld_escribir(slot, addr, size);
+            let slot = &*base.add(idx_dyld(pid, n));
+            let cur = slot.pid.load(Ordering::Acquire);
+            if (cur == 0 || (cur > 0 && pid_muerto(cur))) && slot.publicar(cur, pid, addr, size) {
                 return;
             }
         }
@@ -784,6 +766,31 @@ pub(crate) fn dyld_info_publicar(pid: i32, addr: u64, size: u64) {
             pid,
         );
     }
+}
+
+/// Quita la entrada de `pid`. No crea la región si este proceso todavía no la tiene.
+pub(crate) fn dyld_info_olvidar(pid: i32) {
+    if pid <= 0 {
+        return;
+    }
+    let s = SHM_PTR.load(Ordering::Acquire);
+    if s.is_null() {
+        return;
+    }
+    // SAFETY: igual que `dyld_info_publicar`, solo se tocan los atómicos de la ranura.
+    unsafe {
+        let base = addr_of!((*s).dyld).cast::<RanuraDyld>();
+        for n in 0..MAXPROC {
+            let slot = &*base.add(idx_dyld(pid, n));
+            if slot.olvidar(pid) {
+                return;
+            }
+        }
+    }
+}
+
+fn idx_dyld(pid: i32, n: usize) -> usize {
+    (pid as usize).wrapping_add(n) % MAXPROC
 }
 
 /// `all_image_info` publicado por `pid`, o `(0, 0)` si todavía no lo anunció.
@@ -795,50 +802,22 @@ pub(crate) fn dyld_info_consultar(pid: i32) -> (u64, u64) {
     if s.is_null() {
         return (0, 0);
     }
-    // SAFETY: `s` apunta a `Shm` viva; la lectura es un seqlock sobre atómicos.
+    // SAFETY: lectura del seqlock; `pid == -1` no coincide con ningún pid real.
     unsafe {
+        let base = addr_of!((*s).dyld).cast::<RanuraDyld>();
         for n in 0..MAXPROC {
-            let i = ((pid as usize).wrapping_add(n)) % MAXPROC;
-            let slot = addr_of!((*s).dyld).cast::<Sdyld>().add(i);
-            for _ in 0..8 {
-                let g1 = (*slot).gen.load(Ordering::Acquire);
-                if (g1 & 1) != 0 {
-                    continue;
-                }
-                let p = (*slot).pid.load(Ordering::Acquire);
-                let addr = (*slot).addr.load(Ordering::Acquire);
-                let size = (*slot).size.load(Ordering::Acquire);
-                let g2 = (*slot).gen.load(Ordering::Acquire);
-                if g1 == g2 && p == pid && addr != 0 {
-                    return (addr, size);
-                }
-                if g1 == g2 {
-                    break;
-                }
+            if let Some((addr, size)) = (*base.add(idx_dyld(pid, n))).consultar(pid) {
+                return (addr, size);
             }
         }
     }
     (0, 0)
 }
 
-/// # Safety
-/// `slot` apunta a una `Sdyld` de la región compartida y este hilo acaba de
-/// reclamar `pid` (o ya era el dueño).
-unsafe fn dyld_escribir(slot: *const Sdyld, addr: u64, size: u64) {
-    // SAFETY: el llamador garantiza `slot`. Se deja `gen` impar durante la
-    // escritura y par al terminar, también si un escritor anterior murió a medias.
-    unsafe {
-        let odd = (*slot).gen.load(Ordering::Relaxed) | 1;
-        (*slot).gen.store(odd, Ordering::Release);
-        (*slot).addr.store(addr, Ordering::Relaxed);
-        (*slot).size.store(size, Ordering::Relaxed);
-        (*slot).gen.store(odd.wrapping_add(1), Ordering::Release);
-    }
-}
-
 fn pid_muerto(pid: i32) -> bool {
+    // `pid < 0` es el centinela del seqlock, no un proceso.
     if pid <= 0 {
-        return true;
+        return false;
     }
     // SAFETY: `kill` con señal 0 solo comprueba existencia; `ESRCH` es 3 en Linux.
     unsafe { kill(pid, 0) != 0 && *__errno_location() == 3 }

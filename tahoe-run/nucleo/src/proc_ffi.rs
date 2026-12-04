@@ -3803,6 +3803,9 @@ fn exec_common(
                     }
                 }
             }
+            // El PID no cambia en `exec`. Sin esto, `task_info` seguiría
+            // devolviendo la dirección de dyld de la imagen anterior.
+            crate::port_ffi::dyld_info_olvidar(pid_actual());
             // SAFETY: avisa a vigilantes `NOTE_EXEC` y ejecuta `execve`.
             unsafe {
                 execwatch_notify();
