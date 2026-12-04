@@ -743,6 +743,9 @@ pub(crate) fn shm_pid_map_get(inner: i32) -> i32 {
 }
 
 /// Publica `all_image_info` de `pid` para que otro proceso pueda leerlo con `task_info`.
+///
+/// La llama `SETDYLD_INFO` y el hijo tras `fork`, cuando el emulador ya está en marcha.
+/// No debe llamarse desde `load_macho`: ahí todavía no hay que crear `/dev/shm`.
 pub(crate) fn dyld_info_publicar(pid: i32, addr: u64, size: u64) {
     if pid <= 0 || addr == 0 {
         return;

@@ -552,9 +552,6 @@ static DYLD_ALL_IMAGE_INFO_SIZE: AtomicU64 = AtomicU64::new(0);
 pub(crate) fn dyld_all_image_info_set(addr: u64, size: u64) {
     DYLD_ALL_IMAGE_INFO_ADDR.store(addr, Ordering::Relaxed);
     DYLD_ALL_IMAGE_INFO_SIZE.store(size, Ordering::Relaxed);
-    // SAFETY: `getpid` no tiene precondiciones. La tabla vive en la región compartida
-    // para que `task_info(TASK_DYLD_INFO)` de otro proceso vea esta dirección.
-    crate::port_ffi::dyld_info_publicar(unsafe { getpid() }, addr, size);
 }
 
 pub(crate) fn dyld_all_image_info_get() -> (u64, u64) {
@@ -3150,6 +3147,9 @@ unsafe extern "C" fn bsd_proc_info(c: *mut Ctx) -> c_long {
             // (p. ej. al pivotar a la copia residente en `dyld_shared_cache`).
             if (pid == 0 || pid == getpid()) && buf != 0 && bufsz > 0 {
                 dyld_all_image_info_set(buf, bufsz as u64);
+                // Solo aquí y tras `fork`: `load_macho` también anota la dirección, pero
+                // todavía no debe crear `/dev/shm` (si el arranque falla, quedaría huérfana).
+                crate::port_ffi::dyld_info_publicar(getpid(), buf, bufsz as u64);
                 if trace_all != 0 {
                     logf_(
                         c"    proc_info(SETDYLD_INFO): addr=0x%lx size=0x%zx\n".as_ptr(),

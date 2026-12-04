@@ -876,8 +876,6 @@ fn vm_copy_guest(src_pid: i32, dst_pid: i32, src: u64, dst: u64, size: u64) -> i
     kr
 }
 
-const MAPS_MAX: usize = 4 * 1024 * 1024;
-
 struct RegionVista {
     start: u64,
     end: u64,
@@ -886,8 +884,21 @@ struct RegionVista {
     offset: u64,
 }
 
+fn vista_de_linea(linea: &[u8], addr: u64) -> Option<RegionVista> {
+    let reg = crate::proc_info::parsear_linea_maps(linea, addr, false)?;
+    Some(RegionVista {
+        start: reg.start,
+        end: reg.end,
+        prot: reg.prot,
+        shared: reg.shared,
+        offset: reg.offset,
+    })
+}
+
 /// Primera región de `/proc/<pid>/maps` cuyo final supera `addr` (la que contiene
-/// la dirección, o la siguiente por encima). `Err` es un código `kern_return_t`.
+/// la dirección, o la siguiente por encima). Lee por líneas en un búfer de 4 KiB
+/// en la pila: `vmmap` llama esto cientos de veces dentro de `SIGSYS`.
+/// `Err` es un código `kern_return_t`.
 fn region_de_tarea(pid: i32, addr: u64) -> Result<RegionVista, i32> {
     let mut dir = [0u8; 128];
     // SAFETY: `proc_dir` escribe una ruta NUL-terminada en `dir`.
@@ -896,48 +907,55 @@ fn region_de_tarea(pid: i32, addr: u64) -> Result<RegionVista, i32> {
     }
     let mut path = [0u8; 160];
     copiar_cstr(&mut path, &[cstr_bytes(&dir), b"/maps"]);
-    // SAFETY: búfer temporal para el mapa completo; se libera en cada salida.
-    let buf = unsafe { malloc(MAPS_MAX).cast::<u8>() };
-    if buf.is_null() {
-        return Err(KERN_RES_SHORTAGE);
-    }
     // SAFETY: `path` termina en NUL.
     let fd = unsafe { open(path.as_ptr().cast(), O_RDONLY | O_CLOEXEC) };
     if fd < 0 {
-        unsafe { free(buf.cast()) };
         return Err(KERN_FAILURE);
     }
-    let mut n = 0usize;
-    while n < MAPS_MAX {
-        // SAFETY: `buf` tiene `MAPS_MAX` bytes y `n` no lo rebasa.
-        let r = unsafe { read(fd, buf.add(n), MAPS_MAX - n) };
-        if r < 0 {
-            unsafe {
-                close(fd);
-                free(buf.cast());
-            }
+    let mut buf = [0u8; 4096];
+    let mut used = 0usize;
+    let mut skip_rest = false;
+    let mut found = None;
+    loop {
+        if used == buf.len() {
+            used = 0;
+            skip_rest = true;
+        }
+        // SAFETY: `used < buf.len()` y `fd` está abierto.
+        let n = unsafe { read(fd, buf.as_mut_ptr().add(used), buf.len() - used) };
+        if n < 0 {
+            unsafe { close(fd) };
             return Err(KERN_FAILURE);
         }
-        if r == 0 {
+        if n == 0 {
+            if !skip_rest && used > 0 {
+                found = vista_de_linea(&buf[..used], addr);
+            }
             break;
         }
-        n += r as usize;
+        used += n as usize;
+        let mut start = 0usize;
+        while let Some(rel) = buf[start..used].iter().position(|&b| b == b'\n') {
+            let end = start + rel;
+            if skip_rest {
+                skip_rest = false;
+            } else if let Some(vista) = vista_de_linea(&buf[start..end], addr) {
+                found = Some(vista);
+                break;
+            }
+            start = end + 1;
+        }
+        if found.is_some() {
+            break;
+        }
+        if start < used {
+            buf.copy_within(start..used, 0);
+            used -= start;
+        } else {
+            used = 0;
+        }
     }
     unsafe { close(fd) };
-    if n == MAPS_MAX {
-        unsafe { free(buf.cast()) };
-        return Err(KERN_FAILURE);
-    }
-    // SAFETY: `buf` contiene `n` bytes leídos del archivo.
-    let maps = unsafe { slice::from_raw_parts(buf, n) };
-    let found = crate::proc_info::buscar_region_maps(maps, addr, false).map(|reg| RegionVista {
-        start: reg.start,
-        end: reg.end,
-        prot: reg.prot,
-        shared: reg.shared,
-        offset: reg.offset,
-    });
-    unsafe { free(buf.cast()) };
     found.ok_or(KERN_NO_SPACE)
 }
 
@@ -956,13 +974,13 @@ fn mig_mach_vm_region(req: &MachHdr, m: &[u8], r: &mut [u8]) -> usize {
         Ok(v) => v,
         Err(kr) => return reply_begin(r, req, kr),
     };
-    let mut info = [0u8; 40];
+    let mut info = [0u8; 36];
     let Some(words) = mach_mig::codificar_info_region(flavor, vm.prot, vm.shared, vm.offset, &mut info) else {
         return reply_begin(r, req, KERN_INVALID_ARG);
     };
     // Respuesta compleja: descriptor de puerto (nombre nulo) + address + size + info.
     // El cliente de macOS 26 exige el bit complejo y lee el contador en +64.
-    r[..108].fill(0);
+    r[..104].fill(0);
     r[0..4].copy_from_slice(&0x8000_0000u32.to_le_bytes());
     r[20..24].copy_from_slice(&(req.id.wrapping_add(100) as u32).to_le_bytes());
     r[24..28].copy_from_slice(&1u32.to_le_bytes());
@@ -996,7 +1014,7 @@ fn mig_mach_vm_region_recurse(req: &MachHdr, m: &[u8], r: &mut [u8]) -> usize {
         Ok(v) => v,
         Err(kr) => return reply_begin(r, req, kr),
     };
-    let mut info = [0u8; 72];
+    let mut info = [0u8; 76];
     let Some(words) = mach_mig::codificar_info_submapa(vm.prot, vm.shared, vm.offset, need, &mut info) else {
         return reply_begin(r, req, KERN_INVALID_ARG);
     };
