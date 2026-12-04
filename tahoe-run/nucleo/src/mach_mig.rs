@@ -146,8 +146,120 @@ pub fn decodificar_thread_state(flavor: i32, raw: &[u8]) -> Option<[u64; 21]> {
     Some(st)
 }
 
-/// Serializa `struct task_dyld_info` (`flavor = 17`) según la capacidad solicitada en palabras
-/// de 32 bits (`TASK_DYLD_INFO_COUNT = 5`, o `4` en el formato previo sin `all_image_info_format`).
+/// `VM_REGION_BASIC_INFO_64`. En `osfmk/mach/vm_region.h` estas estructuras van
+/// bajo `#pragma pack(4)`: un `uint64` puede empezar en un múltiplo de 4.
+pub const VM_REGION_BASIC_INFO_64: i32 = 9;
+/// Sabor de 32 bits; XNU lo convierte a `VM_REGION_BASIC_INFO_64`.
+pub const VM_REGION_BASIC_INFO: i32 = 10;
+pub const VM_REGION_EXTENDED_INFO: i32 = 13;
+/// 36 bytes: `offset` en +20, no en +24.
+pub const VM_REGION_BASIC_INFO_COUNT_64: u32 = 9;
+pub const VM_REGION_EXTENDED_INFO_COUNT: u32 = 9;
+/// 48 bytes: `offset` en +12, `share_mode` en el byte +31.
+pub const VM_REGION_SUBMAP_SHORT_INFO_COUNT_64: u32 = 12;
+/// 64 bytes: `offset` en +12, `share_mode` en el byte +47. Sin `pages_reusable`.
+pub const VM_REGION_SUBMAP_INFO_V0_COUNT_64: u32 = 16;
+/// 76 bytes: `pages_reusable` en +64 y `object_id_full` en +68.
+pub const VM_REGION_SUBMAP_INFO_V1_COUNT_64: u32 = 19;
+pub const VM_INHERIT_COPY: u32 = 1;
+pub const SM_PRIVATE: u32 = 2;
+pub const SM_SHARED: u32 = 4;
+
+/// Elige el sabor normalizado y las palabras que hay que devolver en `mach_vm_region`.
+/// `Err(4)` es `KERN_INVALID_ARGUMENT` (sabor desconocido o cuenta demasiado corta).
+pub fn sabor_region(flavor: i32, count: i32) -> Result<(i32, u32), i32> {
+    let flavor = if flavor == VM_REGION_BASIC_INFO {
+        VM_REGION_BASIC_INFO_64
+    } else {
+        flavor
+    };
+    let need = match flavor {
+        VM_REGION_BASIC_INFO_64 => VM_REGION_BASIC_INFO_COUNT_64,
+        VM_REGION_EXTENDED_INFO => VM_REGION_EXTENDED_INFO_COUNT,
+        _ => return Err(4),
+    };
+    if count < need as i32 {
+        return Err(4);
+    }
+    Ok((flavor, need))
+}
+
+/// Elige cuántas palabras empaquetadas a 4 bytes caben en `count`.
+/// Corta = 12, V0 = 16, V1 = 19. Con 17 o 18 palabras se devuelve V0: la forma
+/// de 19 no cabe y no hay que escribir `share_mode` encima de `is_submap`.
+/// `Err(4)` si no cabe ni la versión corta.
+pub fn cuenta_region_recurse(count: i32) -> Result<u32, i32> {
+    if count < VM_REGION_SUBMAP_SHORT_INFO_COUNT_64 as i32 {
+        return Err(4);
+    }
+    if count >= VM_REGION_SUBMAP_INFO_V1_COUNT_64 as i32 {
+        Ok(VM_REGION_SUBMAP_INFO_V1_COUNT_64)
+    } else if count >= VM_REGION_SUBMAP_INFO_V0_COUNT_64 as i32 {
+        Ok(VM_REGION_SUBMAP_INFO_V0_COUNT_64)
+    } else {
+        Ok(VM_REGION_SUBMAP_SHORT_INFO_COUNT_64)
+    }
+}
+
+fn poner_u32(out: &mut [u8], off: usize, v: u32) {
+    out[off..off + 4].copy_from_slice(&v.to_le_bytes());
+}
+
+fn poner_u64(out: &mut [u8], off: usize, v: u64) {
+    out[off..off + 8].copy_from_slice(&v.to_le_bytes());
+}
+
+/// Escribe `vm_region_basic_info_64` (36 bytes, pack 4) o `vm_region_extended_info` (36 bytes).
+pub fn codificar_info_region(flavor: i32, prot: u32, shared: bool, offset: u64, out: &mut [u8]) -> Option<u32> {
+    let share = u32::from(shared);
+    if flavor == VM_REGION_BASIC_INFO_64 {
+        if out.len() < 36 {
+            return None;
+        }
+        out[..36].fill(0);
+        poner_u32(out, 0, prot);
+        poner_u32(out, 4, prot);
+        poner_u32(out, 8, VM_INHERIT_COPY);
+        poner_u32(out, 12, share);
+        poner_u64(out, 20, offset);
+        Some(VM_REGION_BASIC_INFO_COUNT_64)
+    } else if flavor == VM_REGION_EXTENDED_INFO {
+        if out.len() < 36 {
+            return None;
+        }
+        out[..36].fill(0);
+        poner_u32(out, 0, prot);
+        let mode = if shared { SM_SHARED } else { SM_PRIVATE };
+        poner_u32(out, 28, mode << 24);
+        Some(VM_REGION_EXTENDED_INFO_COUNT)
+    } else {
+        None
+    }
+}
+
+/// Escribe la versión corta (12), V0 (16) o V1 (19) con el reparto de `#pragma pack(4)`.
+pub fn codificar_info_submapa(prot: u32, shared: bool, offset: u64, need: u32, out: &mut [u8]) -> Option<u32> {
+    let nbytes = (need as usize).checked_mul(4)?;
+    if out.len() < nbytes || !matches!(need, 12 | 16 | 19) {
+        return None;
+    }
+    out[..nbytes].fill(0);
+    let mode = if shared { SM_SHARED } else { SM_PRIVATE };
+    poner_u32(out, 0, prot);
+    poner_u32(out, 4, prot);
+    poner_u32(out, 8, VM_INHERIT_COPY);
+    if need == VM_REGION_SUBMAP_SHORT_INFO_COUNT_64 {
+        poner_u64(out, 12, offset);
+        // shadow_depth + external_pager + share_mode; share_mode queda en el byte +31.
+        poner_u32(out, 28, mode << 24);
+        return Some(need);
+    }
+    poner_u64(out, 12, offset);
+    // share_mode en el byte +47. El byte +48 es `is_submap` y se queda en cero.
+    poner_u32(out, 44, mode << 24);
+    Some(need)
+}
+
 pub fn codificar_task_dyld_info(addr: u64, size: u64, cap: i32, out: &mut [u8; 20]) -> Option<i32> {
     if cap < 4 {
         return None;
@@ -160,6 +272,133 @@ pub fn codificar_task_dyld_info(addr: u64, size: u64, cap: i32, out: &mut [u8; 2
         Some(5)
     } else {
         Some(4)
+    }
+}
+
+pub const KERN_SUCCESS: i32 = 0;
+pub const KERN_INVALID_ADDRESS: i32 = 1;
+pub const KERN_PROTECTION_FAILURE: i32 = 2;
+pub const KERN_INVALID_ARGUMENT: i32 = 4;
+pub const KERN_FAILURE: i32 = 5;
+
+const EPERM: i32 = 1;
+const ENOENT: i32 = 2;
+const ESRCH: i32 = 3;
+const EIO: i32 = 5;
+const EACCES: i32 = 13;
+const EFAULT: i32 = 14;
+const EINVAL: i32 = 22;
+
+/// `open("/proc/<pid>/mem")` frente a `pread` de una página no mapeada.
+/// `EPERM`/`EACCES` es `KERN_PROTECTION_FAILURE`. `ESRCH` (no hay pid anfitrión)
+/// es `KERN_INVALID_ARGUMENT`. `ENOENT` es `KERN_FAILURE`. `EFAULT`/`EIO`/
+/// `EINVAL` (desplazamiento negativo si `addr >= 2^63`) es `KERN_INVALID_ADDRESS`.
+pub fn kern_de_errno_memoria(errno: i32) -> i32 {
+    match errno {
+        EPERM | EACCES => KERN_PROTECTION_FAILURE,
+        ESRCH => KERN_INVALID_ARGUMENT,
+        EFAULT | EIO | EINVAL => KERN_INVALID_ADDRESS,
+        ENOENT => KERN_FAILURE,
+        _ => KERN_FAILURE,
+    }
+}
+
+/// Ranura de `all_image_info`. El reclamo deja `pid = -1` antes de tocar `addr`,
+/// así un lector no ve el pid nuevo con la dirección del proceso anterior.
+#[repr(C)]
+pub struct RanuraDyld {
+    pub gen: core::sync::atomic::AtomicU32,
+    pub pid: core::sync::atomic::AtomicI32,
+    pub addr: core::sync::atomic::AtomicU64,
+    pub size: core::sync::atomic::AtomicU64,
+}
+
+impl RanuraDyld {
+    pub const fn vacia() -> Self {
+        Self {
+            gen: core::sync::atomic::AtomicU32::new(0),
+            pid: core::sync::atomic::AtomicI32::new(0),
+            addr: core::sync::atomic::AtomicU64::new(0),
+            size: core::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    /// Publica `nuevo` solo si el pid actual es `esperado` (0, el mismo pid, o uno muerto).
+    pub fn publicar(&self, esperado: i32, nuevo: i32, addr: u64, size: u64) -> bool {
+        use core::sync::atomic::{Ordering, fence};
+        if nuevo <= 0 || addr == 0 {
+            return false;
+        }
+        let g = self.gen.load(Ordering::Acquire);
+        if g & 1 != 0 {
+            return false;
+        }
+        if self
+            .pid
+            .compare_exchange(esperado, -1, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return false;
+        }
+        let impar = self.gen.load(Ordering::Relaxed) | 1;
+        self.gen.store(impar, Ordering::Release);
+        fence(Ordering::Release);
+        self.addr.store(addr, Ordering::Relaxed);
+        self.size.store(size, Ordering::Relaxed);
+        self.pid.store(nuevo, Ordering::Release);
+        self.gen.store(impar.wrapping_add(1), Ordering::Release);
+        true
+    }
+
+    /// Borra la entrada de `pid`. Tras `exec` o la salida no queda la dirección vieja.
+    pub fn olvidar(&self, pid: i32) -> bool {
+        use core::sync::atomic::{Ordering, fence};
+        if pid <= 0 {
+            return false;
+        }
+        let g = self.gen.load(Ordering::Acquire);
+        if g & 1 != 0 {
+            return false;
+        }
+        if self
+            .pid
+            .compare_exchange(pid, -1, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return false;
+        }
+        let impar = self.gen.load(Ordering::Relaxed) | 1;
+        self.gen.store(impar, Ordering::Release);
+        fence(Ordering::Release);
+        self.addr.store(0, Ordering::Relaxed);
+        self.size.store(0, Ordering::Relaxed);
+        self.pid.store(0, Ordering::Release);
+        self.gen.store(impar.wrapping_add(1), Ordering::Release);
+        true
+    }
+
+    pub fn consultar(&self, pid: i32) -> Option<(u64, u64)> {
+        use core::sync::atomic::Ordering;
+        if pid <= 0 {
+            return None;
+        }
+        for _ in 0..8 {
+            let g1 = self.gen.load(Ordering::Acquire);
+            if g1 & 1 != 0 {
+                continue;
+            }
+            let p = self.pid.load(Ordering::Acquire);
+            let addr = self.addr.load(Ordering::Acquire);
+            let size = self.size.load(Ordering::Acquire);
+            let g2 = self.gen.load(Ordering::Acquire);
+            if g1 == g2 && p == pid && addr != 0 {
+                return Some((addr, size));
+            }
+            if g1 == g2 {
+                return None;
+            }
+        }
+        None
     }
 }
 
@@ -191,6 +430,56 @@ mod tests {
         assert_eq!(i32::from_le_bytes(buf[16..20].try_into().unwrap()), 0);
         assert_eq!(codificar_task_dyld_info(0x7ff8_4352_0000, 0x170, 5, &mut buf), Some(5));
         assert_eq!(i32::from_le_bytes(buf[16..20].try_into().unwrap()), TASK_DYLD_ALL_IMAGE_INFO_64);
+    }
+    #[test]
+    fn region_basica_y_recurse_respetan_cuenta_y_alineacion() {
+        assert_eq!(sabor_region(VM_REGION_BASIC_INFO, 9), Ok((VM_REGION_BASIC_INFO_64, 9)));
+        assert_eq!(sabor_region(VM_REGION_BASIC_INFO_64, 8), Err(4));
+        assert_eq!(sabor_region(99, 20), Err(4));
+        let mut info = [0u8; 76];
+        assert_eq!(codificar_info_region(VM_REGION_BASIC_INFO_64, 5, true, 0x1000, &mut info), Some(9));
+        assert_eq!(u32::from_le_bytes(info[0..4].try_into().unwrap()), 5);
+        assert_eq!(u32::from_le_bytes(info[12..16].try_into().unwrap()), 1);
+        assert_eq!(u64::from_le_bytes(info[20..28].try_into().unwrap()), 0x1000);
+        assert_eq!(cuenta_region_recurse(11), Err(4));
+        assert_eq!(cuenta_region_recurse(12), Ok(12));
+        assert_eq!(cuenta_region_recurse(15), Ok(12));
+        assert_eq!(cuenta_region_recurse(16), Ok(16));
+        assert_eq!(cuenta_region_recurse(18), Ok(16));
+        assert_eq!(cuenta_region_recurse(19), Ok(19));
+        assert_eq!(codificar_info_submapa(5, false, 0x20, 12, &mut info), Some(12));
+        assert_eq!(u64::from_le_bytes(info[12..20].try_into().unwrap()), 0x20);
+        assert_eq!(info[31], SM_PRIVATE as u8);
+        assert_eq!(codificar_info_submapa(5, true, 0, 19, &mut info), Some(19));
+        assert_eq!(u64::from_le_bytes(info[12..20].try_into().unwrap()), 0);
+        assert_eq!(info[47], SM_SHARED as u8);
+        assert_eq!(u32::from_le_bytes(info[48..52].try_into().unwrap()), 0);
+        assert_eq!(u64::from_le_bytes(info[68..76].try_into().unwrap()), 0);
+    }
+    #[test]
+    fn errno_de_memoria_separa_open_y_pread() {
+        assert_eq!(kern_de_errno_memoria(1), KERN_PROTECTION_FAILURE);
+        assert_eq!(kern_de_errno_memoria(13), KERN_PROTECTION_FAILURE);
+        assert_eq!(kern_de_errno_memoria(2), KERN_FAILURE);
+        assert_eq!(kern_de_errno_memoria(3), KERN_INVALID_ARGUMENT);
+        assert_eq!(kern_de_errno_memoria(14), KERN_INVALID_ADDRESS);
+        assert_eq!(kern_de_errno_memoria(5), KERN_INVALID_ADDRESS);
+        assert_eq!(kern_de_errno_memoria(22), KERN_INVALID_ADDRESS);
+    }
+    #[test]
+    fn centinela_no_entrega_la_direccion_del_proceso_anterior() {
+        use core::sync::atomic::Ordering;
+        let r = RanuraDyld::vacia();
+        assert!(r.publicar(0, 7, 0x1000, 0x20));
+        assert_eq!(r.consultar(7), Some((0x1000, 0x20)));
+        r.pid.store(-1, Ordering::Relaxed);
+        assert!(r.consultar(7).is_none());
+        assert!(r.olvidar(7) == false);
+        r.pid.store(7, Ordering::Relaxed);
+        assert!(r.olvidar(7));
+        assert!(r.consultar(7).is_none());
+        assert!(r.publicar(0, 7, 0x2000, 0x10));
+        assert_eq!(r.consultar(7), Some((0x2000, 0x10)));
     }
     #[test] fn thread_state64_roundtrip_y_codificacion(){
         let mut g = [0u64; 18];

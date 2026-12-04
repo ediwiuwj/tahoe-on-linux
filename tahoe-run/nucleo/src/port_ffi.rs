@@ -22,6 +22,7 @@ use core::sync::atomic::{AtomicBool, AtomicI8, AtomicI32, AtomicPtr, AtomicU32, 
 
 use super::candado::{self, EOWNERDEAD, ETIMEDOUT, Timespec};
 use super::desborde::{nucleo_desborde_borrar, nucleo_desborde_guardar, nucleo_desborde_leer};
+use super::mach_mig::RanuraDyld;
 use super::mach_cola;
 use super::mach_derechos;
 use super::mach_notificacion::{self, Entry as Dnreq, Note};
@@ -206,6 +207,9 @@ struct Shm {
     execw: [Sexecw; MAXEXECW],
     mer: [Meref; MAXMER],
     pid_map: [AtomicU64; 4096],
+    /// `all_image_info` de dyld por PID invitado. Palabras atómicas: se leen sin `lk`
+    /// (igual que `pid_map`) para que `task_info` entre procesos no dependa del candado.
+    dyld: [RanuraDyld; MAXPROC],
 }
 
 const _: () = {
@@ -215,6 +219,7 @@ const _: () = {
     assert!(mem::size_of::<Sport>() == 208);
     assert!(mem::offset_of!(Sport, cv) == 156);
     assert!(mem::offset_of!(SockAddrUn, sun_path) == 2);
+    assert!(mem::size_of::<RanuraDyld>() == 24);
 };
 
 #[repr(C, align(8))]
@@ -644,6 +649,8 @@ unsafe fn bucket_del_locked(s: *mut Shm, idx: usize, name: u32) {
 /// proceso fue el creador del arranque.
 #[no_mangle]
 pub extern "C" fn ports_cleanup() {
+    // SAFETY: `getpid` no tiene precondiciones. Cada salida borra su entrada, no solo el creador.
+    dyld_info_olvidar(unsafe { getpid() });
     if !IS_CREATOR.load(Ordering::Acquire) {
         return;
     }
@@ -728,11 +735,106 @@ pub(crate) fn shm_pid_map_get(inner: i32) -> i32 {
     }
 }
 
+/// Publica `all_image_info` de `pid` para que otro proceso pueda leerlo con `task_info`.
+///
+/// La llama `SETDYLD_INFO` y el hijo tras `fork`, cuando el emulador ya está en marcha.
+/// No debe llamarse desde `load_macho`: ahí todavía no hay que crear `/dev/shm`.
+pub(crate) fn dyld_info_publicar(pid: i32, addr: u64, size: u64) {
+    if pid <= 0 || addr == 0 {
+        return;
+    }
+    let s = ensure_init();
+    // SAFETY: `dyld` es un arreglo de `RanuraDyld` (solo atómicos) en la región compartida.
+    unsafe {
+        let base = addr_of!((*s).dyld).cast::<RanuraDyld>();
+        for n in 0..MAXPROC {
+            let slot = &*base.add(idx_dyld(pid, n));
+            if slot.pid.load(Ordering::Acquire) == pid {
+                let _ = slot.publicar(pid, pid, addr, size);
+                return;
+            }
+        }
+        for n in 0..MAXPROC {
+            let slot = &*base.add(idx_dyld(pid, n));
+            let cur = slot.pid.load(Ordering::Acquire);
+            if (cur == 0 || (cur > 0 && pid_muerto(cur))) && slot.publicar(cur, pid, addr, size) {
+                return;
+            }
+        }
+        logf_(
+            c"    dyld: sin hueco en la tabla compartida para el pid %d\n".as_ptr(),
+            pid,
+        );
+    }
+}
+
+/// Quita la entrada de `pid`. No crea la región si este proceso todavía no la tiene.
+pub(crate) fn dyld_info_olvidar(pid: i32) {
+    if pid <= 0 {
+        return;
+    }
+    let s = SHM_PTR.load(Ordering::Acquire);
+    if s.is_null() {
+        return;
+    }
+    // SAFETY: igual que `dyld_info_publicar`, solo se tocan los atómicos de la ranura.
+    unsafe {
+        let base = addr_of!((*s).dyld).cast::<RanuraDyld>();
+        for n in 0..MAXPROC {
+            let slot = &*base.add(idx_dyld(pid, n));
+            if slot.olvidar(pid) {
+                return;
+            }
+        }
+    }
+}
+
+fn idx_dyld(pid: i32, n: usize) -> usize {
+    (pid as usize).wrapping_add(n) % MAXPROC
+}
+
+/// `all_image_info` publicado por `pid`, o `(0, 0)` si todavía no lo anunció.
+pub(crate) fn dyld_info_consultar(pid: i32) -> (u64, u64) {
+    if pid <= 0 {
+        return (0, 0);
+    }
+    let s = SHM_PTR.load(Ordering::Acquire);
+    if s.is_null() {
+        return (0, 0);
+    }
+    // SAFETY: lectura del seqlock; `pid == -1` no coincide con ningún pid real.
+    unsafe {
+        let base = addr_of!((*s).dyld).cast::<RanuraDyld>();
+        for n in 0..MAXPROC {
+            if let Some((addr, size)) = (*base.add(idx_dyld(pid, n))).consultar(pid) {
+                return (addr, size);
+            }
+        }
+    }
+    (0, 0)
+}
+
+fn pid_muerto(pid: i32) -> bool {
+    // `pid < 0` es el centinela del seqlock, no un proceso.
+    if pid <= 0 {
+        return false;
+    }
+    // SAFETY: `kill` con señal 0 solo comprueba existencia; `ESRCH` es 3 en Linux.
+    unsafe { kill(pid, 0) != 0 && *__errno_location() == 3 }
+}
+
 /// Marca el proceso actual como hijo tras `fork`: no debe borrar la región compartida al salir.
 #[no_mangle]
 pub extern "C" fn ports_forked_child() {
     IS_CREATOR.store(false, Ordering::Release);
     crate::cs_ffi::proc_ns_after_fork();
+    // El hijo hereda el espacio de direcciones, así que la dirección de dyld del padre
+    // sigue siendo válida hasta que el hijo haga `exec` y dyld la vuelva a publicar.
+    let (addr, size) = crate::main_ffi::dyld_all_image_info_get();
+    if addr != 0 {
+        // SAFETY: `getpid` no tiene precondiciones.
+        dyld_info_publicar(unsafe { getpid() }, addr, size);
+    }
 }
 
 fn shm_init() -> *mut Shm {

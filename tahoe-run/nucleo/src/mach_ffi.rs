@@ -802,7 +802,61 @@ fn mig_mach_vm_remap(req: &MachHdr, m: &[u8], r: &mut [u8]) -> usize {
     n + 16
 }
 
-fn vm_copy_guest(src: u64, dst: u64, size: u64) -> i32 {
+/// `mapa` admite `KO_TASK_NAME` (solo recorrer regiones). Leer o escribir memoria
+/// exige `KO_TASK`: un nombre de tarea no autoriza `pwrite` en otro proceso.
+/// Un puerto que no es una tarea devuelve `KERN_INVALID_ARGUMENT`, no el pid propio.
+fn pid_de_tarea(remote: u32, mapa: bool) -> Result<i32, i32> {
+    if remote == PORT_TASK_SELF {
+        return Ok(pid_actual());
+    }
+    let mut ktype: c_int = 0;
+    let mut kpid: i32 = 0;
+    // SAFETY: `kobj_lookup` escribe en punteros locales.
+    let ok = unsafe { kobj_lookup(remote, &mut ktype, &mut kpid) != 0 };
+    if !ok || kpid <= 0 {
+        return Err(KERN_INVALID_ARG);
+    }
+    if ktype == KO_TASK || (mapa && ktype == KO_TASK_NAME) {
+        Ok(kpid)
+    } else {
+        Err(KERN_INVALID_ARG)
+    }
+}
+
+fn vm_codigo(n: isize, esperado: usize) -> i32 {
+    if esperado == 0 || n == esperado as isize {
+        return KERN_SUCCESS;
+    }
+    if n < 0 {
+        let errno = (-n) as i32;
+        // SAFETY: formato literal.
+        unsafe {
+            logf_(c"    memoria remota: errno %d\n".as_ptr(), errno);
+        }
+        return mach_mig::kern_de_errno_memoria(errno);
+    }
+    KERN_INVALID_ADDR
+}
+
+fn vm_leer(pid: i32, addr: u64, buf: &mut [u8]) -> i32 {
+    if buf.is_empty() {
+        return KERN_SUCCESS;
+    }
+    // SAFETY: `buf` es el trozo que reserva el llamador.
+    let n = unsafe { crate::main_ffi::leer_memoria_pid(pid, addr, buf.as_mut_ptr().cast(), buf.len()) };
+    vm_codigo(n, buf.len())
+}
+
+fn vm_escribir(pid: i32, addr: u64, buf: &[u8]) -> i32 {
+    if buf.is_empty() {
+        return KERN_SUCCESS;
+    }
+    // SAFETY: `buf` es legible durante esta llamada.
+    let n = unsafe { crate::main_ffi::escribir_memoria_pid(pid, addr, buf.as_ptr().cast(), buf.len()) };
+    vm_codigo(n, buf.len())
+}
+
+fn vm_copy_guest(src_pid: i32, dst_pid: i32, src: u64, dst: u64, size: u64) -> i32 {
     let back = match vm_copy_validar(src, dst, size) {
         Ok(b) => b,
         Err(kr) => return kr,
@@ -821,14 +875,17 @@ fn vm_copy_guest(src: u64, dst: u64, size: u64) -> i32 {
     while hecho < size {
         let n = (size - hecho).min(TROZO as u64) as usize;
         let off = if back { size - hecho - n as u64 } else { hecho };
-        // SAFETY: `buf` tiene `TROZO >= n` bytes; `safe_read`/`safe_write` validan `src`/`dst`.
-        if unsafe { safe_read(src + off, buf.cast(), n) } != n as isize {
-            kr = KERN_INVALID_ADDR;
+        // SAFETY: `buf` tiene `TROZO >= n` bytes. La copia entre el mismo proceso
+        // y hacia atrás sigue el orden de `vm_copy_validar`.
+        let trozo = unsafe { slice::from_raw_parts_mut(buf, n) };
+        let kr_l = vm_leer(src_pid, src + off, trozo);
+        if kr_l != KERN_SUCCESS {
+            kr = kr_l;
             break;
         }
-        // SAFETY: idem.
-        if unsafe { safe_write(dst + off, buf.cast(), n) } != n as isize {
-            kr = KERN_INVALID_ADDR;
+        let kr_e = vm_escribir(dst_pid, dst + off, trozo);
+        if kr_e != KERN_SUCCESS {
+            kr = kr_e;
             break;
         }
         hecho += n as u64;
@@ -848,6 +905,147 @@ fn vm_copy_guest(src: u64, dst: u64, size: u64) -> i32 {
         }
     }
     kr
+}
+
+struct RegionVista {
+    start: u64,
+    end: u64,
+    prot: u32,
+    shared: bool,
+    offset: u64,
+}
+
+fn vista_de(reg: crate::proc_info::RegionAcotada) -> RegionVista {
+    RegionVista {
+        start: reg.start,
+        end: reg.end,
+        prot: reg.prot,
+        shared: reg.shared,
+        offset: reg.offset,
+    }
+}
+
+/// Primera región de usuario cuyo final supera `addr`. Pasado el final del mapa,
+/// o si lo único que queda es `[vsyscall]`, el código es `KERN_INVALID_ADDRESS`:
+/// `vmmap` corta el bucle con 1, no con `KERN_NO_SPACE`.
+fn region_de_tarea(pid: i32, addr: u64) -> Result<RegionVista, i32> {
+    let mut dir = [0u8; 128];
+    // SAFETY: `proc_dir` escribe una ruta NUL-terminada en `dir`.
+    if unsafe { proc_dir(pid, dir.as_mut_ptr().cast(), dir.len()) } != 0 {
+        return Err(KERN_FAILURE);
+    }
+    let mut path = [0u8; 160];
+    copiar_cstr(&mut path, &[cstr_bytes(&dir), b"/maps"]);
+    // SAFETY: `path` termina en NUL.
+    let fd = unsafe { open(path.as_ptr().cast(), O_RDONLY | O_CLOEXEC) };
+    if fd < 0 {
+        return Err(KERN_FAILURE);
+    }
+    let mut esc = crate::proc_info::EscannerMapas::nuevo();
+    let mut chunk = [0u8; 4096];
+    loop {
+        // SAFETY: `chunk` es un búfer local y `fd` está abierto.
+        let n = unsafe { read(fd, chunk.as_mut_ptr(), chunk.len()) };
+        if n < 0 {
+            // SAFETY: `fd` lo abrió esta función.
+            unsafe { close(fd) };
+            return Err(KERN_FAILURE);
+        }
+        if n == 0 {
+            // SAFETY: `fd` lo abrió esta función.
+            unsafe { close(fd) };
+            return esc.cerrar(addr).map(vista_de).map_err(|_| KERN_INVALID_ADDR);
+        }
+        if let Some(paso) = esc.empujar(&chunk[..n as usize], addr) {
+            // SAFETY: `fd` lo abrió esta función.
+            unsafe { close(fd) };
+            return paso.map(vista_de).map_err(|_| KERN_INVALID_ADDR);
+        }
+    }
+}
+
+fn mig_mach_vm_region(req: &MachHdr, m: &[u8], r: &mut [u8]) -> usize {
+    if m.len() < 48 {
+        return reply_begin(r, req, KERN_INVALID_ARG);
+    }
+    let addr = u64::from_le_bytes(m[32..40].try_into().unwrap());
+    let flavor = i32::from_le_bytes(m[40..44].try_into().unwrap());
+    let count = i32::from_le_bytes(m[44..48].try_into().unwrap());
+    let (flavor, _need) = match mach_mig::sabor_region(flavor, count) {
+        Ok(v) => v,
+        Err(kr) => return reply_begin(r, req, kr),
+    };
+    let pid = match pid_de_tarea(req.remote, true) {
+        Ok(p) => p,
+        Err(kr) => return reply_begin(r, req, kr),
+    };
+    let vm = match region_de_tarea(pid, addr) {
+        Ok(v) => v,
+        Err(kr) => return reply_begin(r, req, kr),
+    };
+    let mut info = [0u8; 36];
+    let Some(words) = mach_mig::codificar_info_region(flavor, vm.prot, vm.shared, vm.offset, &mut info) else {
+        return reply_begin(r, req, KERN_INVALID_ARG);
+    };
+    // Respuesta compleja: descriptor de puerto (nombre nulo) + address + size + info.
+    // El cliente de macOS 26 exige el bit complejo y lee el contador en +64.
+    r[..104].fill(0);
+    r[0..4].copy_from_slice(&0x8000_0000u32.to_le_bytes());
+    r[20..24].copy_from_slice(&(req.id.wrapping_add(100) as u32).to_le_bytes());
+    r[24..28].copy_from_slice(&1u32.to_le_bytes());
+    r[38] = 17;
+    r[40..48].copy_from_slice(&NDR_LE);
+    let mut n = 48usize;
+    r[n..n + 8].copy_from_slice(&vm.start.to_le_bytes());
+    n += 8;
+    let sz = vm.end.saturating_sub(vm.start);
+    r[n..n + 8].copy_from_slice(&sz.to_le_bytes());
+    n += 8;
+    r[n..n + 4].copy_from_slice(&(words as i32).to_le_bytes());
+    n += 4;
+    let nb = (words as usize) * 4;
+    r[n..n + nb].copy_from_slice(&info[..nb]);
+    n + nb
+}
+
+fn mig_mach_vm_region_recurse(req: &MachHdr, m: &[u8], r: &mut [u8]) -> usize {
+    if m.len() < 48 {
+        return reply_begin(r, req, KERN_INVALID_ARG);
+    }
+    let addr = u64::from_le_bytes(m[32..40].try_into().unwrap());
+    let _depth = i32::from_le_bytes(m[40..44].try_into().unwrap());
+    let count = i32::from_le_bytes(m[44..48].try_into().unwrap());
+    let need = match mach_mig::cuenta_region_recurse(count) {
+        Ok(n) => n,
+        Err(kr) => return reply_begin(r, req, kr),
+    };
+    let pid = match pid_de_tarea(req.remote, true) {
+        Ok(p) => p,
+        Err(kr) => return reply_begin(r, req, kr),
+    };
+    let vm = match region_de_tarea(pid, addr) {
+        Ok(v) => v,
+        Err(kr) => return reply_begin(r, req, kr),
+    };
+    let mut info = [0u8; 76];
+    let Some(words) = mach_mig::codificar_info_submapa(vm.prot, vm.shared, vm.offset, need, &mut info) else {
+        return reply_begin(r, req, KERN_INVALID_ARG);
+    };
+    // Respuesta simple: el cliente lee address en +36, size en +44, profundidad en +52 y count en +56.
+    let mut n = reply_begin(r, req, KERN_SUCCESS);
+    r[n..n + 8].copy_from_slice(&vm.start.to_le_bytes());
+    n += 8;
+    let sz = vm.end.saturating_sub(vm.start);
+    r[n..n + 8].copy_from_slice(&sz.to_le_bytes());
+    n += 8;
+    // Sin submapas la profundidad de salida es 0, aunque el cliente haya pedido otra.
+    r[n..n + 4].copy_from_slice(&0i32.to_le_bytes());
+    n += 4;
+    r[n..n + 4].copy_from_slice(&(words as i32).to_le_bytes());
+    n += 4;
+    let nb = (words as usize) * 4;
+    r[n..n + nb].copy_from_slice(&info[..nb]);
+    n + nb
 }
 
 // ------------------------------------------------------------------ host / processor / task / clock
@@ -1231,10 +1429,15 @@ fn mig_task_info(req: &MachHdr, m: &[u8], r: &mut [u8]) -> usize {
         }
     }
     if flavor == 17 {
-        let (addr, size) = if kpid == pid_actual() {
+        let local = if kpid == pid_actual() {
             crate::main_ffi::dyld_all_image_info_get()
         } else {
             (0, 0)
+        };
+        let (addr, size) = if local.0 != 0 {
+            local
+        } else {
+            crate::port_ffi::dyld_info_consultar(kpid)
         };
         let mut o = [0u8; 20];
         let Some(words) = mach_mig::codificar_task_dyld_info(addr, size, cap, &mut o) else {
@@ -2385,6 +2588,8 @@ unsafe extern "C" fn mach_msg2(c: *mut Ctx) -> c_long {
             }
         }
         4811 => mig_mach_vm_map(&h, req, rep),
+        4815 => mig_mach_vm_region_recurse(&h, req, rep),
+        4816 => mig_mach_vm_region(&h, req, rep),
         4817 => mig_make_memory_entry(&h, req, rep),
         4813 => mig_mach_vm_remap(&h, req, rep),
         4807 => {
@@ -2394,7 +2599,10 @@ unsafe extern "C" fn mach_msg2(c: *mut Ctx) -> c_long {
                 let src = u64::from_le_bytes(req[32..40].try_into().unwrap());
                 let size = u64::from_le_bytes(req[40..48].try_into().unwrap());
                 let dst = u64::from_le_bytes(req[48..56].try_into().unwrap());
-                reply_begin(rep, &h, vm_copy_guest(src, dst, size))
+                match pid_de_tarea(h.remote, false) {
+                    Ok(pid) => reply_begin(rep, &h, vm_copy_guest(pid, pid, src, dst, size)),
+                    Err(kr) => reply_begin(rep, &h, kr),
+                }
             }
         }
         4808 => {
@@ -2404,13 +2612,18 @@ unsafe extern "C" fn mach_msg2(c: *mut Ctx) -> c_long {
                 let src = u64::from_le_bytes(req[32..40].try_into().unwrap());
                 let size = u64::from_le_bytes(req[40..48].try_into().unwrap());
                 let dst = u64::from_le_bytes(req[48..56].try_into().unwrap());
-                let kr = vm_copy_guest(src, dst, size);
-                let mut n0 = reply_begin(rep, &h, kr);
-                if kr == KERN_SUCCESS {
-                    rep[n0..n0 + 8].copy_from_slice(&size.to_le_bytes());
-                    n0 += 8;
+                match pid_de_tarea(h.remote, false) {
+                    Err(kr) => reply_begin(rep, &h, kr),
+                    Ok(pid) => {
+                        let kr = vm_copy_guest(pid, pid_actual(), src, dst, size);
+                        let mut n0 = reply_begin(rep, &h, kr);
+                        if kr == KERN_SUCCESS {
+                            rep[n0..n0 + 8].copy_from_slice(&size.to_le_bytes());
+                            n0 += 8;
+                        }
+                        n0
+                    }
                 }
-                n0
             }
         }
         4804 => {
@@ -2419,6 +2632,9 @@ unsafe extern "C" fn mach_msg2(c: *mut Ctx) -> c_long {
             } else {
                 let src = u64::from_le_bytes(req[32..40].try_into().unwrap());
                 let size = u64::from_le_bytes(req[40..48].try_into().unwrap());
+                match pid_de_tarea(h.remote, false) {
+                    Err(kr) => reply_begin(rep, &h, kr),
+                    Ok(pid) => {
                 if size > (1u64 << 30) {
                     reply_begin(rep, &h, KERN_INVALID_ARG)
                 } else {
@@ -2433,15 +2649,26 @@ unsafe extern "C" fn mach_msg2(c: *mut Ctx) -> c_long {
                     };
                     if size > 0 && mm == MAP_FAILED {
                         reply_begin(rep, &h, KERN_RES_SHORTAGE)
-                    } else if size > 0 && unsafe { safe_read(src, mm.cast(), size as usize) } != size as isize {
-                        // SAFETY: libera `mm` en error de lectura.
-                        unsafe { munmap(mm.cast(), map_len) };
-                        reply_begin(rep, &h, KERN_INVALID_ADDR)
+                    } else if size > 0 {
+                        let trozo = unsafe { slice::from_raw_parts_mut(mm, size as usize) };
+                        let kr = vm_leer(pid, src, trozo);
+                        if kr != KERN_SUCCESS {
+                            // SAFETY: libera `mm` en error de lectura.
+                            unsafe { munmap(mm.cast(), map_len) };
+                            reply_begin(rep, &h, kr)
+                        } else {
+                            let ool_rep = mach_mig::ool(h.id, mm as usize as u64, size as u32, size as u32, 0, 0, 0);
+                            let len = ool_rep.len as usize;
+                            rep[..len].copy_from_slice(&ool_rep.bytes[..len]);
+                            len
+                        }
                     } else {
                         let ool_rep = mach_mig::ool(h.id, mm as usize as u64, size as u32, size as u32, 0, 0, 0);
                         let len = ool_rep.len as usize;
                         rep[..len].copy_from_slice(&ool_rep.bytes[..len]);
                         len
+                    }
+                }
                     }
                 }
             }

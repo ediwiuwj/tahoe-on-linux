@@ -21,11 +21,19 @@ logs son la salida literal de `colab exec`; no se reescribieron.
 
 - `colab` CLI configurada y una sesión con runtime CPU x86_64 y RAM ampliada
   (`colab new --high-mem`).
-- Recovery oficial extraída en la VM y cabeceras de XNU disponibles.
+- Recovery oficial y, cuando se pruebe el sistema completo, macOS 26 extraídos
+  en la VM, más las cabeceras de XNU.
 - Toolchain de Rust (`cargo`) en la VM.
 
 El arnés no descarga Recovery ni instala herramientas: reutiliza lo que ya esté
 en `/content`. Ajustá las rutas con las variables de entorno.
+
+**Extraé siempre macOS 26 (y Recovery) directo en el overlay nativo de `/content`.**
+No lo descomprimas dentro de una imagen ext4 montada con `fuse2fs`: ese montaje
+falsea tiempos, `st_dev` y el arranque en frío (`diskarbitrationd` / `diskutil`).
+Prepará el volumen Data con `tools/datos_macos.py` y `tools/volsize.sh` sobre ese
+árbol nativo. No corras dos compilaciones ni dos pruebas a la vez en el mismo
+kernel de Colab ni sobre el mismo `/content/work`.
 
 ## Uso
 

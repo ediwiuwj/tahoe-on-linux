@@ -214,6 +214,8 @@ pub struct MapRegion<'a> {
     pub start: u64,
     pub end: u64,
     pub prot: u32,
+    /// `true` si los permisos de `/proc/<pid>/maps` terminan en `s` (`MAP_SHARED`).
+    pub shared: bool,
     pub offset: u64,
     pub inode: u64,
     pub path: &'a [u8],
@@ -1013,12 +1015,14 @@ pub fn parsear_linea_maps(
     if perms.get(2) == Some(&b'x') {
         prot |= 4;
     }
+    let shared = perms.get(3) == Some(&b's');
     let offset = parse_u64_hex(offset_s).unwrap_or(0);
     let inode = parse_u64_dec(inode_s).unwrap_or(0);
     Some(MapRegion {
         start,
         end,
         prot,
+        shared,
         offset,
         inode,
         path,
@@ -1039,6 +1043,122 @@ pub fn buscar_region_maps(
         }
     }
     None
+}
+
+/// Mitad canónica alta de x86_64. `[vsyscall]` (`0xffffffffff600000`) empieza aquí
+/// o por encima; no es una región del invitado.
+pub const MACH_VM_MAX_ADDRESS: u64 = 0x0000_8000_0000_0000;
+
+/// Región de `/proc/<pid>/maps` ya recortada al mapa de usuario.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RegionAcotada {
+    pub start: u64,
+    pub end: u64,
+    pub prot: u32,
+    pub shared: bool,
+    pub offset: u64,
+}
+
+/// Recorta `end` a `MACH_VM_MAX_ADDRESS`. `Err(1)` es `KERN_INVALID_ADDRESS`
+/// (la dirección ya pasó el final del mapa, o la región empieza en el vsyscall).
+pub fn acotar_region_guest(start: u64, end: u64) -> Result<(u64, u64), i32> {
+    if start >= MACH_VM_MAX_ADDRESS || end <= start {
+        return Err(1);
+    }
+    let end = end.min(MACH_VM_MAX_ADDRESS);
+    if end <= start {
+        Err(1)
+    } else {
+        Ok((start, end))
+    }
+}
+
+fn region_acotada_de_linea(linea: &[u8], addr: u64) -> Option<Result<RegionAcotada, i32>> {
+    let reg = parsear_linea_maps(linea, addr, false)?;
+    Some(match acotar_region_guest(reg.start, reg.end) {
+        Ok((start, end)) => Ok(RegionAcotada {
+            start,
+            end,
+            prot: reg.prot,
+            shared: reg.shared,
+            offset: reg.offset,
+        }),
+        Err(kr) => Err(kr),
+    })
+}
+
+/// Lee `/proc/pid/maps` por trozos de como máximo 4 KiB. Una línea más larga se descarta
+/// hasta el siguiente `'\n'`. `cerrar` interpreta el resto si no termina en salto de línea.
+pub struct EscannerMapas {
+    buf: [u8; 4096],
+    used: usize,
+    skip: bool,
+}
+
+impl EscannerMapas {
+    pub const fn nuevo() -> Self {
+        Self {
+            buf: [0; 4096],
+            used: 0,
+            skip: false,
+        }
+    }
+
+    pub fn empujar(&mut self, chunk: &[u8], addr: u64) -> Option<Result<RegionAcotada, i32>> {
+        if addr >= MACH_VM_MAX_ADDRESS {
+            return Some(Err(1));
+        }
+        let mut off = 0usize;
+        while off < chunk.len() {
+            if self.used == self.buf.len() {
+                self.used = 0;
+                self.skip = true;
+            }
+            let n = (chunk.len() - off).min(self.buf.len() - self.used);
+            self.buf[self.used..self.used + n].copy_from_slice(&chunk[off..off + n]);
+            self.used += n;
+            off += n;
+            if let Some(r) = self.drenar(addr) {
+                return Some(r);
+            }
+        }
+        None
+    }
+
+    pub fn cerrar(&mut self, addr: u64) -> Result<RegionAcotada, i32> {
+        if addr >= MACH_VM_MAX_ADDRESS {
+            return Err(1);
+        }
+        if !self.skip && self.used > 0 {
+            let linea = &self.buf[..self.used];
+            if let Some(r) = region_acotada_de_linea(linea, addr) {
+                return r;
+            }
+        }
+        Err(1)
+    }
+
+    fn drenar(&mut self, addr: u64) -> Option<Result<RegionAcotada, i32>> {
+        let mut start = 0usize;
+        while let Some(rel) = self.buf[start..self.used].iter().position(|&b| b == b'\n') {
+            let end = start + rel;
+            let skip = self.skip;
+            self.skip = false;
+            if !skip {
+                if let Some(r) = region_acotada_de_linea(&self.buf[start..end], addr) {
+                    return Some(r);
+                }
+            }
+            start = end + 1;
+        }
+        if start < self.used {
+            self.buf.copy_within(start..self.used, 0);
+            self.used -= start;
+        } else {
+            self.used = 0;
+        }
+        None
+    }
 }
 
 fn parse_proc_net_addr_port(tok: &[u8], ipv6: bool) -> Option<([u8; 16], u16)> {
@@ -1378,14 +1498,21 @@ mod tests {
     #[test]
     fn buscar_region_maps_itera_y_filtra_rutas() {
         let maps = b"00400000-00405000 r-xp 00000000 08:01 12345 /bin/bash\n\
-00600000-00610000 rw-p 00000000 00:00 0 [heap]\n\
+00600000-00610000 rw-s 00000000 00:00 0 [heap]\n\
 7f000000-7f010000 r--p 00001000 08:01 67890 /usr/lib/dyld (deleted)\n";
         let r1 = buscar_region_maps(maps, 0, true).expect("r1");
         assert_eq!(r1.start, 0x0040_0000);
         assert_eq!(r1.end, 0x0040_5000);
         assert_eq!(r1.prot, 5);
+        assert!(!r1.shared);
         assert_eq!(r1.path, b"/bin/bash");
         assert!(!r1.deleted);
+
+        // Hueco: la siguiente región por encima, como `mach_vm_region` cuando la
+        // dirección no está asignada. `rw-s` es un mapa compartido.
+        let hueco = buscar_region_maps(maps, 0x0050_0000, false).expect("hueco");
+        assert_eq!(hueco.start, 0x0060_0000);
+        assert!(hueco.shared);
 
         let r2 = buscar_region_maps(maps, r1.end, true).expect("r2");
         assert_eq!(r2.start, 0x7f00_0000);
@@ -1394,5 +1521,37 @@ mod tests {
         assert!(r2.deleted);
 
         assert!(buscar_region_maps(maps, r2.end, true).is_none());
+    }
+
+    #[test]
+    fn escaner_descarta_vsyscall_linea_larga_y_fin_sin_salto() {
+        let mut esc = EscannerMapas::nuevo();
+        let mut basura = [b'x'; 5001];
+        basura[5000] = b'\n';
+        assert!(esc.empujar(&basura, 0).is_none());
+        let mapa = b"00400000-00405000 r-xp 00000000 08:01 1 /bin/bash\nffffffffff600000-ffffffffff601000 --xp 00000000 00:00 0 [vsyscall]\n";
+        let dentro = esc.empujar(mapa, 0x0040_1000).expect("region").expect("ok");
+        assert_eq!(dentro.start, 0x0040_0000);
+        assert!(dentro.end <= MACH_VM_MAX_ADDRESS);
+
+        let mut esc = EscannerMapas::nuevo();
+        let solo = b"00400000-00405000 r-xp 00000000 08:01 1 /bin/bash";
+        assert!(esc.empujar(solo, 0x0040_1000).is_none());
+        let sin_salto = esc.cerrar(0x0040_1000).expect("sin salto");
+        assert_eq!(sin_salto.end, 0x0040_5000);
+
+        let mut esc = EscannerMapas::nuevo();
+        let vs = b"ffffffffff600000-ffffffffff601000 --xp 00000000 00:00 0 [vsyscall]\n";
+        assert_eq!(esc.empujar(vs, 0xffff_ffff_ff60_0000).expect("vsyscall").unwrap_err(), 1);
+        let mut esc = EscannerMapas::nuevo();
+        let _ = esc.empujar(b"00400000-00405000 r-xp 00000000 08:01 1 /bin/bash\n", 0);
+        assert_eq!(esc.cerrar(0x0050_0000).unwrap_err(), 1);
+        assert_eq!(esc.cerrar(MACH_VM_MAX_ADDRESS).unwrap_err(), 1);
+
+        let mut esc = EscannerMapas::nuevo();
+        let alta = b"7ffffffff000-800000001000 rw-p 00000000 00:00 0\n";
+        let cerca = esc.empujar(alta, 0x7fff_ffff_f000).expect("alta").expect("aceptada");
+        assert_eq!(cerca.start, 0x7fff_ffff_f000);
+        assert_eq!(cerca.end, MACH_VM_MAX_ADDRESS);
     }
 }
