@@ -2599,11 +2599,10 @@ unsafe extern "C" fn mach_msg2(c: *mut Ctx) -> c_long {
                 let src = u64::from_le_bytes(req[32..40].try_into().unwrap());
                 let size = u64::from_le_bytes(req[40..48].try_into().unwrap());
                 let dst = u64::from_le_bytes(req[48..56].try_into().unwrap());
-                let pid = match pid_de_tarea(h.remote, false) {
-                    Ok(p) => p,
-                    Err(kr) => return reply_begin(rep, &h, kr),
-                };
-                reply_begin(rep, &h, vm_copy_guest(pid, pid, src, dst, size))
+                match pid_de_tarea(h.remote, false) {
+                    Ok(pid) => reply_begin(rep, &h, vm_copy_guest(pid, pid, src, dst, size)),
+                    Err(kr) => reply_begin(rep, &h, kr),
+                }
             }
         }
         4808 => {
@@ -2613,17 +2612,18 @@ unsafe extern "C" fn mach_msg2(c: *mut Ctx) -> c_long {
                 let src = u64::from_le_bytes(req[32..40].try_into().unwrap());
                 let size = u64::from_le_bytes(req[40..48].try_into().unwrap());
                 let dst = u64::from_le_bytes(req[48..56].try_into().unwrap());
-                let pid = match pid_de_tarea(h.remote, false) {
-                    Ok(p) => p,
-                    Err(kr) => return reply_begin(rep, &h, kr),
-                };
-                let kr = vm_copy_guest(pid, pid_actual(), src, dst, size);
-                let mut n0 = reply_begin(rep, &h, kr);
-                if kr == KERN_SUCCESS {
-                    rep[n0..n0 + 8].copy_from_slice(&size.to_le_bytes());
-                    n0 += 8;
+                match pid_de_tarea(h.remote, false) {
+                    Err(kr) => reply_begin(rep, &h, kr),
+                    Ok(pid) => {
+                        let kr = vm_copy_guest(pid, pid_actual(), src, dst, size);
+                        let mut n0 = reply_begin(rep, &h, kr);
+                        if kr == KERN_SUCCESS {
+                            rep[n0..n0 + 8].copy_from_slice(&size.to_le_bytes());
+                            n0 += 8;
+                        }
+                        n0
+                    }
                 }
-                n0
             }
         }
         4804 => {
@@ -2632,10 +2632,9 @@ unsafe extern "C" fn mach_msg2(c: *mut Ctx) -> c_long {
             } else {
                 let src = u64::from_le_bytes(req[32..40].try_into().unwrap());
                 let size = u64::from_le_bytes(req[40..48].try_into().unwrap());
-                let pid = match pid_de_tarea(h.remote, false) {
-                    Ok(p) => p,
-                    Err(kr) => return reply_begin(rep, &h, kr),
-                };
+                match pid_de_tarea(h.remote, false) {
+                    Err(kr) => reply_begin(rep, &h, kr),
+                    Ok(pid) => {
                 if size > (1u64 << 30) {
                     reply_begin(rep, &h, KERN_INVALID_ARG)
                 } else {
@@ -2668,6 +2667,8 @@ unsafe extern "C" fn mach_msg2(c: *mut Ctx) -> c_long {
                         let len = ool_rep.len as usize;
                         rep[..len].copy_from_slice(&ool_rep.bytes[..len]);
                         len
+                    }
+                }
                     }
                 }
             }
