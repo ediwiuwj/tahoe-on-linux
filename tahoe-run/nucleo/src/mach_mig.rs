@@ -283,18 +283,22 @@ pub const KERN_FAILURE: i32 = 5;
 
 const EPERM: i32 = 1;
 const ENOENT: i32 = 2;
+const ESRCH: i32 = 3;
 const EIO: i32 = 5;
 const EACCES: i32 = 13;
 const EFAULT: i32 = 14;
+const EINVAL: i32 = 22;
 
 /// `open("/proc/<pid>/mem")` frente a `pread` de una página no mapeada.
-/// `EPERM`/`EACCES` es `KERN_PROTECTION_FAILURE`; `ENOENT` es `KERN_FAILURE`;
-/// `EFAULT`/`EIO` (página ausente) es `KERN_INVALID_ADDRESS`.
+/// `EPERM`/`EACCES` es `KERN_PROTECTION_FAILURE`. `ESRCH` (no hay pid anfitrión)
+/// es `KERN_INVALID_ARGUMENT`. `ENOENT` es `KERN_FAILURE`. `EFAULT`/`EIO`/
+/// `EINVAL` (desplazamiento negativo si `addr >= 2^63`) es `KERN_INVALID_ADDRESS`.
 pub fn kern_de_errno_memoria(errno: i32) -> i32 {
     match errno {
         EPERM | EACCES => KERN_PROTECTION_FAILURE,
+        ESRCH => KERN_INVALID_ARGUMENT,
+        EFAULT | EIO | EINVAL => KERN_INVALID_ADDRESS,
         ENOENT => KERN_FAILURE,
-        EFAULT | EIO => KERN_INVALID_ADDRESS,
         _ => KERN_FAILURE,
     }
 }
@@ -457,8 +461,10 @@ mod tests {
         assert_eq!(kern_de_errno_memoria(1), KERN_PROTECTION_FAILURE);
         assert_eq!(kern_de_errno_memoria(13), KERN_PROTECTION_FAILURE);
         assert_eq!(kern_de_errno_memoria(2), KERN_FAILURE);
+        assert_eq!(kern_de_errno_memoria(3), KERN_INVALID_ARGUMENT);
         assert_eq!(kern_de_errno_memoria(14), KERN_INVALID_ADDRESS);
         assert_eq!(kern_de_errno_memoria(5), KERN_INVALID_ADDRESS);
+        assert_eq!(kern_de_errno_memoria(22), KERN_INVALID_ADDRESS);
     }
     #[test]
     fn centinela_no_entrega_la_direccion_del_proceso_anterior() {

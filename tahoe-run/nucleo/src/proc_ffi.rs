@@ -3805,11 +3805,18 @@ fn exec_common(
             }
             // El PID no cambia en `exec`. Sin esto, `task_info` seguiría
             // devolviendo la dirección de dyld de la imagen anterior.
-            crate::port_ffi::dyld_info_olvidar(pid_actual());
+            let yo = pid_actual();
+            crate::port_ffi::dyld_info_olvidar(yo);
             // SAFETY: avisa a vigilantes `NOTE_EXEC` y ejecuta `execve`.
             unsafe {
                 execwatch_notify();
                 execve(g_self_exe, nargv, nenv);
+            }
+            // `execve` falló y volvió. La entrada ya estaba borrada: hay que
+            // volver a publicarla, la imagen sigue siendo la de este proceso.
+            let (addr, size) = crate::main_ffi::dyld_all_image_info_get();
+            if addr != 0 {
+                crate::port_ffi::dyld_info_publicar(yo, addr, size);
             }
             err_darwin()
         }
