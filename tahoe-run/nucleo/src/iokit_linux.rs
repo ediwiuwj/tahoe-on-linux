@@ -125,11 +125,18 @@ pub fn es_bloque_linux_visible(nombre: &[u8]) -> bool {
     !(nombre.starts_with(b"loop") || nombre.starts_with(b"ram") || nombre.starts_with(b"zram"))
 }
 
-/// Extrae `<key>ProductBuildVersion</key>` -> `<string>...</string>` de `SystemVersion.plist`.
-pub fn extraer_build_version_plist(xml: &[u8]) -> Option<&[u8]> {
-    let aguja = b"<key>ProductBuildVersion</key>";
-    let pos = buscar_subslice(xml, aguja)?;
-    let tras = &xml[pos + aguja.len()..];
+/// Extrae `<key>clave</key>` -> `<string>...</string>` de un plist XML simple.
+pub fn extraer_clave_plist<'a>(xml: &'a [u8], clave: &[u8]) -> Option<&'a [u8]> {
+    let mut aguja = [0u8; 96];
+    let n = 5 + clave.len() + 6;
+    if clave.is_empty() || n > aguja.len() {
+        return None;
+    }
+    aguja[..5].copy_from_slice(b"<key>");
+    aguja[5..5 + clave.len()].copy_from_slice(clave);
+    aguja[5 + clave.len()..n].copy_from_slice(b"</key>");
+    let pos = buscar_subslice(xml, &aguja[..n])?;
+    let tras = &xml[pos + n..];
     let ini = buscar_subslice(tras, b"<string>")? + b"<string>".len();
     let cuerpo = &tras[ini..];
     let fin = buscar_subslice(cuerpo, b"</string>")?;
@@ -139,6 +146,55 @@ pub fn extraer_build_version_plist(xml: &[u8]) -> Option<&[u8]> {
     } else {
         Some(val)
     }
+}
+
+/// Extrae `<key>ProductBuildVersion</key>` -> `<string>...</string>` de `SystemVersion.plist`.
+pub fn extraer_build_version_plist(xml: &[u8]) -> Option<&[u8]> {
+    extraer_clave_plist(xml, b"ProductBuildVersion")
+}
+
+/// Extrae `<key>ProductVersion</key>` -> `<string>...</string>` de `SystemVersion.plist`.
+pub fn extraer_product_version_plist(xml: &[u8]) -> Option<&[u8]> {
+    extraer_clave_plist(xml, b"ProductVersion")
+}
+
+/// Recorta una versión `A.B.C` a `A.B` (p. ej. `26.7.3` -> `26.7`); si tiene menos puntos la deja igual.
+pub fn version_mayor_menor(ver: &[u8]) -> &[u8] {
+    let mut puntos = 0usize;
+    for (i, &b) in ver.iter().enumerate() {
+        if b == b'.' {
+            puntos += 1;
+            if puntos == 2 {
+                return &ver[..i];
+            }
+        }
+    }
+    ver
+}
+
+/// Analiza una dirección MAC en formato `aa:bb:cc:dd:ee:ff` desde `/sys/class/net/<if>/address`.
+pub fn parsear_mac_linux(txt: &[u8]) -> Option<[u8; 6]> {
+    let s = recortar_espacios(txt);
+    let mut out = [0u8; 6];
+    let mut i = 0usize;
+    for parte in s.split(|&b| b == b':') {
+        if i >= 6 || parte.is_empty() || parte.len() > 2 {
+            return None;
+        }
+        let mut v = 0u8;
+        for &b in parte {
+            let d = match b {
+                b'0'..=b'9' => b - b'0',
+                b'a'..=b'f' => b - b'a' + 10,
+                b'A'..=b'F' => b - b'A' + 10,
+                _ => return None,
+            };
+            v = (v << 4) | d;
+        }
+        out[i] = v;
+        i += 1;
+    }
+    if i == 6 && out != [0; 6] { Some(out) } else { None }
 }
 
 /// Analiza un archivo `volsize` (`data <bytes>\npreboot <bytes>\n`).
@@ -273,6 +329,11 @@ mod tests {
             <string>26.7.3</string>
         </dict>"#;
         assert_eq!(extraer_build_version_plist(plist), Some(&b"25G342"[..]));
+        assert_eq!(extraer_product_version_plist(plist), Some(&b"26.7.3"[..]));
+        assert_eq!(version_mayor_menor(b"26.7.3"), b"26.7");
+        assert_eq!(version_mayor_menor(b"26.6"), b"26.6");
+        assert_eq!(parsear_mac_linux(b"02:42:ac:1c:00:0c\n"), Some([0x02, 0x42, 0xac, 0x1c, 0x00, 0x0c]));
+        assert_eq!(parsear_mac_linux(b"00:00:00:00:00:00\n"), None);
 
         let vs = b"# medido\ndata 4294967296\npreboot 5905580032\n";
         assert_eq!(parsear_volsize_texto(vs), Some((4_294_967_296, 5_905_580_032)));

@@ -102,6 +102,7 @@ const SYS_SETPGID: c_long = 109;
 const SYS_SETSID: c_long = 112;
 const SYS_GETPGID: c_long = 121;
 const SYS_GETSID: c_long = 124;
+const SYS_RT_SIGTIMEDWAIT: c_long = 128;
 const SYS_RT_SIGSUSPEND: c_long = 130;
 const SYS_PRCTL: c_long = 157;
 const SYS_ARCH_PRCTL: c_long = 158;
@@ -595,6 +596,8 @@ struct ThreadState {
     wq_data: *mut u8,
     kp_cache: u32,
     brk_step: i32,
+    cancel_disabled: bool,
+    cancel_pending: bool,
 }
 
 static THREAD_KEY_READY: AtomicBool = AtomicBool::new(false);
@@ -678,6 +681,8 @@ static SIGNAL_THREADS: AtomicU32 = AtomicU32::new(0);
 // Cola atómica por señal Darwin (1..=31) para señales externas que llegan mientras el hilo
 // estaba dentro de una syscall del anfitrión o con la señal enmascarada.
 static SIGNAL_EXTERNAL: [AtomicU64; 32] = [const { AtomicU64::new(0) }; 32];
+static SIGWAIT_MASK: AtomicU32 = AtomicU32::new(0);
+static SIGWAIT_TID: AtomicU32 = AtomicU32::new(0);
 
 fn sigtab_publish(s: usize, act: SignalAction) {
     if s < 32 {
@@ -1577,6 +1582,14 @@ unsafe extern "C" fn bsd_kill(c: *mut Ctx) -> c_long {
     let action = signal_action_atomic(s as usize);
     let me = pid_actual();
     if target == me {
+        // Si otro hilo (p. ej. hilo principal de BIND `dig`/`nslookup`) espera esta señal en
+        // `sigwait`, dirigirla por `tgkill` a ese hilo donde está bloqueada en Linux.
+        let sw_tid = SIGWAIT_TID.load(Ordering::Acquire);
+        if sw_tid != 0 && (SIGWAIT_MASK.load(Ordering::Acquire) & (1u32 << (s - 1))) != 0 && ls > 0 {
+            // SAFETY: `tgkill` despierta directamente al hilo en `rt_sigtimedwait` sin matar el proceso.
+            let r = unsafe { syscall(SYS_TGKILL, me as c_long, sw_tid as c_long, ls as c_long) };
+            return if r < 0 { err_darwin() } else { 0 };
+        }
         if action.handler == 1 {
             return 0;
         }
@@ -5395,6 +5408,151 @@ unsafe extern "C" fn bsd_sigsuspend(c: *mut Ctx) -> c_long {
     -D_EINTR
 }
 
+fn tomar_senal_pendiente(ts: &mut ThreadState, want: u32) -> Option<i32> {
+    let local = ts.signal_pending & want;
+    if local != 0 {
+        let bit = local.trailing_zeros();
+        ts.signal_pending &= !(1u32 << bit);
+        return Some((bit + 1) as i32);
+    }
+    let ext = signal_external_bits() & want;
+    if ext != 0 {
+        let bit = ext.trailing_zeros();
+        let s = (bit + 1) as usize;
+        if s < SIGNAL_EXTERNAL.len() && SIGNAL_EXTERNAL[s].swap(0, Ordering::AcqRel) != 0 {
+            return Some(s as i32);
+        }
+    }
+    None
+}
+
+/// BSD 330 (`__sigwait`) y 422 (`__sigwait_nocancel`): espera síncronamente una señal en `*set`
+/// y devuelve el número de señal Darwin en `*sig`.
+///
+/// # Safety
+/// `c` es un puntero válido a `struct ctx`.
+unsafe extern "C" fn bsd_sigwait(c: *mut Ctx) -> c_long {
+    // SAFETY: `c` es válido.
+    let (set_ptr, sig_ptr) = unsafe { ((*c).a[0], (*c).a[1]) };
+    if set_ptr == 0 {
+        return -D_EINVAL;
+    }
+    let mut set_bytes = [0u8; 4];
+    if leer_invitado(set_ptr, &mut set_bytes).is_err() {
+        return -D_EFAULT;
+    }
+    let want = u32::from_le_bytes(set_bytes) & !((1u32 << 8) | (1u32 << 16));
+    let ts = thread_state();
+    if let Some(dsig) = tomar_senal_pendiente(ts, want) {
+        if sig_ptr != 0 && escribir_invitado(sig_ptr, &dsig.to_le_bytes()).is_err() {
+            return -D_EFAULT;
+        }
+        return 0;
+    }
+    let lwant = senales::darwin_mask_a_linux(want);
+    let mut old_lmask: u64 = 0;
+    // SAFETY: bloquea `lwant` en Linux antes de `rt_sigtimedwait` para recibir tanto `SIG_DFL`
+    // como señales atrapadas sin carrera con el manejador.
+    unsafe {
+        syscall(
+            SYS_RT_SIGPROCMASK,
+            0 as c_long,
+            &lwant as *const u64,
+            &mut old_lmask as *mut u64,
+            8usize,
+        );
+    }
+    if let Some(dsig) = tomar_senal_pendiente(ts, want) {
+        unsafe {
+            syscall(
+                SYS_RT_SIGPROCMASK,
+                2 as c_long,
+                &old_lmask as *const u64,
+                ptr::null_mut::<c_void>(),
+                8usize,
+            );
+        }
+        if sig_ptr != 0 && escribir_invitado(sig_ptr, &dsig.to_le_bytes()).is_err() {
+            return -D_EFAULT;
+        }
+        return 0;
+    }
+    // SAFETY: `rt_sigtimedwait` espera hasta recibir una señal en `lwant` o ser interrumpido.
+    let my_tid = tid_actual().max(0) as u32;
+    SIGWAIT_MASK.store(want, Ordering::Release);
+    SIGWAIT_TID.store(my_tid, Ordering::Release);
+    let r = unsafe {
+        syscall(
+            SYS_RT_SIGTIMEDWAIT,
+            &lwant as *const u64,
+            ptr::null_mut::<c_void>(),
+            ptr::null::<c_void>(),
+            8usize,
+        )
+    };
+    SIGWAIT_TID.store(0, Ordering::Release);
+    SIGWAIT_MASK.store(0, Ordering::Release);
+    let saved_errno = if r < 0 { errno_linux() } else { 0 };
+    // SAFETY: restaura la máscara Linux previa.
+    unsafe {
+        syscall(
+            SYS_RT_SIGPROCMASK,
+            2 as c_long,
+            &old_lmask as *const u64,
+            ptr::null_mut::<c_void>(),
+            8usize,
+        );
+    }
+    if r > 0 {
+        let dsig = senales::senal_a_darwin(r as i32);
+        let dsig = if dsig > 0 { dsig } else { r as i32 };
+        if sig_ptr != 0 && escribir_invitado(sig_ptr, &dsig.to_le_bytes()).is_err() {
+            return -D_EFAULT;
+        }
+        return 0;
+    }
+    if let Some(dsig) = tomar_senal_pendiente(ts, want) {
+        if sig_ptr != 0 && escribir_invitado(sig_ptr, &dsig.to_le_bytes()).is_err() {
+            return -D_EFAULT;
+        }
+        return 0;
+    }
+    if saved_errno != 0 {
+        // SAFETY: `darwin_errno` es una conversión pura FFI.
+        -c_long::from(unsafe { darwin_errno(saved_errno) })
+    } else {
+        -D_EINTR
+    }
+}
+
+/// BSD 333 (`__pthread_canceled`): consulta o modifica el estado de cancelación del hilo actual.
+///
+/// # Safety
+/// `c` es un puntero válido a `struct ctx`.
+unsafe extern "C" fn bsd_pthread_canceled(c: *mut Ctx) -> c_long {
+    // SAFETY: `c` es válido.
+    let action = unsafe { (*c).a[0] as i32 };
+    let ts = thread_state();
+    match action {
+        0 => {
+            if ts.cancel_pending && !ts.cancel_disabled {
+                -D_EINTR
+            } else {
+                0
+            }
+        }
+        1 => {
+            ts.cancel_disabled = false;
+            0
+        }
+        2 => {
+            ts.cancel_disabled = true;
+            0
+        }
+        _ => -D_EINVAL,
+    }
+}
+
 /// # Safety
 /// `c` es un puntero válido a `struct ctx`.
 unsafe extern "C" fn bsd_map_with_linking_stub(_c: *mut Ctx) -> c_long {
@@ -5720,6 +5878,9 @@ pub extern "C" fn emu_proc_init() {
         reg_bsd(46, bsd_sigaction);
         reg_bsd(53, bsd_sigaltstack);
         reg_bsd(329, bsd_pthread_sigmask);
+        reg_bsd(330, bsd_sigwait);
+        reg_bsd(333, bsd_pthread_canceled);
+        reg_bsd(422, bsd_sigwait);
         reg_bsd(52, bsd_sigpending);
         reg_bsd(37, bsd_kill);
         reg_bsd(328, bsd_pthread_kill);

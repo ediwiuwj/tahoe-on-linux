@@ -39,8 +39,16 @@ const F_SETFD: c_int = 2;
 const FD_CLOEXEC: c_int = 1;
 const EPERM_LINUX: c_int = 1;
 const EINPROGRESS_LINUX: c_int = 115;
-const SYS_SOCKET: c_long = 41;
+const SYS_READ: c_long = 0;
+const SYS_OPEN: c_long = 2;
 const SYS_FSTAT: c_long = 5;
+const SYS_MMAP: c_long = 9;
+const SYS_SOCKET: c_long = 41;
+const SYS_EVENTFD2: c_long = 290;
+const EFD_NONBLOCK: c_int = 0o4000;
+const EFD_CLOEXEC: c_int = 0o2000000;
+const PROT_READ_LINUX: c_int = 1;
+const MAP_PRIVATE_ANON_LINUX: c_int = 0x22;
 const S_IFMT: u32 = 0o170000;
 const S_IFSOCK: u32 = 0o140000;
 const TCSANOW: c_int = 0;
@@ -1142,6 +1150,221 @@ unsafe extern "C" fn net_coalition_policy_set(_c: *mut Ctx) -> c_long {
     0
 }
 
+static NECP_NEXT_ID: AtomicU64 = AtomicU64::new(1);
+static NECP_SYSCTLS_PAGE: AtomicU64 = AtomicU64::new(0);
+
+#[repr(C)]
+struct NecpInterfaceSignature {
+    signature: [u8; 20],
+    signature_len: u8,
+}
+
+#[repr(C)]
+struct NecpInterfaceDetails {
+    name: [u8; 16],
+    index: u32,
+    generation: u32,
+    functional_type: u32,
+    delegate_index: u32,
+    flags: u32,
+    mtu: u32,
+    ipv4_signature: NecpInterfaceSignature,
+    ipv6_signature: NecpInterfaceSignature,
+    ipv4_netmask: u32,
+    ipv4_broadcast: u32,
+    tso_max_segment_size_v4: u32,
+    tso_max_segment_size_v6: u32,
+    hwcsum_flags: u32,
+    radio_type: u8,
+    radio_channel: u8,
+    l4s_mode: u8,
+}
+
+fn linux_tiene_ruta_default() -> bool {
+    // SAFETY: literal C estático NUL-terminado; consulta `/proc/net/route` real del anfitrión.
+    let fd = unsafe { syscall(SYS_OPEN, c"/proc/net/route".as_ptr(), O_RDONLY_CLOEXEC, 0) } as c_int;
+    if fd < 0 {
+        return false;
+    }
+    let mut buf = [0u8; 4096];
+    let mut tot = 0usize;
+    while tot < buf.len() {
+        // SAFETY: `fd` abierto y `buf[tot..]` escribible.
+        let n = unsafe { syscall(SYS_READ, fd as c_long, buf.as_mut_ptr().add(tot), buf.len() - tot) };
+        if n <= 0 {
+            break;
+        }
+        tot += n as usize;
+    }
+    // SAFETY: cierra `fd`.
+    unsafe { close(fd) };
+    for line in buf[..tot].split(|&b| b == b'\n').skip(1) {
+        if let Some(rt) = super::sysctl::parsear_ruta_proc(line) {
+            if rt.dst == 0 && (rt.flags & 1) != 0 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn necp_push_tlv(dst: &mut [u8], pos: &mut usize, ty: u8, val: &[u8]) {
+    let need = 5 + val.len();
+    if *pos + need > dst.len() {
+        return;
+    }
+    dst[*pos] = ty;
+    dst[*pos + 1..*pos + 5].copy_from_slice(&(val.len() as u32).to_le_bytes());
+    dst[*pos + 5..*pos + need].copy_from_slice(val);
+    *pos += need;
+}
+
+unsafe extern "C" fn net_necp_open(_c: *mut Ctx) -> c_long {
+    // SAFETY: `eventfd2` devuelve un fd cerrable y compatible con `kqueue`/`poll`.
+    let r = unsafe { syscall(SYS_EVENTFD2, 0 as c_long, (EFD_CLOEXEC | EFD_NONBLOCK) as c_long) };
+    if r < 0 { err_darwin() } else { r }
+}
+
+unsafe extern "C" fn net_necp_client_action(c: *mut Ctx) -> c_long {
+    let (_fd, action, cid_ptr, cid_len, buf_ptr, buf_sz) = unsafe {
+        (
+            (*c).a[0] as c_int,
+            (*c).a[1] as u32,
+            (*c).a[2],
+            (*c).a[3] as usize,
+            (*c).a[4],
+            (*c).a[5] as usize,
+        )
+    };
+    match action {
+        // 1 = NECP_CLIENT_ACTION_ADD
+        1 => {
+            if cid_ptr != 0 && cid_len >= 16 {
+                let seq = NECP_NEXT_ID.fetch_add(1, Ordering::Relaxed);
+                let mut uuid = [0u8; 16];
+                uuid[0..8].copy_from_slice(&0x5441_484f_454e_4543u64.to_le_bytes());
+                uuid[8..16].copy_from_slice(&seq.to_le_bytes());
+                if escribir_invitado(cid_ptr, &uuid).is_err() {
+                    return -D_EFAULT;
+                }
+            }
+            0
+        }
+        // 2 = REMOVE, 14 = UPDATE_CACHE, 17 = ADD_FLOW, 18 = REMOVE_FLOW, 19 = CLAIM
+        2 | 14 | 17 | 18 | 19 => 0,
+        // 4 = COPY_RESULT, 16 = COPY_UPDATED_RESULT, 26 = COPY_UPDATED_RESULT_FINAL
+        4 | 16 | 26 => {
+            let mut cid = [0u8; 16];
+            if cid_ptr != 0 && cid_len >= 16 {
+                let _ = leer_invitado(cid_ptr, &mut cid);
+            }
+            let online = linux_tiene_ruta_default();
+            let mut out = [0u8; 256];
+            let mut pos = 0usize;
+            necp_push_tlv(&mut out, &mut pos, 1, &cid);
+            // 2 = POLICY_RESULT (1 = PASS, 2 = DROP)
+            necp_push_tlv(&mut out, &mut pos, 2, &(if online { 1u32 } else { 2u32 }).to_le_bytes());
+            // 5 = INTERFACE_INDEX (2 = en0)
+            necp_push_tlv(&mut out, &mut pos, 5, &(if online { 2u32 } else { 0u32 }).to_le_bytes());
+            // 7 = FLAGS: HAS_IPV4(0x4) | SATISFIED(0x20) | FLOW_VIABLE(0x80) | IS_GLOBAL_INTERNET(0x100000)
+            let flags: u32 = if online { 0x0010_00a4 } else { 0 };
+            necp_push_tlv(&mut out, &mut pos, 7, &flags.to_le_bytes());
+            if online {
+                // 8 = INTERFACE (`generation=1, index=2`)
+                let mut ifc = [0u8; 8];
+                ifc[0..4].copy_from_slice(&1u32.to_le_bytes());
+                ifc[4..8].copy_from_slice(&2u32.to_le_bytes());
+                necp_push_tlv(&mut out, &mut pos, 8, &ifc);
+                // 10 = EFFECTIVE_MTU
+                necp_push_tlv(&mut out, &mut pos, 10, &1500u32.to_le_bytes());
+            }
+            if buf_ptr == 0 || buf_sz < pos {
+                return -D_ENOBUFS;
+            }
+            if escribir_invitado(buf_ptr, &out[..pos]).is_err() {
+                return -D_EFAULT;
+            }
+            pos as c_long
+        }
+        // 9 = COPY_INTERFACE
+        9 => {
+            let mut cid = [0u8; 4];
+            if cid_ptr != 0 && cid_len >= 4 {
+                let _ = leer_invitado(cid_ptr, &mut cid);
+            }
+            let ifidx = u32::from_le_bytes(cid);
+            let mut det: NecpInterfaceDetails = unsafe { mem::zeroed() };
+            if ifidx == 1 {
+                det.name[..3].copy_from_slice(b"lo0");
+                det.index = 1;
+                det.functional_type = 1;
+                det.mtu = 16384;
+                det.flags = 0x1080; // HAS_NETMASK | IPV4_ROUTABLE
+            } else {
+                det.name[..3].copy_from_slice(b"en0");
+                det.index = if ifidx == 0 { 2 } else { ifidx };
+                det.functional_type = 1; // IFRTYPE_FUNCTIONAL_WIRED
+                det.mtu = 1500;
+                det.flags = 0x1780; // HAS_NETMASK | HAS_BROADCAST | SUPPORTS_MULTICAST | HAS_DNS | IPV4_ROUTABLE
+            }
+            det.generation = 1;
+            let sz = mem::size_of::<NecpInterfaceDetails>();
+            if buf_ptr == 0 || buf_sz < sz {
+                return -D_ENOBUFS;
+            }
+            // SAFETY: `NecpInterfaceDetails` es `#[repr(C)]` POD inicializado con ceros.
+            let raw = unsafe { slice::from_raw_parts((&det as *const NecpInterfaceDetails).cast::<u8>(), sz) };
+            if escribir_invitado(buf_ptr, raw).is_err() {
+                return -D_EFAULT;
+            }
+            sz as c_long
+        }
+        // 13 = MAP_SYSCTLS
+        13 => {
+            let mut page = NECP_SYSCTLS_PAGE.load(Ordering::Acquire);
+            if page == 0 {
+                // SAFETY: reserva una página anónima de solo lectura para la tabla de sysctls NECP.
+                let m = unsafe {
+                    syscall(
+                        SYS_MMAP,
+                        0 as c_long,
+                        4096 as c_long,
+                        PROT_READ_LINUX as c_long,
+                        MAP_PRIVATE_ANON_LINUX as c_long,
+                        -1 as c_long,
+                        0 as c_long,
+                    )
+                };
+                if m <= 0 {
+                    return err_darwin();
+                }
+                page = m as u64;
+                NECP_SYSCTLS_PAGE.store(page, Ordering::Release);
+            }
+            if buf_ptr != 0 && buf_sz >= 8 && escribir_u64(buf_ptr, page).is_err() {
+                return -D_EFAULT;
+            }
+            0
+        }
+        _ => -D_EINVAL,
+    }
+}
+
+unsafe extern "C" fn net_necp_session_action(_c: *mut Ctx) -> c_long {
+    0
+}
+
+unsafe extern "C" fn net_change_fdguard_np(c: *mut Ctx) -> c_long {
+    let (fd, fdflagsp) = unsafe { ((*c).a[0] as c_int, (*c).a[5]) };
+    if fd < 0 {
+        return -9; // EBADF
+    }
+    if fdflagsp != 0 {
+        let _ = escribir_u32(fdflagsp, 0);
+    }
+    0
+}
+
 /// Registra las 28 syscalls BSD de red, terminales, `pathconf` y `coalition`.
 // SAFETY: símbolo único que coincide con `void emu_net_init(void)` en `tahoe.h`.
 #[unsafe(no_mangle)]
@@ -1176,5 +1399,10 @@ pub extern "C" fn emu_net_init() {
         reg_bsd(459, net_coalition);
         reg_bsd(532, net_coalition);
         reg_bsd(556, net_coalition_policy_set);
+        reg_bsd(501, net_necp_open);
+        reg_bsd(502, net_necp_client_action);
+        reg_bsd(522, net_necp_open);
+        reg_bsd(523, net_necp_session_action);
+        reg_bsd(444, net_change_fdguard_np);
     }
 }

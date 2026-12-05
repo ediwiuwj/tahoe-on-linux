@@ -17,8 +17,9 @@ use super::fs2::{
 use super::fs_ffi::{dfd_en_raiz_linux, linux_guest_es_ro, tahoe_linux_path};
 use super::poll_ffi::nucleo_poll;
 use super::runtime_ffi::{
-    Ctx, D_EFAULT, D_EINTR, D_EINVAL, D_ENOATTR, D_EROFS, D_ESRCH, __errno_location, err_darwin,
-    escribir_invitado, getpid, leer_invitado, leer_u32, logf_, reg_bsd, safe_read, safe_string,
+    Ctx, D_EFAULT, D_EINTR, D_EINVAL, D_ENOATTR, D_ENOTSUP, D_EROFS, D_ESRCH, __errno_location,
+    err_darwin, escribir_invitado, getpid, leer_invitado, leer_u32, logf_, reg_bsd, safe_read,
+    safe_string,
 };
 
 const AT_FDCWD_LINUX: c_int = -100;
@@ -26,9 +27,18 @@ const AT_SYMLINK_NOFOLLOW_LINUX: c_int = 0x100;
 const EINVAL_LINUX: c_int = 22;
 const EPERM_LINUX: c_int = 1;
 const O_RDONLY_CLOEXEC: c_int = 0x80000;
+const O_WRONLY_CREAT_EXCL_CLOEXEC: c_int = 1 | 0o100 | 0o200 | 0x80000;
+const SYS_WRITE: c_long = 1;
+const SYS_IOCTL: c_long = 16;
+const SYS_MINCORE: c_long = 27;
+const SYS_SYNC: c_long = 162;
+const SYS_OPENAT: c_long = 257;
 const SYS_NEWFSTATAT: c_long = 262;
+const SYS_READLINKAT: c_long = 267;
 const SYS_RENAMEAT2: c_long = 316;
+const FICLONE_IOCTL: c_long = 0x4004_9409;
 const S_IFMT: u32 = 0o170000;
+const S_IFREG: u32 = 0o100000;
 const S_IFLNK: u32 = 0o120000;
 
 #[repr(C)]
@@ -174,7 +184,7 @@ fn fmt_i32(v: i32, buf: &mut [u8; 16]) -> &[u8] {
 
 /// Resuelve una ruta del invitado bajo `TAHOE_ROOT` (conservando passthrough, alias `/dev`,
 /// `/Volumes/Linux` y prefijo `/.resolve/`). Bloquea mutaciones sobre `/Volumes/Linux` en modo `ro`.
-fn resolver_ruta_dfd(dfd: c_int, addr: u64, out: &mut [u8; 4400]) -> Result<(), c_long> {
+fn resolver_ruta_dfd_modo(dfd: c_int, addr: u64, solo_lectura: bool, out: &mut [u8; 4400]) -> Result<(), c_long> {
     let mut g = [0u8; 4096];
     // SAFETY: `safe_string` copia la cadena invitada con NUL final dentro de `g`.
     if unsafe { safe_string(addr, g.as_mut_ptr().cast(), g.len()) } != 0 {
@@ -185,12 +195,12 @@ fn resolver_ruta_dfd(dfd: c_int, addr: u64, out: &mut [u8; 4400]) -> Result<(), 
     let skip = tahoe_resolve_skip(g_bytes);
     let clean = &g_bytes[skip..];
     if tahoe_linux_path(clean, out).is_some() {
-        if linux_guest_es_ro() {
+        if !solo_lectura && linux_guest_es_ro() {
             return Err(-D_EROFS);
         }
         return Ok(());
     }
-    if clean.first() != Some(&b'/') && linux_guest_es_ro() && dfd_en_raiz_linux(dfd) {
+    if !solo_lectura && clean.first() != Some(&b'/') && linux_guest_es_ro() && dfd_en_raiz_linux(dfd) {
         return Err(-D_EROFS);
     }
     let mut g_limpia = [0u8; 4096];
@@ -904,9 +914,136 @@ unsafe extern "C" fn bsd_linkat(c: *mut Ctx) -> c_long {
     ret_cint(unsafe { linkat(ld0, a.as_ptr().cast(), ld2, b.as_ptr().cast(), 0) })
 }
 
+fn resolver_ruta_dfd(dfd: c_int, addr: u64, out: &mut [u8; 4400]) -> Result<(), c_long> {
+    resolver_ruta_dfd_modo(dfd, addr, false, out)
+}
+
 unsafe extern "C" fn bsd_poll(c: *mut Ctx) -> c_long {
     let (addr, n, ms) = unsafe { ((*c).a[0], (*c).a[1] as u32, (*c).a[2] as c_int) };
     nucleo_poll(addr, n, ms)
+}
+
+unsafe extern "C" fn bsd_mincore(c: *mut Ctx) -> c_long {
+    let (addr, len, vec) = unsafe { ((*c).a[0], (*c).a[1], (*c).a[2]) };
+    // SAFETY: el kernel Linux valida las direcciones `addr` y `vec`; el bit 0 (`MINCORE_INCORE`) coincide con Darwin.
+    let r = unsafe { syscall(SYS_MINCORE, addr as usize, len as usize, vec as usize) };
+    if r < 0 { err_darwin() } else { 0 }
+}
+
+unsafe extern "C" fn bsd_vfs_purge(_c: *mut Ctx) -> c_long {
+    // SAFETY: `sync` no tiene argumentos ni precondiciones.
+    unsafe { syscall(SYS_SYNC) };
+    0
+}
+
+unsafe extern "C" fn bsd_ffsctl(_c: *mut Ctx) -> c_long {
+    -D_ENOTSUP
+}
+
+unsafe extern "C" fn bsd_clonefileat(c: *mut Ctx) -> c_long {
+    let (src_dfd_raw, src_addr, dst_dfd_raw, dst_addr, flags) = unsafe {
+        (
+            (*c).a[0] as i32,
+            (*c).a[1],
+            (*c).a[2] as i32,
+            (*c).a[3],
+            (*c).a[4] as u32,
+        )
+    };
+    let src_dfd = dirfd_a_linux(src_dfd_raw);
+    let dst_dfd = dirfd_a_linux(dst_dfd_raw);
+    let mut src_p = [0u8; 4400];
+    if let Err(e) = resolver_ruta_dfd_modo(src_dfd, src_addr, true, &mut src_p) {
+        return e;
+    }
+    let mut dst_p = [0u8; 4400];
+    if let Err(e) = resolver_ruta_dfd_modo(dst_dfd, dst_addr, false, &mut dst_p) {
+        return e;
+    }
+    let nofollow = (flags & 1) != 0;
+    let mut st = [0u8; 144];
+    let st_flags = if nofollow { AT_SYMLINK_NOFOLLOW_LINUX } else { 0 };
+    // SAFETY: `src_p` termina en NUL y `st` tiene 144 bytes.
+    if unsafe { syscall(SYS_NEWFSTATAT, src_dfd, src_p.as_ptr(), st.as_mut_ptr(), st_flags) } != 0 {
+        return err_darwin();
+    }
+    let st_mode = u32::from_ne_bytes([st[24], st[25], st[26], st[27]]);
+    let ftype = st_mode & S_IFMT;
+    if ftype == S_IFLNK {
+        let mut target = [0u8; 4096];
+        // SAFETY: `src_p` termina en NUL y `target` tiene 4096 bytes.
+        let n = unsafe { syscall(SYS_READLINKAT, src_dfd, src_p.as_ptr(), target.as_mut_ptr(), target.len() - 1) };
+        if n < 0 {
+            return err_darwin();
+        }
+        target[n as usize] = 0;
+        // SAFETY: ambas rutas terminan en NUL.
+        return ret_cint(unsafe { symlinkat(target.as_ptr().cast(), dst_dfd, dst_p.as_ptr().cast()) });
+    }
+    if ftype != S_IFREG {
+        // Para directorios u otros nodos especiales devolvemos ENOTSUP (copyfile recurre a copia recursiva).
+        return -D_ENOTSUP;
+    }
+    // SAFETY: `src_p` termina en NUL.
+    let sfd = unsafe { syscall(SYS_OPENAT, src_dfd, src_p.as_ptr(), O_RDONLY_CLOEXEC, 0) } as c_int;
+    if sfd < 0 {
+        return err_darwin();
+    }
+    let mode = (st_mode & 0o7777) as c_uint;
+    // SAFETY: `dst_p` termina en NUL; `O_EXCL` exige que el destino no exista (semántica de `clonefileat`).
+    let dfd = unsafe { syscall(SYS_OPENAT, dst_dfd, dst_p.as_ptr(), O_WRONLY_CREAT_EXCL_CLOEXEC, mode) } as c_int;
+    if dfd < 0 {
+        let err = err_darwin();
+        // SAFETY: cierra `sfd`.
+        unsafe { close(sfd) };
+        return err;
+    }
+    // Intento de reflink real (`FICLONE`); si el filesystem no lo soporta, copiamos los datos.
+    // SAFETY: ambos fds están abiertos.
+    let mut ok = unsafe { syscall(SYS_IOCTL, dfd, FICLONE_IOCTL, sfd) } == 0;
+    let mut err_copia: c_long = 0;
+    if !ok {
+        ok = true;
+        let mut buf = [0u8; 32768];
+        loop {
+            // SAFETY: `sfd` abierto y `buf` escribible.
+            let nr = unsafe { read(sfd, buf.as_mut_ptr(), buf.len()) };
+            if nr == 0 {
+                break;
+            }
+            if nr < 0 {
+                err_copia = err_darwin();
+                ok = false;
+                break;
+            }
+            let mut off = 0usize;
+            let total = nr as usize;
+            while off < total {
+                // SAFETY: `dfd` abierto y `buf[off..total]` legible.
+                let nw = unsafe { syscall(SYS_WRITE, dfd, buf.as_ptr().add(off), total - off) };
+                if nw <= 0 {
+                    err_copia = err_darwin();
+                    ok = false;
+                    break;
+                }
+                off += nw as usize;
+            }
+            if !ok {
+                break;
+            }
+        }
+    }
+    // SAFETY: cierra ambos descriptores.
+    unsafe {
+        close(dfd);
+        close(sfd);
+    }
+    if !ok {
+        // SAFETY: limpia el destino incompleto si la copia falló.
+        unsafe { unlinkat(dst_dfd, dst_p.as_ptr().cast(), 0) };
+        return if err_copia != 0 { err_copia } else { -D_EFAULT };
+    }
+    0
 }
 
 /// Registra todas las syscalls BSD de `emu_fs2` en el mismo orden que `emu_fs2.c`.
@@ -935,7 +1072,11 @@ pub extern "C" fn emu_fs2_init() {
         reg_bsd(282, bsd_chmod_extended);
         reg_bsd(283, bsd_fchmod_extended);
         reg_bsd(36, bsd_ok); // sync
+        reg_bsd(78, bsd_mincore);
         reg_bsd(180, bsd_ok); // kdebug_trace
+        reg_bsd(245, bsd_ffsctl);
+        reg_bsd(455, bsd_vfs_purge);
+        reg_bsd(462, bsd_clonefileat);
         reg_bsd(364, bsd_lchown);
         reg_bsd(34, bsd_chflags);
         reg_bsd(35, bsd_fchflags);

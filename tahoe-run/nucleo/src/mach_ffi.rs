@@ -54,6 +54,7 @@ const KERN_INVALID_NAME: i32 = 15;
 const KERN_NOT_SUPPORTED: i32 = 46;
 
 const PORT_TASK_SELF: u32 = 0x103;
+const PORT_HOST_SELF: u32 = 0x303;
 
 // Constantes Linux x86_64.
 const O_RDONLY: c_int = 0;
@@ -80,6 +81,7 @@ const SC_PHYS_PAGES: c_int = 85;
 const ARCH_GET_GS: c_long = 0x1004;
 
 const SYS_PREAD64: c_long = 17;
+const SYS_SCHED_YIELD: c_long = 24;
 const SYS_MREMAP: c_long = 25;
 const SYS_ARCH_PRCTL: c_long = 158;
 const SYS_GETTID: c_long = 186;
@@ -1305,6 +1307,16 @@ fn mig_host_info(req: &MachHdr, m: &[u8], r: &mut [u8]) -> usize {
     }
     let flavor = i32::from_le_bytes(m[32..36].try_into().unwrap());
     let cap = i32::from_le_bytes(m[36..40].try_into().unwrap());
+    if flavor == 2 && cap >= 6 {
+        // `HOST_LOAD_INFO` (2): `avenrun[3]` + `mach_factor[3]` (escala 1000).
+        let load: [i32; 6] = [0, 0, 0, 1000, 1000, 1000];
+        let n = reply_begin(r, req, KERN_SUCCESS);
+        r[n..n + 4].copy_from_slice(&6i32.to_le_bytes());
+        for (i, &w) in load.iter().enumerate() {
+            r[n + 4 + i * 4..n + 8 + i * 4].copy_from_slice(&w.to_le_bytes());
+        }
+        return n + 4 + 24;
+    }
     if flavor == 5 && cap >= 8 {
         let prio: [i32; 8] = [80, 80, 64, 31, 0, 0, 0, 79];
         let n = reply_begin(r, req, KERN_SUCCESS);
@@ -1313,6 +1325,14 @@ fn mig_host_info(req: &MachHdr, m: &[u8], r: &mut [u8]) -> usize {
             r[n + 4 + i * 4..n + 8 + i * 4].copy_from_slice(&w.to_le_bytes());
         }
         return n + 4 + 32;
+    }
+    // `HOST_PREFERRED_USER_ARCH` (12): `[CPU_TYPE_X86_64, CPU_SUBTYPE_X86_64_ALL]`.
+    if flavor == 12 && cap >= 2 {
+        let n = reply_begin(r, req, KERN_SUCCESS);
+        r[n..n + 4].copy_from_slice(&2i32.to_le_bytes());
+        r[n + 4..n + 8].copy_from_slice(&0x0100_0007u32.to_le_bytes());
+        r[n + 8..n + 12].copy_from_slice(&3u32.to_le_bytes());
+        return n + 12;
     }
     if flavor != 1 || cap < 12 {
         // SAFETY: formato literal.
@@ -1336,6 +1356,162 @@ fn mig_host_info(req: &MachHdr, m: &[u8], r: &mut [u8]) -> usize {
     r[n..n + 4].copy_from_slice(&12i32.to_le_bytes());
     r[n + 4..n + 52].copy_from_slice(&info);
     n + 52
+}
+
+fn mig_host_kernel_version(req: &MachHdr, r: &mut [u8]) -> usize {
+    const VER: &[u8] = b"Darwin Kernel Version 25.6.0: tahoe-run; root:xnu-12377.121.6~1/RELEASE_X86_64\0";
+    let n = reply_begin(r, req, KERN_SUCCESS);
+    r[n..n + 4].copy_from_slice(&0u32.to_le_bytes());
+    r[n + 4..n + 8].copy_from_slice(&(VER.len() as u32).to_le_bytes());
+    let padded = (VER.len() + 3) & !3;
+    r[n + 8..n + 8 + padded].fill(0);
+    r[n + 8..n + 8 + VER.len()].copy_from_slice(VER);
+    n + 8 + padded
+}
+
+fn mig_mach_memory_info(req: &MachHdr, r: &mut [u8]) -> usize {
+    // Respuesta compleja con 3 descriptores OOL vacíos (`names`, `info`, `memory_info`) + 3 contadores `u32`.
+    r[..96].fill(0);
+    let nh = MachHdr { bits: 0x8000_0000, size: 96, remote: 0, local: 0, voucher: 0, id: req.id.wrapping_add(100) };
+    // SAFETY: `MachHdr` 24 bytes POD.
+    let hb = unsafe { slice::from_raw_parts((&nh as *const MachHdr).cast::<u8>(), 24) };
+    r[..24].copy_from_slice(hb);
+    r[24..28].copy_from_slice(&3u32.to_le_bytes());
+    for i in 0..3 {
+        let off = 28 + i * 16;
+        r[off + 8] = 1; // deallocate
+        r[off + 9] = 1; // copy = VIRTUAL
+        r[off + 11] = 1; // MACH_MSG_OOL_DESCRIPTOR
+    }
+    r[76..84].copy_from_slice(&NDR_LE);
+    96
+}
+
+fn mig_kext_request(req: &MachHdr, r: &mut [u8]) -> usize {
+    // Devuelve un plist XML vacío de 0 kexts cargados (`response_data` OOL + `log_data` OOL vacío + `op_result=0`).
+    const PLIST: &[u8] = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict/></plist>\0";
+    // SAFETY: proyección anónima privada para OOL con `deallocate = 1`.
+    let mm = unsafe {
+        mmap(ptr::null_mut(), 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0)
+    };
+    if mm == MAP_FAILED {
+        return reply_begin(r, req, KERN_RES_SHORTAGE);
+    }
+    // SAFETY: `mm` tiene 4096 bytes escribibles.
+    unsafe { ptr::copy_nonoverlapping(PLIST.as_ptr(), mm, PLIST.len()) };
+    r[..80].fill(0);
+    let nh = MachHdr { bits: 0x8000_0000, size: 80, remote: 0, local: 0, voucher: 0, id: req.id.wrapping_add(100) };
+    // SAFETY: `MachHdr` 24 bytes POD.
+    let hb = unsafe { slice::from_raw_parts((&nh as *const MachHdr).cast::<u8>(), 24) };
+    r[..24].copy_from_slice(hb);
+    r[24..28].copy_from_slice(&2u32.to_le_bytes());
+    // Descriptor 0: `response_data`
+    r[28..36].copy_from_slice(&(mm as usize as u64).to_le_bytes());
+    r[36] = 1;
+    r[37] = 1;
+    r[39] = 1;
+    r[40..44].copy_from_slice(&(PLIST.len() as u32).to_le_bytes());
+    // Descriptor 1: `log_data` vacío
+    r[52] = 1;
+    r[53] = 1;
+    r[55] = 1;
+    r[60..68].copy_from_slice(&NDR_LE);
+    r[68..72].copy_from_slice(&(PLIST.len() as u32).to_le_bytes());
+    r[72..76].copy_from_slice(&0u32.to_le_bytes());
+    r[76..80].copy_from_slice(&KERN_SUCCESS.to_le_bytes());
+    80
+}
+
+fn mig_mach_port_space_info(req: &MachHdr, r: &mut [u8]) -> usize {
+    // Respuesta compleja: 2 OOL (`table_info`, `tree_info`) vacíos + `NDR` + `ipc_info_space_t` (24B) + 2 contadores.
+    r[..100].fill(0);
+    let nh = MachHdr { bits: 0x8000_0000, size: 100, remote: 0, local: 0, voucher: 0, id: req.id.wrapping_add(100) };
+    // SAFETY: `MachHdr` 24 bytes POD.
+    let hb = unsafe { slice::from_raw_parts((&nh as *const MachHdr).cast::<u8>(), 24) };
+    r[..24].copy_from_slice(hb);
+    r[24..28].copy_from_slice(&2u32.to_le_bytes());
+    for i in 0..2 {
+        let off = 28 + i * 16;
+        r[off + 8] = 1;
+        r[off + 9] = 1;
+        r[off + 11] = 1;
+    }
+    r[60..68].copy_from_slice(&NDR_LE);
+    100
+}
+
+fn mig_host_port_and_words(req: &MachHdr, r: &mut [u8], words: &[i32]) -> usize {
+    let nb = words.len() * 4;
+    let total = 52 + nb;
+    r[..total].fill(0);
+    let nh = MachHdr { bits: 0x8000_0000, size: total as u32, remote: 0, local: 0, voucher: 0, id: req.id.wrapping_add(100) };
+    // SAFETY: `MachHdr` 24 bytes POD.
+    let hb = unsafe { slice::from_raw_parts((&nh as *const MachHdr).cast::<u8>(), 24) };
+    r[..24].copy_from_slice(hb);
+    r[24..28].copy_from_slice(&1u32.to_le_bytes());
+    r[28..32].copy_from_slice(&PORT_HOST_SELF.to_le_bytes());
+    r[38] = 17; // MACH_MSG_TYPE_PORT_SEND
+    r[40..48].copy_from_slice(&NDR_LE);
+    r[48..52].copy_from_slice(&(words.len() as i32).to_le_bytes());
+    for (i, &w) in words.iter().enumerate() {
+        r[52 + i * 4..56 + i * 4].copy_from_slice(&w.to_le_bytes());
+    }
+    total
+}
+
+fn mig_processor_info(req: &MachHdr, m: &[u8], r: &mut [u8]) -> usize {
+    if m.len() < 40 {
+        return reply_begin(r, req, KERN_INVALID_ARG);
+    }
+    let flavor = i32::from_le_bytes(m[32..36].try_into().unwrap());
+    let cap = i32::from_le_bytes(m[36..40].try_into().unwrap());
+    // Los puertos de procesador se asignan en `0x2403 + idx * 0x100` (`host_processors` 407).
+    let slot = if req.remote >= 0x2403 && ((req.remote - 0x2403) & 0xff) == 0 {
+        ((req.remote - 0x2403) >> 8).min(63) as i32
+    } else {
+        0
+    };
+    let is_master = i32::from(slot == 0);
+    match flavor {
+        1 if cap >= 5 => mig_host_port_and_words(req, r, &[0x0100_0007i32, 3, 1, slot, is_master]),
+        2 if cap >= 4 => mig_host_port_and_words(req, r, &[10, 5, 100, 0]),
+        _ => reply_begin(r, req, KERN_INVALID_ARG),
+    }
+}
+
+fn mig_processor_set_info(req: &MachHdr, m: &[u8], r: &mut [u8]) -> usize {
+    if m.len() < 40 {
+        return reply_begin(r, req, KERN_INVALID_ARG);
+    }
+    let flavor = i32::from_le_bytes(m[32..36].try_into().unwrap());
+    let cap = i32::from_le_bytes(m[36..40].try_into().unwrap());
+    // SAFETY: `sysconf` válido.
+    let ncpu = unsafe { sysconf(SC_NPROCESSORS_ONLN) }.max(1) as i32;
+    match flavor {
+        1 | 5 if cap >= 2 => mig_host_port_and_words(req, r, &[ncpu, 1]),
+        4 if cap >= 4 => mig_host_port_and_words(req, r, &[1, 1, 0, 1000]),
+        _ => reply_begin(r, req, KERN_INVALID_ARG),
+    }
+}
+
+fn mig_processor_set_statistics(req: &MachHdr, m: &[u8], r: &mut [u8]) -> usize {
+    if m.len() < 40 {
+        return reply_begin(r, req, KERN_INVALID_ARG);
+    }
+    let flavor = i32::from_le_bytes(m[32..36].try_into().unwrap());
+    let cap = i32::from_le_bytes(m[36..40].try_into().unwrap());
+    if flavor == 4 && cap >= 4 {
+        // `PROCESSOR_SET_LOAD_INFO`: `[task_count, thread_count, load_average, mach_factor]`.
+        let words: [i32; 4] = [1, 1, 0, 1000];
+        let n = reply_begin(r, req, KERN_SUCCESS);
+        r[n..n + 4].copy_from_slice(&4i32.to_le_bytes());
+        for (i, &w) in words.iter().enumerate() {
+            r[n + 4 + i * 4..n + 8 + i * 4].copy_from_slice(&w.to_le_bytes());
+        }
+        n + 4 + 16
+    } else {
+        reply_begin(r, req, KERN_INVALID_ARG)
+    }
 }
 
 fn mig_host_get_clock_service(req: &MachHdr, m: &[u8], r: &mut [u8]) -> usize {
@@ -2259,7 +2435,35 @@ unsafe extern "C" fn mach_msg2(c: *mut Ctx) -> c_long {
         3606 => reply_begin(rep, &h, crate::main_ffi::mach_thread_resume(h.remote)),
         5403 | 3442 => reply_begin(rep, &h, KERN_NOT_SUPPORTED),
         3415 => reply_begin(rep, &h, KERN_FAILURE),
-        412 | 3450 => reply_begin(rep, &h, KERN_INVALID_ARG),
+        3450 => reply_begin(rep, &h, KERN_INVALID_ARG),
+        412 => {
+            // `host_get_special_port(host_priv, node, which, &port)`: `which` 1=HOST_PORT, 2=HOST_PRIV_PORT.
+            let which = if req.len() >= 40 {
+                i32::from_le_bytes(req[36..40].try_into().unwrap())
+            } else {
+                0
+            };
+            if which == 1 || which == 2 {
+                reply_port(rep, &h, PORT_HOST_SELF, 17)
+            } else {
+                reply_begin(rep, &h, KERN_INVALID_ARG)
+            }
+        }
+        425 => mig_kext_request(&h, rep),
+        3223 => mig_mach_port_space_info(&h, rep),
+        3230 => {
+            // `mach_port_kobject`: respuesta simple de 48 bytes (`object_type: u32` + `object_addr: u64`).
+            let n0 = reply_begin(rep, &h, KERN_SUCCESS);
+            rep[n0..n0 + 12].fill(0);
+            n0 + 12
+        }
+        3460 | 3630 => {
+            // `{task,thread}_get_exception_ports_info`: 0 manejadores (`masksCnt = 0`, resto `SameCount`).
+            let n0 = reply_begin(rep, &h, KERN_SUCCESS);
+            rep[n0..n0 + 4].copy_from_slice(&0u32.to_le_bytes());
+            n0 + 4
+        }
+        3625 => reply_port(rep, &h, 0, 17),
         3617 => {
             if req.len() >= 40 {
                 let flavor = u32::from_le_bytes(req[32..36].try_into().unwrap());
@@ -2791,6 +2995,19 @@ unsafe extern "C" fn mach_msg2(c: *mut Ctx) -> c_long {
             }
         }
         200 => mig_host_info(&h, req, rep),
+        201 => mig_host_kernel_version(&h, rep),
+        213 => reply_port(rep, &h, pset_name(), 17),
+        227 => mig_mach_memory_info(&h, rep),
+        407 => {
+            // `host_processors`: devuelve un puerto determinista `0x2403 + idx * 0x100` por cada CPU.
+            // SAFETY: `sysconf` válido.
+            let ncpu = unsafe { sysconf(SC_NPROCESSORS_ONLN) }.clamp(1, 64) as usize;
+            let mut procs = [0u32; 64];
+            for (idx, slot) in procs.iter_mut().take(ncpu).enumerate() {
+                *slot = 0x2403u32.wrapping_add((idx as u32).wrapping_mul(0x100));
+            }
+            reply_ool(rep, &h, Some(&procs[..ncpu]), None, ncpu as u32, None)
+        }
         216 => mig_host_statistics(&h, req, rep, false),
         219 => mig_host_statistics(&h, req, rep, true),
         204 => mig_host_processor_info(&h, req, rep),
@@ -2799,6 +3016,9 @@ unsafe extern "C" fn mach_msg2(c: *mut Ctx) -> c_long {
             reply_ool(rep, &h, Some(&ps), None, 1, None)
         }
         420 => reply_port(rep, &h, pset_name(), 17),
+        3002 => mig_processor_info(&h, req, rep),
+        4000 => mig_processor_set_statistics(&h, req, rep),
+        4009 => mig_processor_set_info(&h, req, rep),
         4005 | 4010 => mig_processor_set_tasks(&h, rep),
         206 => mig_host_get_clock_service(&h, req, rep),
         222 | 205 => {
@@ -2981,12 +3201,23 @@ unsafe extern "C" fn t_iokit_user_client_trap(c: *mut Ctx) -> c_long {
     iokit_ffi::io_user_client_trap(port, idx, &p)
 }
 
-/// Registra las trampas Mach `mach_msg2` (47) e `iokit_user_client_trap` (100).
+/// Trampa Mach 59 (`swtch_pri`): cede el quantum al planificador de Linux y devuelve `FALSE` (0).
+///
+/// # Safety
+/// `c` es un puntero válido a `struct ctx`.
+unsafe extern "C" fn t_swtch_pri(_c: *mut Ctx) -> c_long {
+    // SAFETY: `sched_yield` no tiene argumentos ni precondiciones.
+    unsafe { syscall(SYS_SCHED_YIELD) };
+    0
+}
+
+/// Registra las trampas Mach `mach_msg2` (47), `swtch_pri` (59) e `iokit_user_client_trap` (100).
 #[no_mangle]
 pub extern "C" fn emu_mach_init() {
     // SAFETY: registro de manejadores Mach en la tabla estática de `tahoe_run`.
     unsafe {
         reg_mach(47, mach_msg2);
+        reg_mach(59, t_swtch_pri);
         reg_mach(100, t_iokit_user_client_trap);
     }
 }

@@ -132,6 +132,10 @@ pub const TABLA: &[Entrada] = &[
     Entrada { name: b"hw.optional.avx1_0", mib: [CTL_HW, 0x7109], kind: Kind::Int, ival: 1, sval: b"" },
     Entrada { name: b"hw.optional.avx2_0", mib: [CTL_HW, 0x710a], kind: Kind::Int, ival: 1, sval: b"" },
     Entrada { name: b"hw.optional.sse4_2", mib: [CTL_HW, 0x710b], kind: Kind::Int, ival: 1, sval: b"" },
+    Entrada { name: b"hw.cpufrequency", mib: [CTL_HW, 15], kind: Kind::Quad, ival: 0, sval: b"" },
+    Entrada { name: b"hw.tbfrequency", mib: [CTL_HW, 18], kind: Kind::Quad, ival: 0, sval: b"" },
+    Entrada { name: b"machdep.tsc.frequency", mib: [201, 0x7230], kind: Kind::Quad, ival: 0, sval: b"" },
+    Entrada { name: b"net.necp.drop_dest_level", mib: [201, 0x7231], kind: Kind::Int, ival: 0, sval: b"" },
 ];
 
 /// Busca `"<key>": "<valor>"` en un JSON plano de SMBIOS (equivalente exacto a `smbios()`).

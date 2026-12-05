@@ -1,0 +1,196 @@
+=== Validacion Lote Shell + Red/DNS + Inventario en Colab (nativo /content, sin fuse2fs) ===
+Sat Dec  5 09:07:06 PM UTC 2026
+Linux 3ee5c89e699c 6.6.159+ #1 SMP Thu Oct 22 03:07:54 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+overlay         226G   29G  198G  13% /
+d5933fc03aed35f9d47ac644bc57e861f2d6994aeb831b1eecf4dd44760881b2  /content/work/tahoe-run/tahoe-run
+
+=== 1. cargo test --lib + warnings ===
+test sysctl::tests::smbios_y_boot_session ... ok
+test sysctl::tests::recorrido_completo_de_mib_en_orden_estricto ... ok
+test sysctl::tests::parsers_proc_loadavg_swap_y_route ... ok
+test candado::pruebas::exclusion_entre_hilos ... ok
+test candado::pruebas::espera_con_aviso_y_con_plazo ... ok
+test candado::pruebas::dueno_muerto_se_recupera ... ok
+test candado::pruebas::dueno_zombi_se_recupera ... ok
+
+test result: ok. 176 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+
+      1 warning: `nucleo` (lib test) generated 17 warnings
+     13 warning: suspicious definition of the runtime `read` symbol used by the standard library
+      4 warning: suspicious definition of the runtime `write` symbol used by the standard library
+
+=== 2. Pruebas dedicadas de programas desbloqueados (sin launchd) ===
+--- [sysctl_ver] ---
+kern.osproductversion: 26.7.3
+kern.osversion: 25G342
+kern.iossupportversion: 26.7
+machdep.tsc.frequency: 2200000519
+RC=0
+--- [hostinfo] ---
+Mach kernel version:
+	 Darwin Kernel Version 25.6.0: tahoe-run; root:xnu-12377.121.6~1/RELEASE_X86_64
+Kernel configured for up to 8 processors.
+4 processors are physically available.
+8 processors are logically available.
+Processor type: x86_64h (Intel x86-64h Haswell)
+Processors active: 0 1 2 3 4 5 6 7
+Primary memory available: 50.99 gigabytes
+Default processor set: 1 tasks, 1 threads, 8 processors
+Load average: 0.00, Mach factor: 1.00
+RC=0
+--- [cpuctl] ---
+CPU0: online  type=1000007,3 master=1
+CPU1: online  type=1000007,3 master=0
+CPU2: online  type=1000007,3 master=0
+CPU3: online  type=1000007,3 master=0
+CPU4: online  type=1000007,3 master=0
+CPU5: online  type=1000007,3 master=0
+CPU6: online  type=1000007,3 master=0
+CPU7: online  type=1000007,3 master=0
+RC=0
+--- [zprint] ---
+zones                                                                                                      0K
+RC=0
+--- [purge] ---
+RC=0
+--- [lsmp] ---
+Process (502849) : lsmp
+  name      ipc-object    rights     flags   boost  reqs  recv  send sonce oref  qlimit  msgcount  context            identifier  type
+---------   ----------  ----------  -------- -----  ---- ----- ----- ----- ----  ------  --------  ------------------ ----------- ------------
+
+total     = 0
+SEND      = 0
+RECEIVE   = 0
+SEND_ONCE = 0
+PORT_SET  = 0
+DEAD_NAME = 0
+DNREQUEST = 0
+VOUCHERS  = 0
+RC=0
+--- [clonefile] ---
+CLONE_OK
+RC=0
+--- [scutil_reach] ---
+Reachable
+RC=0
+--- [dig_8888] ---
+104.20.23.154
+172.66.147.243
+RC=0
+--- [nslookup_8888] ---
+Server:		8.8.8.8
+Address:	8.8.8.8#53
+
+Non-authoritative answer:
+Name:	example.com
+Address: 172.66.147.243
+Name:	example.com
+Address: 104.20.23.154
+
+RC=0
+--- [nsupdate] ---
+RC=0
+--- [zsh] ---
+ZSH_OK
+RC=0
+--- [textutil] ---
+/bin/bash: line 1: 502883 Abort trap: 6           textutil -convert rtf -output /tmp/tu.rtf /tmp/tu.txt
+RC=134
+--- [sqlite3] ---
+42
+RC=0
+
+=== 3. Pruebas dedicadas con --launchd (IOEthernetInterface en0, DNS y curl HTTPS) ===
+launchd arrancado (pid 502910 en Linux); esperando 10 s a los servicios...
+
+Hardware Port: Ethernet
+Device: en0
+Ethernet Address: 02:42:ac:1c:00:0c
+
+VLAN Configurations
+===================
+--- scutil -r 8.8.8.8 ---
+Reachable
+--- perl DNS ---
+PERL_DNS_OK=104.20.23.154
+--- host example.com ---
+example.com has address 104.20.23.154
+example.com has address 172.66.147.243
+example.com has IPv6 address 2606:4700:10::6814:179a
+example.com has IPv6 address 2606:4700:10::ac42:93f3
+--- curl https://example.com ---
+curl: (28) Resolving timed out after 10000 milliseconds
+CURL_HTTPS_RC=28
+
+=== 4. Bateria completa (tools/diag/bateria.sh) ===
+=== BATERÍA TAHOE (modo=completo, objetivo=/content/macos26-completo, reps=2) ===
+--- 1. Discos (discos.sh + diskutil_completo.sh) ---
+== diskutil list: salida 0
+VEREDICTO: correcto (discos anunciados y avisos idle enviados)
+=== DISKUTIL COMPLETO (completo=1, root=/content/macos26-completo) ===
+  [OK] diskutil list -> rc=0
+  [OK] diskutil list muestra disk0, disk1, disk1s1, disk2, disk2s1, disk1s2, disk1s3
+  [OK] diskutil apfs list -> rc=0
+  [OK] APFS Capacity Consumed sin ceros (3 volúmenes: 23852486656, 1112174592, 5790617600 B)
+  [OK] diskutil info / -> rc=0 (contiene disk1s1)
+  [OK] diskutil info /Volumes/Linux -> rc=0 (contiene /Volumes/Linux)
+  [OK] diskutil info /System/Volumes/Data -> rc=0 (contiene disk1s2)
+  [OK] diskutil info /System/Volumes/Preboot -> rc=0 (contiene disk1s3)
+  [OK] diskutil listFilesystems -> rc=0 (incluye APFS)
+  [OK] mount muestra /dev/disk2s1 en /Volumes/Linux (virtiofs)
+  [OK] df -h muestra /Volumes/Linux
+=== RESUMEN DISKUTIL COMPLETO: fallos=0 (salida: /content/diag-lote-red/diskutil_completo.out) ===
+--- 2. Puente IOKit Linux y /Volumes/Linux (iokit_linux.sh) ---
+=== IOKIT LINUX + RAÍZ UNIFICADA (/Volumes/Linux) ===
+  [OK] ioreg TahoeLinuxHostBridge activo con datos en vivo de Linux (modo ro)
+  [OK] ioreg AppleSmartBattery expone fuente de energía Linux
+  [OK] IOKit expone disco puente disk2 / disk2s1
+  [OK] ls /Volumes muestra Linux
+  [OK] lectura de /Volumes/Linux/etc/os-release funciona
+  [OK] cd /Volumes/Linux/etc && pwd -> /Volumes/Linux/etc (F_GETPATH)
+  [OK] protección ro devuelve EROFS tanto en rutas absolutas como relativas
+  [OK] modo --linux-rw escribe y lee archivos reales del anfitrión Linux
+  [OK] modo --sin-linux desactiva /Volumes/Linux y disk2 limpiamente
+=== RESUMEN IOKIT LINUX: fallos=0 (salidas en /content/diag-lote-red/iokit_linux_*.out) ===
+--- 3. Llaveros (llaveros.sh) ---
+create rc=0
+unlock_user rc=0
+add rc=0
+find rc=0 val=w
+Testing system unlock of /Library/Keychains/System.keychain
+(If you are prompted for a passphrase, cancel)
+System unlock is working
+systemkeychain rc=0
+unlock_sys rc=0
+add_sys rc=0
+find_sys rc=0 val=sysw
+Keychain "/Library/Keychains/System.keychain" lock-on-sleep timeout=300s
+info rc=0
+--- 4. Inventario con launchd (shell_survey.sh x2) ---
+recorrido 1: OK=78 NO_DISP=2 ERR=2 COLGADA=0 SEÑAL=0
+recorrido 2: OK=78 NO_DISP=2 ERR=2 COLGADA=0 SEÑAL=0
+--- 5. Shell, PTY y señales externas ---
+shell: 23/24 aprobados; fallos: ['trap_cruzado(139)']
+senales_externas: rc=0 (3/3)
+pty: 4/4 modos
+--- 6. Memoria (WindowServer, t=60..120 s) ---
+t=105 pid=592514 (macOS 276) Pss 66 MB  VmSize: 10112 MB  RssAnon: 35 MB  RssShmem: 9 MB  
+t=110 pid=592514 (macOS 276) Pss 66 MB  VmSize: 10112 MB  RssAnon: 35 MB  RssShmem: 9 MB  
+t=115 pid=592514 (macOS 276) Pss 67 MB  VmSize: 10112 MB  RssAnon: 35 MB  RssShmem: 9 MB  
+t=120 pid=592514 (macOS 276) Pss 66 MB  VmSize: 10107 MB  RssAnon: 34 MB  RssShmem: 9 MB  
+== smaps entre t=60 y t=120
+Anonymous: 35.0 MB -> 35.0 MB (-0.1 MB más), regiones 505 -> 498
+--- 7. Pruebas unitarias Rust (nucleo) ---
+test result: ok. 176 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+--- 8. Limpieza y verificación de /dev/shm ---
+Procesos tahoe-run: 0  PSS_total=0.0 MB  VmRSS_suma=0.0 MB  sesiones_activas=0
+/dev/shm activos:      0 archivos | real=    0.0 MB | aparente=     0.0 MB
+/dev/shm huérfanos:    0 archivos | real=    0.0 MB | aparente=     0.0 MB
+=== RESUMEN BATERÍA: fallos=0 (salidas en /content/diag-lote-red/bateria) ===
+BATERIA_RC=0
+
+=== 5. Verificacion final /dev/shm ===
+Procesos tahoe-run: 0  PSS_total=0.0 MB  VmRSS_suma=0.0 MB  sesiones_activas=0
+/dev/shm activos:      0 archivos | real=    0.0 MB | aparente=     0.0 MB
+/dev/shm huérfanos:    0 archivos | real=    0.0 MB | aparente=     0.0 MB
+SHM_RC=0

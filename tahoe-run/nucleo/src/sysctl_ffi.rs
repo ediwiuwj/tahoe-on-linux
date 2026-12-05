@@ -127,55 +127,90 @@ struct OsBuildCache {
     cargado: bool,
     buf: [u8; 40],
     len: usize,
+    prod: [u8; 40],
+    prod_len: usize,
 }
 
 static OS_BUILD: Cerrojo<OsBuildCache> = Cerrojo::nuevo(OsBuildCache {
     cargado: false,
     buf: [0; 40],
     len: 0,
+    prod: [0; 40],
+    prod_len: 0,
 });
+
+fn cargar_os_version(st: &mut OsBuildCache) {
+    if st.cargado {
+        return;
+    }
+    st.cargado = true;
+    let mut def_build = b"25G83".as_slice();
+    let mut def_prod = b"26.6.2".as_slice();
+    let mut enc_build = [0u8; 40];
+    let mut enc_blen = 0usize;
+    let mut enc_prod = [0u8; 40];
+    let mut enc_plen = 0usize;
+    // SAFETY: `tahoe_root` es fijo desde el arranque.
+    let rp = unsafe { tahoe_root };
+    if !rp.is_null() {
+        // SAFETY: `rp` es una cadena C válida.
+        let rb = unsafe { CStr::from_ptr(rp) }.to_bytes();
+        let mut ruta = [0u8; 4200];
+        let mut pos = 0usize;
+        for parte in [rb, b"/System/Library/CoreServices/SystemVersion.plist".as_slice()] {
+            let k = parte.len().min(ruta.len() - 1 - pos);
+            ruta[pos..pos + k].copy_from_slice(&parte[..k]);
+            pos += k;
+        }
+        ruta[pos] = 0;
+        let mut xml = [0u8; 4096];
+        if let Some(n) = leer_archivo(ruta.as_ptr().cast(), &mut xml) {
+            if let Some(bv) = crate::iokit_linux::extraer_build_version_plist(&xml[..n]) {
+                let k = bv.len().min(enc_build.len() - 1);
+                enc_build[..k].copy_from_slice(&bv[..k]);
+                enc_blen = k;
+            }
+            if let Some(pv) = crate::iokit_linux::extraer_product_version_plist(&xml[..n]) {
+                let k = pv.len().min(enc_prod.len() - 1);
+                enc_prod[..k].copy_from_slice(&pv[..k]);
+                enc_plen = k;
+            }
+        }
+    }
+    if enc_blen > 0 {
+        def_build = &enc_build[..enc_blen];
+    }
+    if enc_plen > 0 {
+        def_prod = &enc_prod[..enc_plen];
+    }
+    let kb = def_build.len().min(st.buf.len() - 1);
+    st.buf[..kb].copy_from_slice(&def_build[..kb]);
+    st.buf[kb] = 0;
+    st.len = kb;
+    let kp = def_prod.len().min(st.prod.len() - 1);
+    st.prod[..kp].copy_from_slice(&def_prod[..kp]);
+    st.prod[kp] = 0;
+    st.prod_len = kp;
+}
 
 /// Lee `ProductBuildVersion` desde `$TAHOE_ROOT/System/Library/CoreServices/SystemVersion.plist`
 /// (p. ej. `25G342` en macOS 26.7.3 completo o `25G83` en Recovery) y lo guarda en `out`.
 pub(crate) fn os_build_version_en(out: &mut [u8; 40]) -> usize {
     let mut st = OS_BUILD.bloquear();
-    if !st.cargado {
-        st.cargado = true;
-        let mut def = b"25G83".as_slice();
-        let mut encontrado = [0u8; 40];
-        let mut elen = 0usize;
-        // SAFETY: `tahoe_root` es fijo desde el arranque.
-        let rp = unsafe { tahoe_root };
-        if !rp.is_null() {
-            // SAFETY: `rp` es una cadena C válida.
-            let rb = unsafe { CStr::from_ptr(rp) }.to_bytes();
-            let mut ruta = [0u8; 4200];
-            let mut pos = 0usize;
-            for parte in [rb, b"/System/Library/CoreServices/SystemVersion.plist".as_slice()] {
-                let k = parte.len().min(ruta.len() - 1 - pos);
-                ruta[pos..pos + k].copy_from_slice(&parte[..k]);
-                pos += k;
-            }
-            ruta[pos] = 0;
-            let mut xml = [0u8; 4096];
-            if let Some(n) = leer_archivo(ruta.as_ptr().cast(), &mut xml) {
-                if let Some(bv) = crate::iokit_linux::extraer_build_version_plist(&xml[..n]) {
-                    let k = bv.len().min(encontrado.len() - 1);
-                    encontrado[..k].copy_from_slice(&bv[..k]);
-                    elen = k;
-                }
-            }
-        }
-        if elen > 0 {
-            def = &encontrado[..elen];
-        }
-        let k = def.len().min(st.buf.len() - 1);
-        st.buf[..k].copy_from_slice(&def[..k]);
-        st.buf[k] = 0;
-        st.len = k;
-    }
+    cargar_os_version(&mut st);
     let k = st.len.min(out.len() - 1);
     out[..k].copy_from_slice(&st.buf[..k]);
+    out[k] = 0;
+    k
+}
+
+/// Lee `ProductVersion` desde `$TAHOE_ROOT/System/Library/CoreServices/SystemVersion.plist`
+/// (p. ej. `26.7.3` en macOS completo o `26.6.2` en Recovery) y lo guarda en `out`.
+fn os_product_version_en(out: &mut [u8; 40]) -> usize {
+    let mut st = OS_BUILD.bloquear();
+    cargar_os_version(&mut st);
+    let k = st.prod_len.min(out.len() - 1);
+    out[..k].copy_from_slice(&st.prod[..k]);
     out[k] = 0;
     k
 }
@@ -1269,7 +1304,13 @@ pub unsafe extern "C" fn bsd_sysctl(c: *mut Ctx) -> c_long {
                     return sc_out(c, &v.to_ne_bytes());
                 }
                 Kind::Quad => {
-                    let v = valor_entero_resuelto(e, ncpu, mem);
+                    let v = if e.mib == [201, 0x7230] || e.mib == [CTL_HW, 15] || e.mib == [CTL_HW, 18] {
+                        // SAFETY: `tsc_hz` se inicializa una vez al construir el commpage.
+                        let hz = unsafe { crate::main_ffi::tsc_hz };
+                        if hz != 0 { hz as i64 } else { 2_000_000_000i64 }
+                    } else {
+                        valor_entero_resuelto(e, ncpu, mem)
+                    };
                     return sc_out(c, &v.to_ne_bytes());
                 }
                 Kind::Str => {
@@ -1288,6 +1329,21 @@ pub unsafe extern "C" fn bsd_sysctl(c: *mut Ctx) -> c_long {
                         let mut bv = [0u8; 40];
                         let l = os_build_version_en(&mut bv);
                         return sc_out(c, &bv[..=l]);
+                    }
+                    if e.mib == [CTL_KERN, 0x7001] || e.mib == [201, 0x7207] {
+                        let mut pv = [0u8; 40];
+                        let l = os_product_version_en(&mut pv);
+                        return sc_out(c, &pv[..=l]);
+                    }
+                    if e.mib == [201, 0x7206] {
+                        let mut pv = [0u8; 40];
+                        let l = os_product_version_en(&mut pv);
+                        let mm = crate::iokit_linux::version_mayor_menor(&pv[..l]);
+                        let mut ios = [0u8; 40];
+                        let k = mm.len().min(ios.len() - 1);
+                        ios[..k].copy_from_slice(&mm[..k]);
+                        ios[k] = 0;
+                        return sc_out(c, &ios[..=k]);
                     }
                     let slice_str: &[u8] = if e.mib == [CTL_HW, 2] || e.name == b"hw.product" {
                         // SAFETY: literales C estáticos NUL-terminados.

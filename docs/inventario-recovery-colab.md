@@ -147,6 +147,47 @@ Resultados medidos:
 
 El registro está en [validacion_vmmap.out](../tools/colab/logs/validacion_vmmap.out).
 
+## Inventario total de 1 167 programas y pila de shell/red en macOS 26.7.3 (`25G342`)
+
+Colab CPU x86_64 con RAM ampliada (~50 GiB), Linux `6.6.159+`, `rustc 1.100.1`, Clang 18.1.3, sobre macOS 26.7.3 (`25G342`) completo en overlay nativo `/content/macos26-completo` (sin `fuse2fs`). Binario medido con SHA-256 `d5933fc03aed35f9d47ac644bc57e861f2d6994aeb831b1eecf4dd44760881b2`.
+
+`cargo test --lib` terminó con **176/176** pruebas en 0,30 s, con los mismos 17 avisos `suspicious definition` de `read`/`write` y ningún aviso nuevo.
+
+### Cambios incluidos en este lote
+
+- **`sysctl` dinámico de versión y reloj (`sysctl.rs`, `sysctl_ffi.rs`, `iokit_linux.rs`):** lectura real de `ProductVersion` desde `SystemVersion.plist` para `kern.osproductversion` (`26.7.3`), `kern.osproductversioncompat` (`26.7.3`) y `kern.iossupportversion` (`26.7`), además de `machdep.tsc.frequency`/`hw.{cpu,tb}frequency` desde `tsc_hz` y `net.necp.drop_dest_level`.
+- **Señales síncronas y cancelación POSIX (`proc_ffi.rs`):** `bsd 330 __sigwait`, `bsd 422 __sigwait_nocancel`, `bsd 333 __pthread_canceled` y desvío vía `tgkill` en `bsd_kill` hacia el hilo en `sigwait`, eliminando la muerte por `SIGTERM (143)` de `dig`/`nslookup`/`nsupdate`.
+- **Sistema de archivos (`fs2_ffi.rs`):** `bsd 78 mincore`, `bsd 245 ffsctl` (`-ENOTSUP`), `bsd 455 vfs_purge` (`sync`) y `bsd 462 clonefileat` (`FICLONE` con respaldo de copia, soporte de enlaces simbólicos, `O_EXCL` y protección `ro` de `/Volumes/Linux`).
+- **Mach de host, procesadores, zonas y puertos (`mach_ffi.rs`):** trampa `59 swtch_pri`, `host_info` sabores `2` (`HOST_LOAD_INFO`) y `12` (`HOST_PREFERRED_USER_ARCH`), y MIG `201` (`host_kernel_version`), `213` (`processor_set_default`), `227` (`mach_memory_info`), `407` (`host_processors`), `412` (`host_get_special_port`), `425` (`kext_request`), `3002` (`processor_info`), `3223` (`mach_port_space_info`), `3230` (`mach_port_kobject` 48 B), `3460`/`3630` (`{task,thread}_get_exception_ports_info`), `3625` (`thread_get_special_port`), `4000` (`processor_set_statistics`) y `4009` (`processor_set_info` sabores `1|5` y `4`).
+- **IOKit de red (`iokit_ffi.rs`, `iokit_linux.rs`):** árbol `IONetworkStack` + `IOPCIDevice(GIGE)` + `IOEthernetController` + `IOEthernetInterface` (`en0`) con la dirección MAC real leída de `/sys/class/net/<if>/address`, desbloqueando `InterfaceNamer` de `configd` y `networksetup -listallhardwareports`.
+- **NECP y descriptores protegidos (`net_ffi.rs`):** `bsd 501 necp_open`, `bsd 502 necp_client_action` (verificando ruta por defecto real en `/proc/net/route`), `bsd 522/523 necp_session_{open,action}` y `bsd 444 change_fdguard_np`.
+
+### Resultados medidos
+
+- **Inventario total de 1 167 programas (`tools/inventario_total.sh`, antes → después):**
+  - `funciona`: **335 → 340**
+  - `pide argumentos`: **354 → 353**
+  - `otro error`: **368 → 361**
+  - `error del emulador`: **5 → 3** (`zprint` y `purge` corregidos; solo quedan `apfs_unlockfv`, `nfsstat` y `accton`, dependientes de syscalls/servicios de kernel ausentes en Linux)
+  - `se cae`: **5 → 2** (`avbdiagnose`, `nslookup`, `nsupdate` y `wish8.5` dejaron de caer; solo quedan `powermetrics` —ahora tras pasar `machdep.tsc.frequency`— y `snmptrapd`)
+  - `cuelga`: **40 → 48** (herramientas interactivas/daemons/red sin argumentos, incluido `avbdiagnose` al dejar de caer)
+  - `saltada`: **60 → 60**
+- **Pruebas dedicadas (registradas en el log):**
+  - Sin `--launchd`, `rc=0`: `sysctl` (`26.7.3` / `25G342` / `26.7` / `2200000519`), `hostinfo` (8 CPUs, `50.99 gigabytes`), `cpuctl` (`CPU0..CPU7 online`), `zprint`, `purge`, `lsmp -p $$`, `cp -c` (`CLONE_OK`), `scutil -r 8.8.8.8` (`Reachable`), `dig @8.8.8.8 +short example.com`, `nslookup example.com 8.8.8.8`, `nsupdate < /dev/null`, `zsh` y `sqlite3`. (`textutil` sin `--launchd` salió con `rc=134`.)
+  - Con `--launchd`: `networksetup -listallhardwareports` mostró `Ethernet / en0 / 02:42:ac:1c:00:0c`, `scutil -r 8.8.8.8` devolvió `Reachable`, `perl` DNS resolvió `104.20.23.154` y `host example.com` resolvió registros A y AAAA. En el guion automático `curl https://example.com` agotó el plazo de resolución (`rc=28`) mientras `mDNSResponder` aún no recibía la propagación automática de `configd`/`IPMonitor` (pendiente de automatizar en el arranque de red).
+- **`bateria.sh` en modo completo (`REPETICIONES=2`, `MEM_T1=60`, `MEM_T2=120`):** **`fallos=0`**:
+  - `discos.sh`: `salida 0`, `VEREDICTO: correcto`.
+  - `diskutil_completo.sh`: **11/11** (`fallos=0`, capacidades APFS `23852486656`, `1112174592`, `5790617600` B).
+  - `iokit_linux.sh`: **9/9** (`fallos=0`).
+  - `llaveros.sh`: OK (`System unlock is working`).
+  - `shell_survey.sh` (82 órdenes x2): **78 OK / 2 NO_DISP / 2 ERR / 0 COLGADA / 0 SEÑAL en ambas pasadas**.
+  - Shell 23/24 (`trap_cruzado(139)`), señales externas 3/3, PTY 4/4.
+  - `WindowServer`: `Anonymous 35.0 → 35.0 MB` (`-0.1 MB`, regiones `505 → 498`, `Pss 66 MB`).
+  - `cargo test --lib`: **176/176** (`0.30 s`).
+  - `/dev/shm`: **0 procesos, 0 archivos activos, 0 huérfanos** (`SHM_RC=0`).
+
+El registro está en [validacion_shell_red.out](../tools/colab/logs/validacion_shell_red.out).
+
 ## Pendiente
 
 Determinar por qué el estado de los discos anunciado a `diskutil` varía entre arranques consecutivos y diagnosticar el bloqueo intermitente de llaveros. La comparación A/B no reproduce una regresión exclusiva del commit de JXA, pero tampoco permite dar la batería de Recovery por estable.

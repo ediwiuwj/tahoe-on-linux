@@ -2930,6 +2930,7 @@ impl IoState {
         self.p_str(smc, b"IOClass", b"AppleSMC");
 
         self.io_disks(pci);
+        self.io_network(res, pci);
         self.io_linux_bridge(plat, ncpu, mem);
         self.io_nvram_boot(opt);
 
@@ -2955,6 +2956,81 @@ impl IoState {
         );
         self.p_cstr(usbc, b"name", b"XHC1");
         self.p_u32(usbc, b"class-code", 0x0c0330);
+    }
+
+    fn io_network(&mut self, res: usize, pci: usize) {
+        let mut mac = [0x02u8, 0x00, 0x00, 0x00, 0x00, 0x01];
+        for cand in [
+            c"/sys/class/net/eth0/address",
+            c"/sys/class/net/enp0s3/address",
+            c"/sys/class/net/enp0s25/address",
+            c"/sys/class/net/wlan0/address",
+        ] {
+            let mut b = [0u8; 64];
+            if let Some(n) = rd_file_all(cand, &mut b) {
+                if let Some(m) = crate::iokit_linux::parsear_mac_linux(&b[..n]) {
+                    mac = m;
+                    break;
+                }
+            }
+        }
+        let nstack = self.ent_add(
+            res as i32,
+            b"IONetworkStack",
+            b"IONetworkStack",
+            b"IORegistryEntry IOService",
+            b"",
+            PL_SERVICE,
+            true,
+        );
+        self.p_str(nstack, b"IOClass", b"IONetworkStack");
+
+        let nic_pci = self.ent_add(
+            pci as i32,
+            b"GIGE",
+            b"IOPCIDevice",
+            b"IORegistryEntry IOService",
+            b"190000",
+            PL_SERVICE | PL_DT,
+            false,
+        );
+        self.p_cstr(nic_pci, b"name", b"ethernet");
+        self.p_u32(nic_pci, b"class-code", 0x020000);
+        self.p_data(nic_pci, b"built-in", &[1u8]);
+
+        let ctrl = self.ent_add(
+            nic_pci as i32,
+            b"TahoeEthernetController",
+            b"IOEthernetController",
+            b"IORegistryEntry IOService IONetworkController",
+            b"",
+            PL_SERVICE,
+            true,
+        );
+        self.p_str(ctrl, b"IOClass", b"IOEthernetController");
+        self.p_data(ctrl, b"IOMACAddress", &mac);
+        self.p_bool(ctrl, b"IOBuiltin", true);
+        self.p_bool(ctrl, b"IOLinkStatus", true);
+
+        let iface = self.ent_add(
+            ctrl as i32,
+            b"en0",
+            b"IOEthernetInterface",
+            b"IORegistryEntry IOService IONetworkInterface",
+            b"",
+            PL_SERVICE,
+            true,
+        );
+        self.p_str(iface, b"IOClass", b"IOEthernetInterface");
+        self.p_str(iface, b"BSD Name", b"en0");
+        self.p_str(iface, b"IOInterfaceNamePrefix", b"en");
+        self.p_num(iface, b"IOInterfaceUnit", 0, 32);
+        self.p_num(iface, b"IOInterfaceType", 6, 32);
+        self.p_num(iface, b"IOMediaAddressLength", 6, 32);
+        self.p_num(iface, b"IOMaxTransferUnit", 1500, 32);
+        self.p_bool(iface, b"IOPrimaryInterface", true);
+        self.p_bool(iface, b"IOBuiltin", true);
+        self.p_data(iface, b"IOMACAddress", &mac);
     }
 
     fn ent_in(&self, i: usize, plane: u32) -> bool {
