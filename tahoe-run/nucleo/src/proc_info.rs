@@ -1547,5 +1547,11 @@ mod tests {
         let _ = esc.empujar(b"00400000-00405000 r-xp 00000000 08:01 1 /bin/bash\n", 0);
         assert_eq!(esc.cerrar(0x0050_0000).unwrap_err(), 1);
         assert_eq!(esc.cerrar(MACH_VM_MAX_ADDRESS).unwrap_err(), 1);
+
+        let mut esc = EscannerMapas::nuevo();
+        let alta = b"7ffffffff000-800000001000 rw-p 00000000 00:00 0\n";
+        let cerca = esc.empujar(alta, 0x7fff_ffff_f000).expect("alta").expect("aceptada");
+        assert_eq!(cerca.start, 0x7fff_ffff_f000);
+        assert_eq!(cerca.end, MACH_VM_MAX_ADDRESS);
     }
 }

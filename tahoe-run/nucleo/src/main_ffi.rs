@@ -77,7 +77,7 @@ const MAP_FIXED_NOREPLACE: c_int = 0x10_0000;
 const MAP_FAILED: *mut u8 = (!0usize) as *mut u8;
 
 const O_RDONLY: c_int = 0;
-const ENOENT: c_int = 2;
+const EFAULT: c_int = 14;
 const O_WRONLY: c_int = 1;
 const O_RDWR: c_int = 2;
 const O_CREAT: c_int = 0o100;
@@ -1230,7 +1230,8 @@ pub unsafe extern "C" fn safe_read(addr: u64, buf: *mut c_void, len: usize) -> i
             )
         };
         if n <= 0 {
-            return if done > 0 { done as isize } else { -1 };
+            // `-EFAULT`, no `-1`: el llamador no debe leerlo como `EPERM`.
+            return if done > 0 { done as isize } else { -(EFAULT as isize) };
         }
         done += n as usize;
     }
@@ -1256,7 +1257,7 @@ pub(crate) unsafe fn leer_memoria_pid(pid: i32, addr: u64, buf: *mut c_void, len
     // SAFETY: `proc_dir` resuelve `/proc/<hp>` o `/proc/<hp>/task/<tid>` (p. ej. PID 1 cuyo hilo líder terminó).
     unsafe {
         if proc_dir(pid, dir.as_mut_ptr(), dir.len()) != 0 {
-            return -(ENOENT as isize);
+            return -(ESRCH as isize);
         }
         snprintf(path.as_mut_ptr(), path.len(), c"%s/mem".as_ptr(), dir.as_ptr());
         let fd = open(path.as_ptr(), O_RDONLY | O_CLOEXEC);
@@ -1268,7 +1269,7 @@ pub(crate) unsafe fn leer_memoria_pid(pid: i32, addr: u64, buf: *mut c_void, len
                 path.as_ptr(),
                 e,
             );
-            return if e > 0 { -(e as isize) } else { -1 };
+            return if e > 0 { -(e as isize) } else { -(EFAULT as isize) };
         }
         let mut done = 0usize;
         while done < len {
@@ -1281,7 +1282,7 @@ pub(crate) unsafe fn leer_memoria_pid(pid: i32, addr: u64, buf: *mut c_void, len
             if n < 0 {
                 let e = *__errno_location();
                 close(fd);
-                return if e > 0 { -(e as isize) } else { -1 };
+                return if e > 0 { -(e as isize) } else { -(EFAULT as isize) };
             }
             if n == 0 {
                 close(fd);
@@ -1311,7 +1312,7 @@ pub(crate) unsafe fn escribir_memoria_pid(pid: i32, addr: u64, buf: *const c_voi
     // SAFETY: `proc_dir` resuelve `/proc/<hp>` o `/proc/<hp>/task/<tid>`.
     unsafe {
         if proc_dir(pid, dir.as_mut_ptr(), dir.len()) != 0 {
-            return -(ENOENT as isize);
+            return -(ESRCH as isize);
         }
         snprintf(path.as_mut_ptr(), path.len(), c"%s/mem".as_ptr(), dir.as_ptr());
         let fd = open(path.as_ptr(), O_RDWR | O_CLOEXEC);
@@ -1323,7 +1324,7 @@ pub(crate) unsafe fn escribir_memoria_pid(pid: i32, addr: u64, buf: *const c_voi
                 path.as_ptr(),
                 e,
             );
-            return if e > 0 { -(e as isize) } else { -1 };
+            return if e > 0 { -(e as isize) } else { -(EFAULT as isize) };
         }
         let mut done = 0usize;
         while done < len {
@@ -1336,7 +1337,7 @@ pub(crate) unsafe fn escribir_memoria_pid(pid: i32, addr: u64, buf: *const c_voi
             if n < 0 {
                 let e = *__errno_location();
                 close(fd);
-                return if e > 0 { -(e as isize) } else { -1 };
+                return if e > 0 { -(e as isize) } else { -(EFAULT as isize) };
             }
             if n == 0 {
                 close(fd);
@@ -1365,7 +1366,7 @@ pub unsafe extern "C" fn safe_write(addr: u64, buf: *const c_void, len: usize) -
             )
         };
         if n <= 0 {
-            return if done > 0 { done as isize } else { -1 };
+            return if done > 0 { done as isize } else { -(EFAULT as isize) };
         }
         done += n as usize;
     }
