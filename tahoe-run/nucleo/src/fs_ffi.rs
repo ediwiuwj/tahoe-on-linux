@@ -3718,6 +3718,10 @@ unsafe extern "C" fn bsd_openat(c: *mut Ctx) -> c_long {
         let f = unsafe { fsevents_open() };
         return if f < 0 { -D_ENOENT } else { c_long::from(f) };
     }
+    if super::fs::es_dev_bpf(p) {
+        let f = super::net_ffi::bpf_open();
+        return if f < 0 { -D_ENOENT } else { c_long::from(f) };
+    }
     let dfd = dirfd_a_linux(a[0] as i32);
     // SAFETY: `darwin_open_flags` es pura sobre enteros.
     let flags = unsafe { darwin_open_flags(a[2] as c_int) };

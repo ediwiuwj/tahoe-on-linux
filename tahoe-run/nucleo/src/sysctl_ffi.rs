@@ -664,6 +664,18 @@ fn fmt_usize(mut v: usize, buf: &mut [u8; 16]) -> &[u8] {
     &buf[k..]
 }
 
+/// Devuelve `(ifindex, mac, has_mac)` de la interfaz `en0` real en Linux.
+pub(crate) fn en0_info() -> (u32, [u8; 6], bool) {
+    let mut v = [NIF0; 32];
+    let n = nif_list(&mut v);
+    for item in &v[..n] {
+        if cstr_bytes(&item.dname) == b"en0" {
+            return (item.idx, item.mac, item.has_mac);
+        }
+    }
+    (0, [0; 6], false)
+}
+
 /// Traduce un nombre de interfaz estilo macOS (`lo0`, `en0`...) al nombre de Linux.
 ///
 /// # Safety
@@ -1304,7 +1316,10 @@ pub unsafe extern "C" fn bsd_sysctl(c: *mut Ctx) -> c_long {
                     return sc_out(c, &v.to_ne_bytes());
                 }
                 Kind::Quad => {
-                    let v = if e.mib == [201, 0x7230] || e.mib == [CTL_HW, 15] || e.mib == [CTL_HW, 18] {
+                    let v = if matches!(
+                        e.mib,
+                        [201, 0x7230] | [CTL_HW, 15] | [CTL_HW, 18] | [CTL_HW, 0x710d] | [CTL_HW, 0x710e]
+                    ) {
                         // SAFETY: `tsc_hz` se inicializa una vez al construir el commpage.
                         let hz = unsafe { crate::main_ffi::tsc_hz };
                         if hz != 0 { hz as i64 } else { 2_000_000_000i64 }

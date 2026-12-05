@@ -2588,6 +2588,13 @@ unsafe extern "C" fn bsd_write(c: *mut Ctx) -> c_long {
         if r < 0 {
             -c_long::from(darwin_errno(host_errno()))
         } else {
+            if r >= 42 && crate::net_ffi::bpf_activo() {
+                let mut hdr = [0u8; 64];
+                let want = (r as usize).min(hdr.len());
+                if safe_read((*c).a[1], hdr.as_mut_ptr().cast(), want) == want as isize {
+                    crate::net_ffi::bpf_post_write(fd as c_int, &hdr[..want]);
+                }
+            }
             r
         }
     }
@@ -2673,6 +2680,10 @@ unsafe extern "C" fn bsd_open(c: *mut Ctx) -> c_long {
         }
         if cstr_bytes(path.as_ptr()) == b"/dev/fsevents" {
             let f = fsevents_open();
+            return if f < 0 { -D_ENOENT } else { c_long::from(f) };
+        }
+        if crate::fs::es_dev_bpf(cstr_bytes(path.as_ptr())) {
+            let f = crate::net_ffi::bpf_open();
             return if f < 0 { -D_ENOENT } else { c_long::from(f) };
         }
         let dflags = (*c).a[1] as c_int;

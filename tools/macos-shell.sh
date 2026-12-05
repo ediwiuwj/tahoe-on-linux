@@ -103,6 +103,9 @@ if [ -z "$WITH_LAUNCHD" ]; then
 	   { [ ! -d "$ROOT/tmp" ] || [ ! -f "$ROOT/etc/hosts" ]; }; then
 		printf '%s\n' 'Aviso: faltan /tmp o /etc/hosts en el invitado. Si la Recovery está recién extraída, prepara el volumen Data según el README (sección «Probarlo»).' >&2
 	fi
+	if [ "${TAHOE_NET_SYNC:-1}" != 0 ] && [ -f "$TOOLS/sync_red_macos.py" ]; then
+		python3 "$TOOLS/sync_red_macos.py" --solo-resolv "$ROOT" 2>/dev/null || true
+	fi
 	exec env -i "${MACOS_ENV[@]}" "$RUN" "${SHELL_ARGS[@]}"
 fi
 
@@ -159,6 +162,9 @@ if ! unshare "${UNSHARE_ARGS[@]}" true 2>/dev/null; then
 fi
 
 if [ -z "$L" ]; then
+	if [ "${TAHOE_NET_SYNC:-1}" != 0 ] && [ -f "$TOOLS/sync_red_macos.py" ]; then
+		python3 "$TOOLS/sync_red_macos.py" "$ROOT" 2>/dev/null || true
+	fi
 	start_gpu_server
 	rm -f /dev/shm/tahoe-guard-stop
 	"$TOOLS/mem_guard.sh" & GUARD=$!

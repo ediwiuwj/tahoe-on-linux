@@ -1,0 +1,267 @@
+=== Validacion Red/DNS Automatica (BPF ARP + SIOC + PF_ROUTE) + powermetrics en Colab (nativo /content, sin fuse2fs) ===
+Sat Dec  5 11:19:51 PM UTC 2026
+Linux 2cb2c3a6a1b5 6.6.159+ #1 SMP Thu Oct 22 03:07:54 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+overlay         226G   32G  195G  14% /
+
+=== 1. cargo test --lib + warnings ===
+test sysctl::tests::parsers_proc_loadavg_swap_y_route ... ok
+test sysctl::tests::smbios_y_boot_session ... ok
+test sysctl::tests::recorrido_completo_de_mib_en_orden_estricto ... ok
+test rwlock::pruebas::varias_direcciones_y_tabla_llena ... ok
+test candado::pruebas::exclusion_entre_hilos ... ok
+test candado::pruebas::exclusion_entre_procesos ... ok
+test candado::pruebas::espera_con_aviso_y_con_plazo ... ok
+test candado::pruebas::dueno_muerto_se_recupera ... ok
+test candado::pruebas::dueno_zombi_se_recupera ... ok
+
+test result: ok. 177 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+
+--- warning counts ---
+      1 warning: `nucleo` (lib test) generated 17 warnings
+     13 warning: suspicious definition of the runtime `read` symbol used by the standard library
+      4 warning: suspicious definition of the runtime `write` symbol used by the standard library
+
+=== 2. build.sh + SHA-256 ===
+-rwxr-xr-x 1 root root 10126288 Dec  5 23:10 /content/work/tahoe-run/tahoe-run
+4f31e495bd783a3a235d0d7dac0461161c0a6277b5ffb4bb20ea29af2d63f104  /content/work/tahoe-run/tahoe-run
+
+=== 3. powermetrics, snmptrapd y DNS directo (sin --launchd) ===
+--- powermetrics -n 1 -i 100 ---
+Machine model: MacBookPro16,1
+OS version: 25G342
+Boot time: Sat Dec  5 14:08:29 2026
+**** Processor usage ****
+**** SMC sensors ****
+PM_RC=0
+--- snmptrapd -v ---
+NET-SNMP Version:  5.6.2.1
+Web:               http://www.net-snmp.org/
+Email:             net-snmp-coders@lists.sourceforge.net
+SNMP_V_RC=0
+--- dig +short example.com (sin launchd) ---
+172.66.147.243
+104.20.23.154
+DIG_RC=0
+--- host example.com (sin launchd) ---
+example.com has address 172.66.147.243
+example.com has address 104.20.23.154
+example.com has IPv6 address 2606:4700:10::ac42:93f3
+example.com has IPv6 address 2606:4700:10::6814:179a
+example.com mail is handled by 0 .
+HOST_RC=0
+
+=== 4. Arranque limpio con --launchd (borrando preferences/NetworkInterfaces/resolv.conf antes) ===
+launchd arrancado (pid 428316 en Linux); esperando 24 s a los servicios...
+--- networksetup -listallhardwareports ---
+
+Hardware Port: Ethernet
+Device: en0
+Ethernet Address: 02:42:ac:1c:00:0c
+
+VLAN Configurations
+===================
+--- ipconfig getsummary en0 ---
+<dictionary> {
+  IPv4 : <array> {
+    0 : <dictionary> {
+      Addresses : <array> {
+        0 : 172.28.0.12
+      }
+      ChildServiceID : LINKLOCAL-en0
+      ConfigMethod : Manual
+      IsPublished : TRUE
+      ManualAddress : 172.28.0.12
+      ManualSubnetMask : 255.255.0.0
+      Router : 172.28.0.1
+      RouterARPVerified : TRUE
+      ServiceID : 063639D9-D141-498F-BCA2-C4D139EFF32D
+      SubnetMasks : <array> {
+        0 : 255.255.0.0
+      }
+    }
+    1 : <dictionary> {
+      ConfigMethod : LinkLocal
+      IsPublished : FALSE
+      LastFailureStatus : address in use
+      ParentServiceID : 063639D9-D141-498F-BCA2-C4D139EFF32D
+      ServiceID : LINKLOCAL-en0
+    }
+  }
+  IPv6 : <array> {
+    0 : <dictionary> {
+      ConfigMethod : Automatic
+      DHCPv6 : <dictionary> {
+        Mode : None
+        State : Inactive
+      }
+      IsPublished : FALSE
+      RTADV : <dictionary> {
+        State : Inactive
+      }
+      ServiceID : 063639D9-D141-498F-BCA2-C4D139EFF32D
+    }
+  }
+  InterfaceType : Ethernet
+  LinkStatusActive : TRUE
+}
+--- scutil list ---
+  subKey [0] = Plugin:IPConfiguration
+  subKey [1] = Plugin:InterfaceNamer
+  subKey [2] = Plugin:KernelEventMonitor
+  subKey [3] = Setup:
+  subKey [4] = Setup:/
+  subKey [5] = Setup:/Network/Global/IPv4
+  subKey [6] = Setup:/Network/Service/063639D9-D141-498F-BCA2-C4D139EFF32D
+  subKey [7] = Setup:/Network/Service/063639D9-D141-498F-BCA2-C4D139EFF32D/DNS
+  subKey [8] = Setup:/Network/Service/063639D9-D141-498F-BCA2-C4D139EFF32D/IPv4
+  subKey [9] = Setup:/Network/Service/063639D9-D141-498F-BCA2-C4D139EFF32D/IPv6
+  subKey [10] = Setup:/Network/Service/063639D9-D141-498F-BCA2-C4D139EFF32D/Interface
+  subKey [11] = Setup:/Network/Service/063639D9-D141-498F-BCA2-C4D139EFF32D/Proxies
+  subKey [12] = State:/IOKit/LowBatteryWarning
+  subKey [13] = State:/IOKit/PowerManagement/CurrentSettings
+  subKey [14] = State:/IOKit/PowerManagement/SystemLoad
+  subKey [15] = State:/IOKit/PowerManagement/SystemLoad/Detailed
+  subKey [16] = State:/Network/Global/DNS
+  subKey [17] = State:/Network/Global/IPv4
+  subKey [18] = State:/Network/Global/Proxies
+  subKey [19] = State:/Network/Interface
+  subKey [20] = State:/Network/Interface/en0/IPConfigurationBusy
+  subKey [21] = State:/Network/Interface/en0/IPv4
+  subKey [22] = State:/Network/Interface/lo0/IPv4
+  subKey [23] = State:/Network/Interface/lo0/IPv6
+  subKey [24] = State:/Network/MulticastDNS
+  subKey [25] = State:/Network/PrivateDNS
+  subKey [26] = State:/Network/Service/063639D9-D141-498F-BCA2-C4D139EFF32D/IPv4
+  subKey [27] = State:/Network/mDNSResponder/DebugState
+  subKey [28] = com.apple.DirectoryService.NotifyTypeStandard:DirectoryNodeAdded
+  subKey [29] = com.apple.opendirectoryd.node:/Search
+--- scutil --dns ---
+DNS configuration
+
+resolver #1
+  search domain[0] : asia-east1-b.c.codatalab-user-runtimes.internal
+  search domain[1] : c.codatalab-user-runtimes.internal
+  search domain[2] : google.internal
+  nameserver[0] : 127.0.0.11
+  flags    : Request A records
+  reach    : 0x00000002 (Reachable)
+
+resolver #2
+  domain   : local
+  options  : mdns
+  timeout  : 5
+  flags    : Request A records
+  reach    : 0x00000000 (Not Reachable)
+  order    : 300000
+
+resolver #3
+  domain   : 254.169.in-addr.arpa
+  options  : mdns
+  timeout  : 5
+  flags    : Request A records
+  reach    : 0x00000000 (Not Reachable)
+  order    : 300200
+--- scutil -r example.com ---
+Reachable
+--- dscacheutil -q host -a name example.com ---
+name: example.com
+ip_address: 104.20.23.154
+ip_address: 172.66.147.243
+
+--- perl DNS ---
+PERL_FAIL
+--- dig +short example.com ---
+172.66.147.243
+104.20.23.154
+--- curl -fsSLI https://example.com ---
+HTTP/2 200 
+date: Sat, 05 Dec 2026 23:22:21 GMT
+content-type: text/html; charset=utf-8
+server: cloudflare
+last-modified: Fri, 04 Dec 2026 18:02:55 GMT
+allow: GET, HEAD
+accept-ranges: bytes
+age: 11758
+cf-cache-status: HIT
+cf-ray: a656cadc08e70881-TPE
+alt-svc: h3=":443"; ma=86400
+
+CURL_RC=0
+--- powermetrics --launchd ---
+Machine model: MacBookPro16,1
+OS version: 25G342
+Boot time: Sat Dec  5 14:08:29 2026
+**** Processor usage ****
+**** SMC sensors ****
+PM_L_RC=0
+
+=== 5. Bateria completa (tools/diag/bateria.sh, modo=completo) ===
+=== BATERÍA TAHOE (modo=completo, objetivo=/content/macos26-completo, reps=2) ===
+--- 1. Discos (discos.sh + diskutil_completo.sh) ---
+== diskutil list: salida 0
+VEREDICTO: correcto (discos anunciados y avisos idle enviados)
+=== DISKUTIL COMPLETO (completo=1, root=/content/macos26-completo) ===
+  [OK] diskutil list -> rc=0
+  [OK] diskutil list muestra disk0, disk1, disk1s1, disk2, disk2s1, disk1s2, disk1s3
+  [OK] diskutil apfs list -> rc=0
+  [OK] APFS Capacity Consumed sin ceros (3 volúmenes: 26604544000, 1112174592, 5790617600 B)
+  [OK] diskutil info / -> rc=0 (contiene disk1s1)
+  [OK] diskutil info /Volumes/Linux -> rc=0 (contiene /Volumes/Linux)
+  [OK] diskutil info /System/Volumes/Data -> rc=0 (contiene disk1s2)
+  [OK] diskutil info /System/Volumes/Preboot -> rc=0 (contiene disk1s3)
+  [OK] diskutil listFilesystems -> rc=0 (incluye APFS)
+  [OK] mount muestra /dev/disk2s1 en /Volumes/Linux (virtiofs)
+  [OK] df -h muestra /Volumes/Linux
+=== RESUMEN DISKUTIL COMPLETO: fallos=0 (salida: /content/diag-red-auto/diskutil_completo.out) ===
+--- 2. Puente IOKit Linux y /Volumes/Linux (iokit_linux.sh) ---
+=== IOKIT LINUX + RAÍZ UNIFICADA (/Volumes/Linux) ===
+  [OK] ioreg TahoeLinuxHostBridge activo con datos en vivo de Linux (modo ro)
+  [OK] ioreg AppleSmartBattery expone fuente de energía Linux
+  [OK] IOKit expone disco puente disk2 / disk2s1
+  [OK] ls /Volumes muestra Linux
+  [OK] lectura de /Volumes/Linux/etc/os-release funciona
+  [OK] cd /Volumes/Linux/etc && pwd -> /Volumes/Linux/etc (F_GETPATH)
+  [OK] protección ro devuelve EROFS tanto en rutas absolutas como relativas
+  [OK] modo --linux-rw escribe y lee archivos reales del anfitrión Linux
+  [OK] modo --sin-linux desactiva /Volumes/Linux y disk2 limpiamente
+=== RESUMEN IOKIT LINUX: fallos=0 (salidas en /content/diag-red-auto/iokit_linux_*.out) ===
+--- 3. Llaveros (llaveros.sh) ---
+create rc=0
+unlock_user rc=0
+add rc=0
+find rc=0 val=w
+Testing system unlock of /Library/Keychains/System.keychain
+(If you are prompted for a passphrase, cancel)
+System unlock is working
+systemkeychain rc=0
+unlock_sys rc=0
+add_sys rc=0
+find_sys rc=0 val=sysw
+Keychain "/Library/Keychains/System.keychain" lock-on-sleep timeout=300s
+info rc=0
+--- 4. Inventario con launchd (shell_survey.sh x2) ---
+recorrido 1: OK=78 NO_DISP=2 ERR=2 COLGADA=0 SEÑAL=0
+recorrido 2: OK=78 NO_DISP=2 ERR=2 COLGADA=0 SEÑAL=0
+--- 5. Shell, PTY y señales externas ---
+shell: 23/24 aprobados; fallos: ['trap_cruzado(139)']
+senales_externas: rc=0 (3/3)
+pty: 4/4 modos
+--- 6. Memoria (WindowServer, t=60..120 s) ---
+t=105 pid=549801 (macOS 260) Pss 67 MB  VmSize: 10119 MB  RssAnon: 35 MB  RssShmem: 9 MB  
+t=110 pid=549801 (macOS 260) Pss 67 MB  VmSize: 10119 MB  RssAnon: 35 MB  RssShmem: 9 MB  
+t=115 pid=549801 (macOS 260) Pss 67 MB  VmSize: 10119 MB  RssAnon: 35 MB  RssShmem: 9 MB  
+t=120 pid=549801 (macOS 260) Pss 67 MB  VmSize: 10119 MB  RssAnon: 35 MB  RssShmem: 9 MB  
+== smaps entre t=60 y t=120
+Anonymous: 35.7 MB -> 35.7 MB (0.0 MB más), regiones 506 -> 505
+--- 8. Limpieza y verificación de /dev/shm ---
+Procesos tahoe-run: 0  PSS_total=0.0 MB  VmRSS_suma=0.0 MB  sesiones_activas=0
+/dev/shm activos:      0 archivos | real=    0.0 MB | aparente=     0.0 MB
+/dev/shm huérfanos:    0 archivos | real=    0.0 MB | aparente=     0.0 MB
+=== RESUMEN BATERÍA: fallos=0 (salidas en /content/diag-red-auto/bateria) ===
+BATERIA_RC=0
+
+=== 6. Verificacion final /dev/shm ===
+Procesos tahoe-run: 0  PSS_total=0.0 MB  VmRSS_suma=0.0 MB  sesiones_activas=0
+/dev/shm activos:      0 archivos | real=    0.0 MB | aparente=     0.0 MB
+/dev/shm huérfanos:    0 archivos | real=    0.0 MB | aparente=     0.0 MB
+SHM_RC=0

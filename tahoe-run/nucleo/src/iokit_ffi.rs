@@ -2960,17 +2960,22 @@ impl IoState {
 
     fn io_network(&mut self, res: usize, pci: usize) {
         let mut mac = [0x02u8, 0x00, 0x00, 0x00, 0x00, 0x01];
-        for cand in [
-            c"/sys/class/net/eth0/address",
-            c"/sys/class/net/enp0s3/address",
-            c"/sys/class/net/enp0s25/address",
-            c"/sys/class/net/wlan0/address",
-        ] {
-            let mut b = [0u8; 64];
-            if let Some(n) = rd_file_all(cand, &mut b) {
-                if let Some(m) = crate::iokit_linux::parsear_mac_linux(&b[..n]) {
-                    mac = m;
-                    break;
+        let (_idx, en0_mac, has_mac) = crate::sysctl_ffi::en0_info();
+        if has_mac {
+            mac = en0_mac;
+        } else {
+            for cand in [
+                c"/sys/class/net/eth0/address",
+                c"/sys/class/net/enp0s3/address",
+                c"/sys/class/net/enp0s25/address",
+                c"/sys/class/net/wlan0/address",
+            ] {
+                let mut b = [0u8; 64];
+                if let Some(n) = rd_file_all(cand, &mut b) {
+                    if let Some(m) = crate::iokit_linux::parsear_mac_linux(&b[..n]) {
+                        mac = m;
+                        break;
+                    }
                 }
             }
         }

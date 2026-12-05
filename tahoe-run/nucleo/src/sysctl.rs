@@ -134,8 +134,13 @@ pub const TABLA: &[Entrada] = &[
     Entrada { name: b"hw.optional.sse4_2", mib: [CTL_HW, 0x710b], kind: Kind::Int, ival: 1, sval: b"" },
     Entrada { name: b"hw.cpufrequency", mib: [CTL_HW, 15], kind: Kind::Quad, ival: 0, sval: b"" },
     Entrada { name: b"hw.tbfrequency", mib: [CTL_HW, 18], kind: Kind::Quad, ival: 0, sval: b"" },
+    Entrada { name: b"hw.packages", mib: [CTL_HW, 0x710c], kind: Kind::Int, ival: 1, sval: b"" },
+    Entrada { name: b"hw.cpufrequency_max", mib: [CTL_HW, 0x710d], kind: Kind::Quad, ival: 0, sval: b"" },
+    Entrada { name: b"hw.cpufrequency_min", mib: [CTL_HW, 0x710e], kind: Kind::Quad, ival: 0, sval: b"" },
     Entrada { name: b"machdep.tsc.frequency", mib: [201, 0x7230], kind: Kind::Quad, ival: 0, sval: b"" },
     Entrada { name: b"net.necp.drop_dest_level", mib: [201, 0x7231], kind: Kind::Int, ival: 0, sval: b"" },
+    Entrada { name: b"machdep.vectors.IPI", mib: [201, 0x7232], kind: Kind::Int, ival: 0, sval: b"" },
+    Entrada { name: b"machdep.vectors.timer", mib: [201, 0x7233], kind: Kind::Int, ival: 0, sval: b"" },
 ];
 
 /// Busca `"<key>": "<valor>"` en un JSON plano de SMBIOS (equivalente exacto a `smbios()`).

@@ -1273,6 +1273,10 @@ fn mig_host_statistics(req: &MachHdr, m: &[u8], r: &mut [u8], is64: bool) -> usi
             }
             cnt = 38;
         }
+    } else if flavor == 6 {
+        // HOST_EXPIRED_TASK_INFO (`TASK_POWER_INFO_V2_COUNT = 24`)
+        out[..24].fill(0);
+        cnt = 24;
     }
 
     if cnt == 0 || (flavor == 2 && is64) || (flavor == 4 && !is64) || cap < 1 {
@@ -1747,6 +1751,7 @@ fn mig_task_info(req: &MachHdr, m: &[u8], r: &mut [u8]) -> usize {
         3 => 4,
         10 => 5,
         2 => 8,
+        26 => 24,
         _ => -1,
     };
     if need > 0 {
@@ -1791,7 +1796,7 @@ fn mig_task_info(req: &MachHdr, m: &[u8], r: &mut [u8]) -> usize {
         st_b[0..4].copy_from_slice(&stm.segundos.to_le_bytes());
         st_b[4..8].copy_from_slice(&stm.microsegundos.to_le_bytes());
 
-        let mut o = [0u8; 64];
+        let mut o = [0u8; 96];
         if flavor == 5 {
             o[4..12].copy_from_slice(&vsz.to_le_bytes());
             o[12..20].copy_from_slice(&rss.to_le_bytes());
@@ -1817,6 +1822,15 @@ fn mig_task_info(req: &MachHdr, m: &[u8], r: &mut [u8]) -> usize {
             let v = [(f[7] + f[9]) as i32, f[9] as i32];
             o[0..4].copy_from_slice(&v[0].to_le_bytes());
             o[4..8].copy_from_slice(&v[1].to_le_bytes());
+        } else if flavor == 26 {
+            let ut_ns = (ut.segundos as u64)
+                .saturating_mul(1_000_000_000)
+                .saturating_add((ut.microsegundos as u64).saturating_mul(1_000));
+            let st_ns = (stm.segundos as u64)
+                .saturating_mul(1_000_000_000)
+                .saturating_add((stm.microsegundos as u64).saturating_mul(1_000));
+            o[0..8].copy_from_slice(&ut_ns.to_le_bytes());
+            o[8..16].copy_from_slice(&st_ns.to_le_bytes());
         }
         let n = reply_begin(r, req, KERN_SUCCESS);
         r[n..n + 4].copy_from_slice(&need.to_le_bytes());

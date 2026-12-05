@@ -11,7 +11,8 @@ use core::{mem, ptr, slice};
 use super::errno::a_darwin as errno_a_darwin;
 use super::net::{
     AF_INET6_LINUX, AF_INET_LINUX, AF_UNIX_LINUX, DarwinTermios, LinuxTermios, TablaKevVendor,
-    icmp_fix, pathconf_valor, recvmsg_flags_a_darwin, sa_in, sa_out, term_to_darwin, term_to_linux,
+    construir_respuesta_arp_bpf, icmp_fix, parsear_mac_proc_arp, pathconf_valor,
+    recvmsg_flags_a_darwin, sa_in, sa_out, term_to_darwin, term_to_linux,
 };
 use super::red::{familia_linux, nucleo_red_msg_flags, opcion_linux};
 use super::runtime_ffi::{
@@ -65,6 +66,7 @@ const TIOCSTI_LINUX: c_ulong = 0x5412;
 const KEV_MAX_FD: usize = 4096;
 const FSEV_MAX_FD: usize = 4096;
 const ICMP_MAX_FD: usize = 4096;
+const BPF_MAX_FD: usize = 4096;
 
 #[repr(C)]
 struct Timeval {
@@ -200,6 +202,29 @@ struct IcmpState {
 static ICMP: Cerrojo<IcmpState> = Cerrojo::nuevo(IcmpState {
     emul: [0; ICMP_MAX_FD],
     id: [0; ICMP_MAX_FD],
+});
+
+struct BpfState {
+    ino: [u64; BPF_MAX_FD],
+    peer: [c_int; BPF_MAX_FD],
+    ifname: [[u8; 16]; BPF_MAX_FD],
+}
+
+static BPF: Cerrojo<BpfState> = Cerrojo::nuevo(BpfState {
+    ino: [0; BPF_MAX_FD],
+    peer: [0; BPF_MAX_FD],
+    ifname: [[0; 16]; BPF_MAX_FD],
+});
+static BPF_OPEN_EVER: AtomicU8 = AtomicU8::new(0);
+
+struct RouteState {
+    ino: [u64; BPF_MAX_FD],
+    peer: [c_int; BPF_MAX_FD],
+}
+
+static ROUTE: Cerrojo<RouteState> = Cerrojo::nuevo(RouteState {
+    ino: [0; BPF_MAX_FD],
+    peer: [0; BPF_MAX_FD],
 });
 
 struct BufTemp(*mut u8, usize);
@@ -348,6 +373,227 @@ fn icmp_id_get(fd: c_int) -> u16 {
         ICMP.bloquear().id[fd as usize]
     } else {
         0
+    }
+}
+
+fn alloc_dgram_pair(nonblock: bool, cloexec_front: bool) -> Result<(c_int, c_int, u64), c_long> {
+    let mut sv = [0 as c_int; 2];
+    if unsafe { socketpair(c_int::from(AF_UNIX_LINUX), SOCK_DGRAM, 0, sv.as_mut_ptr()) } < 0 {
+        return Err(err_darwin());
+    }
+    if sv[0] < 0 || (sv[0] as usize) >= BPF_MAX_FD {
+        unsafe {
+            close(sv[0]);
+            close(sv[1]);
+        }
+        return Err(-D_EMFILE);
+    }
+    unsafe {
+        if nonblock {
+            let fl = fcntl(sv[0], F_GETFL);
+            if fl >= 0 {
+                let _ = fcntl(sv[0], F_SETFL, fl | O_NONBLOCK_LINUX);
+            }
+        }
+        if cloexec_front {
+            let _ = fcntl(sv[0], F_SETFD, FD_CLOEXEC);
+        }
+        let _ = fcntl(sv[1], F_SETFD, FD_CLOEXEC);
+        sv[1] = fd_hi(sv[1]);
+    }
+    let ino = fstat_raw(sv[0]).map_or(0, |(i, _)| i);
+    Ok((sv[0], sv[1], ino))
+}
+
+fn route_socket() -> c_long {
+    let (fd, peer, ino) = match alloc_dgram_pair(true, false) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let mut old_peer = -1;
+    {
+        let mut rt = ROUTE.bloquear();
+        let idx = fd as usize;
+        if rt.ino[idx] != 0 && rt.peer[idx] > 0 {
+            old_peer = rt.peer[idx];
+        }
+        rt.ino[idx] = ino;
+        rt.peer[idx] = peer;
+    }
+    if old_peer > 0 {
+        unsafe { close(old_peer) };
+    }
+    sock_state_new(fd);
+    c_long::from(fd)
+}
+
+/// Abre un descriptor emulado para `/dev/bpf*` (no bloqueante, `SOCK_DGRAM` UNIX).
+#[unsafe(no_mangle)]
+pub extern "C" fn bpf_open() -> c_int {
+    let Ok((fd, peer, ino)) = alloc_dgram_pair(true, true) else {
+        return -1;
+    };
+    let mut old_peer = -1;
+    {
+        let mut b = BPF.bloquear();
+        let idx = fd as usize;
+        if b.ino[idx] != 0 && b.peer[idx] > 0 {
+            old_peer = b.peer[idx];
+        }
+        b.ino[idx] = ino;
+        b.peer[idx] = peer;
+        b.ifname[idx] = *b"en0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    }
+    if old_peer > 0 {
+        unsafe { close(old_peer) };
+    }
+    BPF_OPEN_EVER.store(1, Ordering::Relaxed);
+    fd
+}
+
+/// Comprueba rápido (sin candado) si algún proceso abrió `/dev/bpf*`.
+pub(crate) fn bpf_activo() -> bool {
+    BPF_OPEN_EVER.load(Ordering::Relaxed) != 0
+}
+
+fn leer_proc_pequeno(path: *const c_char, buf: &mut [u8]) -> usize {
+    // SAFETY: `path` es un literal C NUL-terminado y `buf` es escribible.
+    let fd = unsafe { syscall(SYS_OPEN, path, O_RDONLY_CLOEXEC, 0) } as c_int;
+    if fd < 0 {
+        return 0;
+    }
+    let mut tot = 0usize;
+    while tot < buf.len() {
+        // SAFETY: `fd` abierto y `buf[tot..]` escribible.
+        let n = unsafe { syscall(SYS_READ, fd as c_long, buf.as_mut_ptr().add(tot), buf.len() - tot) };
+        if n <= 0 {
+            break;
+        }
+        tot += n as usize;
+    }
+    // SAFETY: cierra `fd`.
+    unsafe { close(fd) };
+    tot
+}
+
+/// Si `fd` es un `/dev/bpf*` virtual y el paquete escrito es una solicitud ARP a puerta,
+/// drena el paquete saliente e inyecta la respuesta ARP con cabecera BPF en el descriptor.
+pub(crate) fn bpf_post_write(fd: c_int, data: &[u8]) {
+    if !bpf_activo() || !is_bpf(fd) {
+        return;
+    }
+    let peer = BPF.bloquear().peer[fd as usize];
+    bpf_drain_peer(peer);
+    if peer <= 0 || data.len() < 42 || data[12..14] != [0x08, 0x06] || data[20..22] != [0, 1] {
+        return;
+    }
+    let tpa = [data[38], data[39], data[40], data[41]];
+    let mut arp_buf = [0u8; 4096];
+    let n = leer_proc_pequeno(c"/proc/net/arp".as_ptr(), &mut arp_buf);
+    let target_mac = parsear_mac_proc_arp(&arp_buf[..n], tpa)
+        .unwrap_or([0x02, 0x00, 0x54, 0x41, 0x48, 0x01]);
+    let ts = super::candado::reloj(0);
+    if let Some(pkt) = construir_respuesta_arp_bpf(data, target_mac, ts.tv_sec as i32, (ts.tv_nsec / 1000) as i32) {
+        // SAFETY: `peer` es un socket UNIX DGRAM válido del par BPF; envía los 60 bytes sin bloquear.
+        unsafe {
+            sendto(
+                peer,
+                pkt.as_ptr().cast(),
+                pkt.len(),
+                MSG_DONTWAIT_LINUX,
+                ptr::null(),
+                0,
+            );
+        }
+    }
+}
+
+fn is_bpf(fd: c_int) -> bool {
+    if fd < 0 || (fd as usize) >= BPF_MAX_FD {
+        return false;
+    }
+    let esperado = BPF.bloquear().ino[fd as usize];
+    if esperado == 0 {
+        return false;
+    }
+    fstat_raw(fd).is_some_and(|(ino, _)| ino == esperado)
+}
+
+fn bpf_drain_peer(peer: c_int) {
+    if peer <= 0 {
+        return;
+    }
+    let mut tmp = [0u8; 512];
+    loop {
+        let n = unsafe { recvfrom(peer, tmp.as_mut_ptr().cast(), tmp.len(), MSG_DONTWAIT_LINUX, ptr::null_mut(), ptr::null_mut()) };
+        if n <= 0 {
+            break;
+        }
+    }
+}
+
+fn bpf_ioctl(fd: c_int, req: u32, arg: u64) -> Option<c_long> {
+    if ((req >> 8) & 0xff) != u32::from(b'B') || !is_bpf(fd) {
+        return None;
+    }
+    let nr = req & 0xff;
+    let len = ((req >> 16) & 0x1fff) as usize;
+    match nr {
+        102 => {
+            // BIOCGBLEN (0x40044266) / BIOCSBLEN (0xc0044266)
+            if (req & 0x8000_0000) != 0 {
+                let v = leer_u32(arg).unwrap_or(4096).clamp(1024, 65536);
+                Some(escribir_u32(arg, v).map_or_else(|e| e, |()| 0))
+            } else {
+                Some(escribir_u32(arg, 4096).map_or_else(|e| e, |()| 0))
+            }
+        }
+        104 => {
+            // BIOCFLUSH
+            let peer = BPF.bloquear().peer[fd as usize];
+            bpf_drain_peer(peer);
+            Some(0)
+        }
+        106 => {
+            // BIOCGDLT -> DLT_EN10MB (1)
+            Some(escribir_u32(arg, 1).map_or_else(|e| e, |()| 0))
+        }
+        107 => {
+            // BIOCGETIF
+            let ifn = BPF.bloquear().ifname[fd as usize];
+            Some(escribir_invitado(arg, &ifn).map_or_else(|e| e, |()| 0))
+        }
+        108 => {
+            // BIOCSETIF
+            let mut ifn = [0u8; 16];
+            if let Err(e) = leer_invitado(arg, &mut ifn) {
+                return Some(e);
+            }
+            BPF.bloquear().ifname[fd as usize] = ifn;
+            Some(0)
+        }
+        113 => {
+            // BIOCVERSION (bv_major=1, bv_minor=1)
+            Some(escribir_invitado(arg, &[1, 0, 1, 0]).map_or_else(|e| e, |()| 0))
+        }
+        121 => {
+            // BIOCGDLTLIST
+            let bfl_len = leer_u32(arg).unwrap_or(0);
+            let mut uptr_b = [0u8; 8];
+            let _ = leer_invitado(arg.wrapping_add(8), &mut uptr_b);
+            let bfl_list = u64::from_ne_bytes(uptr_b);
+            if bfl_list != 0 && bfl_len >= 1 {
+                let _ = escribir_u32(bfl_list, 1);
+            }
+            Some(escribir_u32(arg, 1).map_or_else(|e| e, |()| 0))
+        }
+        _ => {
+            if (req & 0x4000_0000) != 0 && len > 0 && len <= 256 && arg != 0 {
+                let z = [0u8; 256];
+                return Some(escribir_invitado(arg, &z[..len]).map_or_else(|e| e, |()| 0));
+            }
+            Some(0)
+        }
     }
 }
 
@@ -532,6 +778,9 @@ unsafe extern "C" fn net_ioctl(c: *mut Ctx) -> c_long {
     if let Some(r) = fsev_ioctl(fd, req, arg) {
         return r;
     }
+    if let Some(r) = bpf_ioctl(fd, req, arg) {
+        return r;
+    }
     if let Some(r) = tty_ioctl(fd, req, arg) {
         return r;
     }
@@ -560,10 +809,158 @@ unsafe extern "C" fn net_ioctl(c: *mut Ctx) -> c_long {
         if fstat_raw(fd).is_some_and(|(_, mode)| (mode & S_IFMT) == S_IFSOCK) {
             let nr = req & 0xff;
             let len = ((req >> 16) & 0x1fff) as usize;
-            if matches!(nr, 73 | 76 | 81) && len > 16 && len <= 512 {
-                let z = [0u8; 512];
-                return escribir_invitado(arg.wrapping_add(16), &z[..len - 16])
-                    .map_or_else(|e| e, |()| 0);
+            let mut dname = [0u8; 17];
+            if arg != 0 {
+                let _ = leer_invitado(arg, &mut dname[..16]);
+            }
+            let dlen = dname[..16].iter().position(|&b| b == 0).unwrap_or(16);
+            dname[dlen] = 0;
+            let is_lo0 = &dname[..dlen] == b"lo0";
+            let mut lifr = [0u8; 40];
+            let has_lif = unsafe {
+                crate::sysctl_ffi::net_name_to_linux(
+                    dname.as_ptr().cast(),
+                    lifr.as_mut_ptr().cast(),
+                    16,
+                ) == 0
+            };
+            match nr {
+                // SIOCSIFFLAGS(16), SIOCDIFADDR(25), SIOCAIFADDR(26), SIOCAUTOADDR(38),
+                // SIOCPROTOATTACH(80), SIOCSDEFIFACE_IN6(85), SIOCSIFINFO_FLAGS(87),
+                // SIOCPROTOATTACH_IN6(110), SIOCLL_START(130), SIOCSIFCONSTRAINED(205)
+                16 | 25 | 26 | 38 | 80 | 85 | 87 | 110 | 130 | 205 => return 0,
+                // SIOCGIFFLAGS(17)
+                17 if len >= 20 => {
+                    let df: i16 = if has_lif && unsafe { ioctl(fd, 0x8913, lifr.as_mut_ptr()) } == 0 {
+                        let lf = i16::from_ne_bytes([lifr[16], lifr[17]]) as u32;
+                        let mut res = 0u32;
+                        if lf & 1 != 0 { res |= 1; }         // UP
+                        if lf & 2 != 0 { res |= 2; }         // BROADCAST
+                        if lf & 8 != 0 { res |= 8; }         // LOOPBACK
+                        if lf & 0x10 != 0 { res |= 0x10; }   // POINTOPOINT
+                        if lf & 0x40 != 0 { res |= 0x40; }   // RUNNING
+                        if lf & 0x80 != 0 { res |= 0x80; }   // NOARP
+                        if lf & 0x100 != 0 { res |= 0x100; } // PROMISC
+                        if lf & 0x200 != 0 { res |= 0x200; } // ALLMULTI
+                        if lf & 0x1000 != 0 { res |= 0x8000; } // MULTICAST
+                        res |= 0x800; // SIMPLEX
+                        res as i16
+                    } else if is_lo0 {
+                        0x8049u16 as i16
+                    } else {
+                        0x8843u16 as i16
+                    };
+                    return escribir_invitado(arg.wrapping_add(16), &df.to_ne_bytes())
+                        .map_or_else(|e| e, |()| 0);
+                }
+                // SIOCGIFADDR(33) / SIOCGIFNETMASK(37)
+                33 | 37 if len >= 32 => {
+                    let lreq: c_ulong = if nr == 33 { 0x8915 } else { 0x891b };
+                    if has_lif && unsafe { ioctl(fd, lreq, lifr.as_mut_ptr()) } == 0 {
+                        let mut dsa = [0u8; 16];
+                        dsa[0] = 16;
+                        dsa[1] = 2; // AF_INET
+                        dsa[4..8].copy_from_slice(&lifr[20..24]);
+                        return escribir_invitado(arg.wrapping_add(16), &dsa)
+                            .map_or_else(|e| e, |()| 0);
+                    }
+                    return -D_ENOENT;
+                }
+                // SIOCGIFMTU(51)
+                51 if len >= 20 => {
+                    let mtu: i32 = if has_lif && unsafe { ioctl(fd, 0x8921, lifr.as_mut_ptr()) } == 0 {
+                        i32::from_ne_bytes([lifr[16], lifr[17], lifr[18], lifr[19]])
+                    } else if is_lo0 {
+                        16384
+                    } else {
+                        1500
+                    };
+                    return escribir_invitado(arg.wrapping_add(16), &mtu.to_ne_bytes())
+                        .map_or_else(|e| e, |()| 0);
+                }
+                // SIOCGIFMEDIA(56)
+                56 if len >= 36 => {
+                    if is_lo0 {
+                        let z = [0u8; 20];
+                        return escribir_invitado(arg.wrapping_add(16), &z)
+                            .map_or_else(|e| e, |()| 0);
+                    }
+                    let req_cnt = leer_u32(arg.wrapping_add(32)).unwrap_or(0);
+                    let ulist = if len >= 48 {
+                        let mut b = [0u8; 8];
+                        let _ = leer_invitado(arg.wrapping_add(40), &mut b);
+                        u64::from_ne_bytes(b)
+                    } else {
+                        0
+                    };
+                    // IFM_ETHER (0x20) | IFM_1000_T (0x10) | IFM_FDX (0x100000)
+                    let media: u32 = 0x0010_0030;
+                    let status: u32 = 3; // IFM_AVALID | IFM_ACTIVE
+                    let mut hdr = [0u8; 20];
+                    hdr[0..4].copy_from_slice(&media.to_ne_bytes());
+                    hdr[8..12].copy_from_slice(&status.to_ne_bytes());
+                    hdr[12..16].copy_from_slice(&media.to_ne_bytes());
+                    hdr[16..20].copy_from_slice(&1u32.to_ne_bytes());
+                    if req_cnt >= 1 && ulist != 0 {
+                        let _ = escribir_u32(ulist, media);
+                    }
+                    return escribir_invitado(arg.wrapping_add(16), &hdr)
+                        .map_or_else(|e| e, |()| 0);
+                }
+                // SIOCGIFDEVMTU(68)
+                68 if len >= 28 => {
+                    let mut dm = [0u8; 12];
+                    dm[0..4].copy_from_slice(&1500i32.to_ne_bytes());
+                    dm[4..8].copy_from_slice(&68i32.to_ne_bytes());
+                    dm[8..12].copy_from_slice(&1500i32.to_ne_bytes());
+                    return escribir_invitado(arg.wrapping_add(16), &dm)
+                        .map_or_else(|e| e, |()| 0);
+                }
+                // IPv6/ND6 consultas: SIOCGIFAFLAG_IN6(73), SIOCGIFINFO_IN6(76),
+                // SIOCGIFALIFETIME_IN6(81), OSIOCGIFINFO_IN6(108)
+                73 | 76 | 81 | 108 if len > 16 && len <= 512 => {
+                    let z = [0u8; 512];
+                    return escribir_invitado(arg.wrapping_add(16), &z[..len - 16])
+                        .map_or_else(|e| e, |()| 0);
+                }
+                // SIOCGIFEFLAGS(142)
+                142 if len >= 24 => {
+                    return escribir_u64(arg.wrapping_add(16), 0).map_or_else(|e| e, |()| 0);
+                }
+                // SIOCGIFXFLAGS(157)
+                157 if len >= 24 => {
+                    return escribir_u64(arg.wrapping_add(16), 0).map_or_else(|e| e, |()| 0);
+                }
+                // SIOCGIFTYPE(159): [ift_type, ift_family, ift_subfamily]
+                159 if len >= 28 => {
+                    let mut it = [0u8; 12];
+                    if is_lo0 {
+                        it[0..4].copy_from_slice(&24u32.to_ne_bytes()); // IFT_LOOP
+                        it[4..8].copy_from_slice(&1u32.to_ne_bytes()); // IFRTYPE_FAMILY_LOOPBACK
+                    } else {
+                        it[0..4].copy_from_slice(&6u32.to_ne_bytes()); // IFT_ETHER
+                        it[4..8].copy_from_slice(&2u32.to_ne_bytes()); // IFRTYPE_FAMILY_ETHERNET
+                    }
+                    return escribir_invitado(arg.wrapping_add(16), &it)
+                        .map_or_else(|e| e, |()| 0);
+                }
+                // SIOCGIFGENERATIONID(217)
+                217 if len >= 24 => {
+                    return escribir_u64(arg.wrapping_add(16), 1).map_or_else(|e| e, |()| 0);
+                }
+                _ => {
+                    if unsafe { trace_all != 0 } {
+                        unsafe {
+                            logf_(
+                                c"    ioctl_i(fd=%d, req=0x%x, nr=%u, len=%u) -> ENOENT\n".as_ptr(),
+                                fd,
+                                req,
+                                nr,
+                                len as u32,
+                            );
+                        }
+                    }
+                }
             }
             return -D_ENOENT;
         }
@@ -578,6 +975,9 @@ unsafe extern "C" fn net_socket(c: *mut Ctx) -> c_long {
     let (a0, a1, a2) = unsafe { ((*c).a[0] as c_int, (*c).a[1] as c_int, (*c).a[2] as c_int) };
     if a0 == 32 && a2 == 1 {
         return kev_socket();
+    }
+    if a0 == 17 {
+        return route_socket();
     }
     let dom = familia_linux(a0);
     if dom != c_int::from(AF_UNIX_LINUX)
@@ -1181,23 +1581,8 @@ struct NecpInterfaceDetails {
 }
 
 fn linux_tiene_ruta_default() -> bool {
-    // SAFETY: literal C estático NUL-terminado; consulta `/proc/net/route` real del anfitrión.
-    let fd = unsafe { syscall(SYS_OPEN, c"/proc/net/route".as_ptr(), O_RDONLY_CLOEXEC, 0) } as c_int;
-    if fd < 0 {
-        return false;
-    }
     let mut buf = [0u8; 4096];
-    let mut tot = 0usize;
-    while tot < buf.len() {
-        // SAFETY: `fd` abierto y `buf[tot..]` escribible.
-        let n = unsafe { syscall(SYS_READ, fd as c_long, buf.as_mut_ptr().add(tot), buf.len() - tot) };
-        if n <= 0 {
-            break;
-        }
-        tot += n as usize;
-    }
-    // SAFETY: cierra `fd`.
-    unsafe { close(fd) };
+    let tot = leer_proc_pequeno(c"/proc/net/route".as_ptr(), &mut buf);
     for line in buf[..tot].split(|&b| b == b'\n').skip(1) {
         if let Some(rt) = super::sysctl::parsear_ruta_proc(line) {
             if rt.dst == 0 && (rt.flags & 1) != 0 {
@@ -1259,21 +1644,25 @@ unsafe extern "C" fn net_necp_client_action(c: *mut Ctx) -> c_long {
                 let _ = leer_invitado(cid_ptr, &mut cid);
             }
             let online = linux_tiene_ruta_default();
+            let en0_idx = {
+                let i = crate::sysctl_ffi::en0_info().0;
+                if i != 0 { i } else { 2 }
+            };
             let mut out = [0u8; 256];
             let mut pos = 0usize;
             necp_push_tlv(&mut out, &mut pos, 1, &cid);
             // 2 = POLICY_RESULT (1 = PASS, 2 = DROP)
             necp_push_tlv(&mut out, &mut pos, 2, &(if online { 1u32 } else { 2u32 }).to_le_bytes());
-            // 5 = INTERFACE_INDEX (2 = en0)
-            necp_push_tlv(&mut out, &mut pos, 5, &(if online { 2u32 } else { 0u32 }).to_le_bytes());
+            // 5 = INTERFACE_INDEX (índice real de en0 en Linux)
+            necp_push_tlv(&mut out, &mut pos, 5, &(if online { en0_idx } else { 0u32 }).to_le_bytes());
             // 7 = FLAGS: HAS_IPV4(0x4) | SATISFIED(0x20) | FLOW_VIABLE(0x80) | IS_GLOBAL_INTERNET(0x100000)
             let flags: u32 = if online { 0x0010_00a4 } else { 0 };
             necp_push_tlv(&mut out, &mut pos, 7, &flags.to_le_bytes());
             if online {
-                // 8 = INTERFACE (`generation=1, index=2`)
+                // 8 = INTERFACE (`generation=1, index=en0_idx`)
                 let mut ifc = [0u8; 8];
                 ifc[0..4].copy_from_slice(&1u32.to_le_bytes());
-                ifc[4..8].copy_from_slice(&2u32.to_le_bytes());
+                ifc[4..8].copy_from_slice(&en0_idx.to_le_bytes());
                 necp_push_tlv(&mut out, &mut pos, 8, &ifc);
                 // 10 = EFFECTIVE_MTU
                 necp_push_tlv(&mut out, &mut pos, 10, &1500u32.to_le_bytes());
@@ -1293,6 +1682,10 @@ unsafe extern "C" fn net_necp_client_action(c: *mut Ctx) -> c_long {
                 let _ = leer_invitado(cid_ptr, &mut cid);
             }
             let ifidx = u32::from_le_bytes(cid);
+            let en0_idx = {
+                let i = crate::sysctl_ffi::en0_info().0;
+                if i != 0 { i } else { 2 }
+            };
             let mut det: NecpInterfaceDetails = unsafe { mem::zeroed() };
             if ifidx == 1 {
                 det.name[..3].copy_from_slice(b"lo0");
@@ -1302,8 +1695,8 @@ unsafe extern "C" fn net_necp_client_action(c: *mut Ctx) -> c_long {
                 det.flags = 0x1080; // HAS_NETMASK | IPV4_ROUTABLE
             } else {
                 det.name[..3].copy_from_slice(b"en0");
-                det.index = if ifidx == 0 { 2 } else { ifidx };
-                det.functional_type = 1; // IFRTYPE_FUNCTIONAL_WIRED
+                det.index = if ifidx == 0 { en0_idx } else { ifidx };
+                det.functional_type = 2; // IFRTYPE_FUNCTIONAL_WIRED
                 det.mtu = 1500;
                 det.flags = 0x1780; // HAS_NETMASK | HAS_BROADCAST | SUPPORTS_MULTICAST | HAS_DNS | IPV4_ROUTABLE
             }

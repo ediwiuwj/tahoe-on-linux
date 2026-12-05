@@ -359,6 +359,117 @@ pub fn pathconf_valor(name: i32) -> Option<i64> {
     }
 }
 
+fn parsear_byte_hex(a: u8, b: u8) -> Option<u8> {
+    let hex = |c: u8| -> Option<u8> {
+        match c {
+            b'0'..=b'9' => Some(c - b'0'),
+            b'a'..=b'f' => Some(c - b'a' + 10),
+            b'A'..=b'F' => Some(c - b'A' + 10),
+            _ => None,
+        }
+    };
+    Some((hex(a)? << 4) | hex(b)?)
+}
+
+fn parsear_mac_colon_arp(s: &[u8]) -> Option<[u8; 6]> {
+    if s.len() != 17 {
+        return None;
+    }
+    let mut mac = [0u8; 6];
+    for i in 0..6 {
+        let base = i * 3;
+        if i > 0 && s[base - 1] != b':' {
+            return None;
+        }
+        mac[i] = parsear_byte_hex(s[base], s[base + 1])?;
+    }
+    if mac == [0; 6] {
+        return None;
+    }
+    Some(mac)
+}
+
+fn formatear_ipv4_texto(ip: [u8; 4], out: &mut [u8; 16]) -> &[u8] {
+    let mut n = 0usize;
+    for (idx, &oct) in ip.iter().enumerate() {
+        if idx > 0 {
+            out[n] = b'.';
+            n += 1;
+        }
+        if oct >= 100 {
+            out[n] = b'0' + (oct / 100);
+            out[n + 1] = b'0' + ((oct / 10) % 10);
+            out[n + 2] = b'0' + (oct % 10);
+            n += 3;
+        } else if oct >= 10 {
+            out[n] = b'0' + (oct / 10);
+            out[n + 1] = b'0' + (oct % 10);
+            n += 2;
+        } else {
+            out[n] = b'0' + oct;
+            n += 1;
+        }
+    }
+    &out[..n]
+}
+
+/// Busca la dirección MAC de `ip` dentro del contenido de `/proc/net/arp`.
+pub fn parsear_mac_proc_arp(tabla: &[u8], ip: [u8; 4]) -> Option<[u8; 6]> {
+    let mut ip_buf = [0u8; 16];
+    let ip_txt = formatear_ipv4_texto(ip, &mut ip_buf);
+    for line in tabla.split(|&b| b == b'\n').skip(1) {
+        let mut cols = line.split(|&b| b.is_ascii_whitespace()).filter(|s| !s.is_empty());
+        let Some(c_ip) = cols.next() else { continue };
+        if c_ip != ip_txt {
+            continue;
+        }
+        let _hw_type = cols.next()?;
+        let _flags = cols.next()?;
+        let c_mac = cols.next()?;
+        if let Some(mac) = parsear_mac_colon_arp(c_mac) {
+            return Some(mac);
+        }
+    }
+    None
+}
+
+/// Construye una respuesta ARP envuelta en cabecera BPF de XNU (`struct bpf_hdr`, 18 + 42 = 60 bytes)
+/// para responder solicitudes ARP Ethernet/IPv4 salientes hacia puerta de enlace.
+pub fn construir_respuesta_arp_bpf(
+    tx: &[u8],
+    target_mac: [u8; 6],
+    tv_sec: i32,
+    tv_usec: i32,
+) -> Option<[u8; 60]> {
+    if tx.len() < 42 || tx[12..14] != [0x08, 0x06] {
+        return None;
+    }
+    if tx[14..22] != [0, 1, 8, 0, 6, 4, 0, 1] {
+        return None;
+    }
+    let sha = &tx[22..28];
+    let spa = &tx[28..32];
+    let tpa = &tx[38..42];
+    if spa == [0, 0, 0, 0] || spa == tpa {
+        return None;
+    }
+    let mut pkt = [0u8; 60];
+    pkt[0..4].copy_from_slice(&tv_sec.to_le_bytes());
+    pkt[4..8].copy_from_slice(&tv_usec.to_le_bytes());
+    pkt[8..12].copy_from_slice(&42u32.to_le_bytes());
+    pkt[12..16].copy_from_slice(&42u32.to_le_bytes());
+    pkt[16..18].copy_from_slice(&18u16.to_le_bytes());
+    pkt[18..24].copy_from_slice(sha);
+    pkt[24..30].copy_from_slice(&target_mac);
+    pkt[30..32].copy_from_slice(&[0x08, 0x06]);
+    pkt[32..40].copy_from_slice(&[0, 1, 8, 0, 6, 4, 0, 2]);
+    pkt[40..46].copy_from_slice(&target_mac);
+    pkt[46..50].copy_from_slice(tpa);
+    pkt[50..56].copy_from_slice(sha);
+    pkt[56..60].copy_from_slice(spa);
+    Some(pkt)
+}
+
 /// Tabla de códigos de fabricante para `SIOCGKEVVENDOR` (`"com.apple" -> 1`, resto desde `1000`).
 pub struct TablaKevVendor {
     names: [[u8; 200]; 32],
@@ -489,5 +600,45 @@ mod tests {
         assert_eq!(pathconf_valor(1), Some(32767));
         assert_eq!(pathconf_valor(999), None);
         assert_eq!(recvmsg_flags_a_darwin(0x20 | 0x8 | 0x80), 0x10 | 0x20 | 0x8);
+    }
+
+    #[test]
+    fn arp_proc_y_respuesta_bpf() {
+        let tabla = b"IP address       HW type     Flags       HW address            Mask     Device\n\
+                      172.28.0.1       0x1         0x2         02:42:54:97:f2:c1     *        eth0\n\
+                      172.28.0.99      0x1         0x0         00:00:00:00:00:00     *        eth0\n";
+        assert_eq!(
+            parsear_mac_proc_arp(tabla, [172, 28, 0, 1]),
+            Some([0x02, 0x42, 0x54, 0x97, 0xf2, 0xc1])
+        );
+        assert_eq!(parsear_mac_proc_arp(tabla, [172, 28, 0, 99]), None);
+        assert_eq!(parsear_mac_proc_arp(tabla, [10, 0, 0, 1]), None);
+
+        let mut req = [0u8; 42];
+        req[0..6].copy_from_slice(&[0xff; 6]);
+        req[6..12].copy_from_slice(&[0x02, 0x42, 0xac, 0x1c, 0x00, 0x0c]);
+        req[12..14].copy_from_slice(&[0x08, 0x06]);
+        req[14..22].copy_from_slice(&[0, 1, 8, 0, 6, 4, 0, 1]);
+        req[22..28].copy_from_slice(&[0x02, 0x42, 0xac, 0x1c, 0x00, 0x0c]);
+        req[28..32].copy_from_slice(&[172, 28, 0, 12]);
+        req[38..42].copy_from_slice(&[172, 28, 0, 1]);
+
+        let gw_mac = [0x02, 0x42, 0x54, 0x97, 0xf2, 0xc1];
+        let pkt = construir_respuesta_arp_bpf(&req, gw_mac, 123, 456).unwrap();
+        assert_eq!(u32::from_le_bytes(pkt[8..12].try_into().unwrap()), 42);
+        assert_eq!(u16::from_le_bytes(pkt[16..18].try_into().unwrap()), 18);
+        assert_eq!(&pkt[18..24], &[0x02, 0x42, 0xac, 0x1c, 0x00, 0x0c]);
+        assert_eq!(&pkt[24..30], &gw_mac);
+        assert_eq!(&pkt[38..40], &[0, 2]);
+        assert_eq!(&pkt[40..46], &gw_mac);
+        assert_eq!(&pkt[46..50], &[172, 28, 0, 1]);
+        assert_eq!(&pkt[56..60], &[172, 28, 0, 12]);
+
+        let mut probe = req;
+        probe[28..32].copy_from_slice(&[0, 0, 0, 0]);
+        assert!(construir_respuesta_arp_bpf(&probe, gw_mac, 1, 2).is_none());
+        probe[28..32].copy_from_slice(&[172, 28, 0, 12]);
+        probe[38..42].copy_from_slice(&[172, 28, 0, 12]);
+        assert!(construir_respuesta_arp_bpf(&probe, gw_mac, 1, 2).is_none());
     }
 }

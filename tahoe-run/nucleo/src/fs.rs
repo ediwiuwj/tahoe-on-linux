@@ -207,6 +207,14 @@ pub fn es_host_passthrough(p: &[u8]) -> bool {
     p == b"/dev" || p.starts_with(b"/dev/")
 }
 
+/// Comprueba si una ruta pertenece a `/dev/bpf` o `/dev/bpf<N>` (solo dígitos ASCII).
+pub fn es_dev_bpf(p: &[u8]) -> bool {
+    let Some(rest) = p.strip_prefix(b"/dev/bpf") else {
+        return false;
+    };
+    rest.is_empty() || rest.iter().all(u8::is_ascii_digit)
+}
+
 /// Si `p` tiene la forma exacta `/dev/ttys<N>` (solo dígitos ASCII), devuelve `Some(N)`.
 pub fn parsear_dev_ttys(p: &[u8]) -> Option<u32> {
     let rest = p.strip_prefix(b"/dev/ttys")?;
@@ -1197,6 +1205,10 @@ mod tests {
         assert_eq!(parsear_dev_ttys(b"/dev/ttys003"), Some(3));
         assert_eq!(parsear_dev_ttys(b"/dev/ttys0x"), None);
         assert_eq!(parsear_dev_ttys(b"/dev/null"), None);
+        assert!(es_dev_bpf(b"/dev/bpf"));
+        assert!(es_dev_bpf(b"/dev/bpf0"));
+        assert!(es_dev_bpf(b"/dev/bpf12"));
+        assert!(!es_dev_bpf(b"/dev/bpf0a"));
 
         assert_eq!(emu_disk_node(b"/dev/disk1s1"), Some((3, false)));
         assert_eq!(emu_disk_node(b"/dev/rdisk1s3"), Some((5, true)));

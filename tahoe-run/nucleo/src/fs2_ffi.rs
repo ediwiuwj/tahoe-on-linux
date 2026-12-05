@@ -47,12 +47,6 @@ struct Timeval {
     tv_usec: i64,
 }
 
-#[repr(C)]
-struct IovecGuest {
-    iov_base: u64,
-    iov_len: usize,
-}
-
 extern "C" {
     static tahoe_root: *const c_char;
     fn tahoe_metal_path(guest: *const c_char, out: *mut c_char, cap: usize) -> c_int;
@@ -497,36 +491,39 @@ unsafe extern "C" fn bsd_readv(c: *mut Ctx) -> c_long {
     ret_isize(unsafe { readv(fd, iov as usize as *const c_void, cnt) })
 }
 
+fn leer_iovecs_invitado(iov_addr: u64, cnt: c_int, dst: &mut [u8]) -> usize {
+    let mut k = 0usize;
+    let max_i = cnt.clamp(0, 8) as usize;
+    for i in 0..max_i {
+        if k >= dst.len() {
+            break;
+        }
+        let mut iv_bytes = [0u8; 16];
+        if leer_invitado(iov_addr.wrapping_add((i * 16) as u64), &mut iv_bytes).is_err() {
+            break;
+        }
+        let iov_base = u64::from_ne_bytes([
+            iv_bytes[0], iv_bytes[1], iv_bytes[2], iv_bytes[3],
+            iv_bytes[4], iv_bytes[5], iv_bytes[6], iv_bytes[7],
+        ]);
+        let iov_len = usize::from_ne_bytes([
+            iv_bytes[8], iv_bytes[9], iv_bytes[10], iv_bytes[11],
+            iv_bytes[12], iv_bytes[13], iv_bytes[14], iv_bytes[15],
+        ]);
+        let n = iov_len.min(dst.len() - k);
+        // SAFETY: `dst[k..k+n]` es un búfer propio escribible; `safe_read` valida `iov_base`.
+        if unsafe { safe_read(iov_base, dst[k..].as_mut_ptr().cast(), n) } == n as isize {
+            k += n;
+        }
+    }
+    k
+}
+
 unsafe extern "C" fn bsd_writev(c: *mut Ctx) -> c_long {
     let (fd, iov_addr, cnt) = unsafe { ((*c).a[0] as c_int, (*c).a[1], (*c).a[2] as c_int) };
     if fd == 2 && unsafe { diag_target() } != 0 {
         let mut t = [0u8; 1024];
-        let mut k = 0usize;
-        let max_i = cnt.clamp(0, 8) as usize;
-        for i in 0..max_i {
-            if k >= t.len() - 1 {
-                break;
-            }
-            let mut iv_bytes = [0u8; 16];
-            if leer_invitado(iov_addr.wrapping_add((i * 16) as u64), &mut iv_bytes).is_err() {
-                break;
-            }
-            let iv = IovecGuest {
-                iov_base: u64::from_ne_bytes([
-                    iv_bytes[0], iv_bytes[1], iv_bytes[2], iv_bytes[3],
-                    iv_bytes[4], iv_bytes[5], iv_bytes[6], iv_bytes[7],
-                ]),
-                iov_len: usize::from_ne_bytes([
-                    iv_bytes[8], iv_bytes[9], iv_bytes[10], iv_bytes[11],
-                    iv_bytes[12], iv_bytes[13], iv_bytes[14], iv_bytes[15],
-                ]),
-            };
-            let n = iv.iov_len.min(t.len() - 1 - k);
-            // SAFETY: `t[k..k+n]` es un búfer propio escribible; `safe_read` valida `iov_base`.
-            if unsafe { safe_read(iv.iov_base, t[k..].as_mut_ptr().cast(), n) } == n as isize {
-                k += n;
-            }
-        }
+        let k = leer_iovecs_invitado(iov_addr, cnt, &mut t[..1023]);
         t[k] = 0;
         let nl = if k > 0 && t[k - 1] == b'\n' {
             c"".as_ptr()
@@ -538,7 +535,16 @@ unsafe extern "C" fn bsd_writev(c: *mut Ctx) -> c_long {
         }
     }
     // SAFETY: el kernel Linux valida las direcciones del vector invitado en `writev`.
-    ret_isize(unsafe { writev(fd, iov_addr as usize as *const c_void, cnt) })
+    let r = ret_isize(unsafe { writev(fd, iov_addr as usize as *const c_void, cnt) });
+    if r >= 42 && super::net_ffi::bpf_activo() {
+        let mut hdr = [0u8; 64];
+        let want = (r as usize).min(hdr.len());
+        let got = leer_iovecs_invitado(iov_addr, cnt, &mut hdr[..want]);
+        if got >= 42 {
+            super::net_ffi::bpf_post_write(fd, &hdr[..got]);
+        }
+    }
+    r
 }
 
 unsafe extern "C" fn bsd_utimes(c: *mut Ctx) -> c_long {

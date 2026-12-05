@@ -188,6 +188,41 @@ Colab CPU x86_64 con RAM ampliada (~50 GiB), Linux `6.6.159+`, `rustc 1.100.1`, 
 
 El registro está en [validacion_shell_red.out](../tools/colab/logs/validacion_shell_red.out).
 
+## Red y DNS automáticos, BPF ARP y `powermetrics` en macOS 26.7.3 (`25G342`)
+
+Colab CPU x86_64 con RAM ampliada (~50 GiB), Linux `6.6.159+`, `rustc 1.100.1`, Clang 18.1.3, sobre macOS 26.7.3 (`25G342`) completo en overlay nativo `/content/macos26-completo` (sin `fuse2fs`). Binario medido de 10 126 288 bytes con SHA-256 `4f31e495bd783a3a235d0d7dac0461161c0a6277b5ffb4bb20ea29af2d63f104`.
+
+`cargo test --lib` terminó con **177/177** pruebas en 0,30 s, con los mismos 17 avisos `suspicious definition` de `read`/`write` y ningún aviso nuevo.
+
+### Cambios incluidos
+
+- **`sysctl` y Mach de energía (`sysctl.rs`, `sysctl_ffi.rs`, `mach_ffi.rs`):** `hw.packages`, `hw.cpufrequency_max`, `hw.cpufrequency_min`, `machdep.vectors.IPI`, `machdep.vectors.timer`, helper `en0_info()`, `task_info(TASK_POWER_INFO_V2 = 26)` (nanosegundos CPU desde `/proc/<pid>/stat`) y `host_statistics64(HOST_EXPIRED_TASK_INFO = 6)`, desbloqueando `powermetrics -n 1 -i 100`.
+- **IOKit Ethernet y NECP reales (`iokit_ffi.rs`, `net_ffi.rs`):** `io_network()` lee primero la MAC real de `en0` desde `en0_info()`, y NECP (`COPY_RESULT` y `COPY_INTERFACE`) usa el índice Linux real de `en0` junto a `IFRTYPE_FUNCTIONAL_WIRED = 2`.
+- **`/dev/bpf*` virtual y respuesta ARP real (`fs.rs`, `fs_ffi.rs`, `main_ffi.rs`, `fs2_ffi.rs`, `net.rs`, `net_ffi.rs`):** detección pura `es_dev_bpf` (`/dev/bpf*`), descriptor emulado `bpf_open()` con ioctls `BIOC*`, enganche en `bsd_write`/`bsd_writev` (`bpf_post_write`) y lógica pura en `net.rs` (`parsear_mac_proc_arp`, `construir_respuesta_arp_bpf`) que consulta `/proc/net/arp` e inyecta la respuesta ARP con cabecera BPF de 18 bytes cuando `IPConfiguration` verifica la puerta de enlace (sin responder sondas RFC 5227 ni ARP gratuitos).
+- **`SIOC*` de interfaz y `PF_ROUTE` mínimo (`net_ffi.rs`):** traducción real de `SIOCGIFFLAGS`, `SIOCGIFADDR`, `SIOCGIFNETMASK`, `SIOCGIFMTU`, `SIOCGIFMEDIA`, `SIOCGIFDEVMTU`, `SIOCGIFTYPE` (`IFT_ETHER`/`IFT_LOOP`), `SIOCGIFEFLAGS`, `SIOCGIFXFLAGS`, `SIOCGIFGENERATIONID`, `SIOCAIFADDR`, `SIOCAUTOADDR`, `SIOCLL_START`, `SIOCSIFCONSTRAINED`, etc., más `route_socket()` para `AF_ROUTE (17)`.
+- **Sincronización automática de red (`tools/sync_red_macos.py`, `tools/macos-shell.sh`):** detecta IPv4/máscara/puerta/DNS de Linux y actualiza `preferences.plist` (`ConfigMethod = Manual` en `en0`) antes de `launchd`, así como `/private/var/run/resolv.conf` (`--solo-resolv` sin `launchd`).
+
+### Resultados medidos
+
+- **Sin `--launchd`:** `powermetrics -n 1 -i 100` (`PM_RC=0`), `snmptrapd -v` (`SNMP_V_RC=0`; sin argumentos sigue cayendo con `SIGILL` en `__chk_fail_overlap` dentro de `libsystem_c.dylib` por bug del propio Net-SNMP 5.6.2.1), `dig +short example.com` (`DIG_RC=0`) y `host example.com` (`HOST_RC=0`).
+- **Arranque limpio con `--launchd` (`TAHOE_BOOT_WAIT=24`, habiendo borrado antes `preferences.plist`, `NetworkInterfaces.plist` y `/private/var/run/resolv.conf`):**
+  - `networksetup -listallhardwareports`: `Ethernet / en0 / 02:42:ac:1c:00:0c`.
+  - `ipconfig getsummary en0`: `ConfigMethod : Manual`, **`IsPublished : TRUE`**, **`RouterARPVerified : TRUE`** (`172.28.0.12`, máscara `255.255.0.0`, puerta `172.28.0.1`).
+  - `scutil list`: presentes `State:/Network/Global/IPv4`, `State:/Network/Global/DNS`, `State:/Network/Global/Proxies` y `State:/Network/Service/<UUID>/IPv4`.
+  - `scutil --dns`: `resolver #1` con `nameserver[0] : 127.0.0.11`, dominios de búsqueda de Linux y `reach : 0x00000002 (Reachable)`.
+  - `scutil -r example.com` (`Reachable`), `dscacheutil -q host -a name example.com` (`104.20.23.154` / `172.66.147.243`), `dig +short example.com`, **`curl -fsSLI https://example.com` -> `HTTP/2 200` (`CURL_RC=0`)**, y `powermetrics -n 1 -i 100` (`PM_L_RC=0`). (`perl -MSocket -e 'inet_aton(...)'` devolvió `PERL_FAIL` en ese instante de la prueba combinada, aunque había resuelto `PERL_OK=172.66.147.243` en la comprobación dedicada previa a los 25 s.)
+- **`bateria.sh` completo (`modo=completo`, `OMITIR_CARGO=1`, `REPETICIONES=2`, `MEM_T1=60`, `MEM_T2=120`):** **`fallos=0`** (`BATERIA_RC=0`):
+  - `discos.sh`: `salida 0`, `VEREDICTO: correcto`.
+  - `diskutil_completo.sh`: **11/11** (`fallos=0`, capacidades APFS `26604544000`, `1112174592`, `5790617600` B).
+  - `iokit_linux.sh`: **9/9** (`fallos=0`).
+  - `llaveros.sh`: OK (`System unlock is working`).
+  - `shell_survey.sh` (82 órdenes x2): **78 OK / 2 NO_DISP / 2 ERR (`python3`, `open -h`) / 0 COLGADA / 0 SEÑAL en ambas pasadas**.
+  - Shell 23/24 (`trap_cruzado(139)`), señales externas 3/3, PTY 4/4.
+  - `WindowServer`: `Anonymous 35.7 → 35.7 MB` (`0.0 MB más`, regiones `506 → 505`, `Pss 67 MB`).
+  - `/dev/shm`: **0 procesos, 0 archivos activos, 0 huérfanos** (`SHM_RC=0`).
+
+El registro está en [validacion_red_auto.out](../tools/colab/logs/validacion_red_auto.out).
+
 ## Pendiente
 
 Determinar por qué el estado de los discos anunciado a `diskutil` varía entre arranques consecutivos y diagnosticar el bloqueo intermitente de llaveros. La comparación A/B no reproduce una regresión exclusiva del commit de JXA, pero tampoco permite dar la batería de Recovery por estable.
