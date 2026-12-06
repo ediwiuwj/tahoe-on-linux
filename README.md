@@ -1,15 +1,16 @@
-# tahoe-on-linux — Real macOS 26 (Tahoe) Userland on Linux, Without XNU
+# LiMac — Real macOS 26 (Tahoe) Userland on Linux, Without XNU
 
-> **Language:** **English** | [Español](README.es.md)
+> **Language:** **English** | [Español](README.es.md) · *Formerly `tahoe-on-linux`*
 
-[![Nucleo Rust Unit Tests](https://github.com/ediwiuwj/tahoe-on-linux/actions/workflows/nucleo-tests.yml/badge.svg?branch=main)](https://github.com/ediwiuwj/tahoe-on-linux/actions/workflows/nucleo-tests.yml)
-[![Metal2Vulkan & Emulator Integration](https://github.com/ediwiuwj/tahoe-on-linux/actions/workflows/metal2vulkan.yml/badge.svg?branch=main)](https://github.com/ediwiuwj/tahoe-on-linux/actions/workflows/metal2vulkan.yml)
+[![Nucleo Rust Unit Tests](https://github.com/ediwiuwj/limac/actions/workflows/nucleo-tests.yml/badge.svg?branch=main)](https://github.com/ediwiuwj/limac/actions/workflows/nucleo-tests.yml)
+[![LiMac CLI/TUI (Rust)](https://github.com/ediwiuwj/limac/actions/workflows/limac-cli.yml/badge.svg?branch=main)](https://github.com/ediwiuwj/limac/actions/workflows/limac-cli.yml)
+[![Metal2Vulkan & Emulator Integration](https://github.com/ediwiuwj/limac/actions/workflows/metal2vulkan.yml/badge.svg?branch=main)](https://github.com/ediwiuwj/limac/actions/workflows/metal2vulkan.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Emulator: 100% Rust](https://img.shields.io/badge/Emulator-100%25%20Rust-orange.svg)](tahoe-run/nucleo)
 
 Run **real Apple macOS 26 (Tahoe) x86_64 binaries** natively on Linux — **no VM, no kernel module, no XNU kernel**.
 
-`tahoe-run` is a **100% Rust** userspace compatibility layer powered by Linux `PR_SET_SYSCALL_USER_DISPATCH` (Linux ≥ 5.11). It loads Apple's real `dyld`, maps the 5.5 GB `dyld_shared_cache_x86_64h`, boots Apple's real `launchd` as PID 1 inside Linux namespaces, runs **Apple Command Line Tools (`clang`/`clang++` 21, `swiftc` 6.3.3, `python3`, `git`, `make`)**, brings up live networking & DNS (`curl https://example.com` → `HTTP/2 200`), bridges the Linux host into `/Volumes/Linux` via IOKit, and translates Metal 2 AIR shaders to Vulkan SPIR-V (`tahoe-gpu` / `tahoe-metal`).
+**LiMac** (**Li**nux + **Mac**OS) pairs a **100% Rust** userspace compatibility layer (`tahoe-run`, powered by Linux `PR_SET_SYSCALL_USER_DISPATCH` ≥ 5.11) with a **unified Neovim-style CLI/TUI (`limac`, bilingual EN/ES)**. It loads Apple's real `dyld`, maps the 5.5 GB `dyld_shared_cache_x86_64h`, boots Apple's real `launchd` as PID 1 inside Linux namespaces, runs **Apple Command Line Tools (`clang`/`clang++` 21, `swiftc` 6.3.3, `python3`, `git`, `make`)**, brings up live networking & DNS (`curl https://example.com` → `HTTP/2 200`), bridges Linux into `/Volumes/Linux` via IOKit, and translates Metal 2 AIR shaders to Vulkan SPIR-V (`tahoe-gpu` / `tahoe-metal`).
 
 ---
 
@@ -53,6 +54,8 @@ WindowServer Anonymous: 35.2 MB -> 35.3 MB (0.0 MB más)
 
 ```mermaid
 flowchart TB
+    CLI["limac (Rust Neovim-style CLI/TUI, EN/ES)\nShell · Apple CLT · Net · Doctor · Batteries · /dev/shm"]
+
     subgraph Guest["macOS 26 (Tahoe) Real x86_64 Userland"]
         Launchd["launchd (PID 1)\n408 registered services"]
         Tools["Apple CLT & Shell\nclang 21 · swiftc 6.3 · python3 · git · bash · zsh"]
@@ -72,6 +75,7 @@ flowchart TB
         Vulkan["Vulkan GPU Server\ntahoe-gpu + tahoe-metal (AIR -> SPIR-V)"]
     end
 
+    CLI --> Guest
     Guest -->|"Darwin BSD / Mach syscalls"| SUD
     SUD --> BSD
     SUD --> Mach
@@ -85,12 +89,23 @@ flowchart TB
 
 ---
 
+## Unified Neovim-Style CLI & TUI (`limac`)
+
+[`limac/`](limac/) centralizes all 62 repository workflows into a single fast **Rust** binary (`ratatui` + `crossterm` + `clap`) with live **English / Spanish** support (`--lang en|es`, `$LIMAC_LANG`, or press `L` / `:lang es|en` inside the TUI):
+
+- **Neovim modal navigation:** `NORMAL` / `FILTER` (`/`) / `COMMAND` (`:`) / `HELP` (`?`), `j/k` cursor movement, `h/l` or `Ctrl-w` split pane focus, `gg`/`G` jump, `Ctrl-d`/`Ctrl-u` output scroll, `1..6`/`Tab` categories, live output streaming with `Ctrl-c`, and clean PTY handoff for interactive macOS shells.
+- **Neovim Ex-commands:** `:lang en|es`, `:root /path`, `:status`, `:doctor`, `:run <action-id>`, `:clear`, `:help`, `:q`.
+- **Scriptable CLI subcommands (every command supports `-h` / `--help`):** `limac` (TUI), `limac status`, `limac doctor`, `limac shell`, `limac clt`, `limac net`, `limac shm`, `limac battery`, `limac diag`, `limac build`, `limac tools`.
+
+---
+
 ## What Works Today (Validated on macOS 26.7.3 `25G342`)
 
 | Subsystem | Verified Status | Evidence |
 |---|---|---|
 | **Apple Command Line Tools** | **Apple clang/clang++ 21.0.0**, **Apple Swift 6.3.3 (`swiftc`)**, **Python 3.9** (`ssl`/`sqlite3`/`json`), **Git 2.50.1**, `make`, `lldb`, `otool`/`nm`/`lipo`/`size`/`strings`/`ar`/`strip`, `m4`, `flex`, `bison` compile and execute real Mach-O binaries (`clt.sh --barrido`: **50/50 CLT shims OK**, `0 sig`, `0 shim_err`, `fallos=0`). | [`validacion_clt.out`](tools/colab/logs/validacion_clt.out) |
 | **Core Emulator (`tahoe-run/nucleo`)** | **100% Rust** (0 active `.c` files), static non-PIE ELF, **178/178 unit tests** (`cargo test --lib`, `0.30 s`), runs even inside standard Linux containers (including Google Colab). | [`nucleo-tests.yml`](.github/workflows/nucleo-tests.yml) |
+| **Unified CLI/TUI (`limac`)** | Single 1.5 MB Rust binary (`ratatui` + `crossterm` + `clap`) with Neovim modal ergonomics, live EN/ES switching, host `doctor`, and full wrapping of `tools/`. | [`limac-cli.yml`](.github/workflows/limac-cli.yml) |
 | **`launchd` PID 1 & Full Shell** | Boots Apple's `launchd` PID 1 (**408 services registered, 120 active**). `shell_survey.sh` (82 commands × 2 passes): **79/80 available OK**, `0 COLGADA`, `0 SEÑAL` (only expected `ERR 1` is `open -h` without a header argument). Full 1,167-binary sweep in `tools/inventario_total.sh`. | [`validacion_clt.out`](tools/colab/logs/validacion_clt.out) |
 | **Automatic Boot Networking & DNS** | `configd` (`IPConfiguration` + `IPMonitor`) + virtual `/dev/bpf*` real ARP replies + XNU `SIOC*` + `PF_ROUTE` + NECP: clean boot reaches `IsPublished: TRUE`, `RouterARPVerified: TRUE`, `scutil --dns` `Reachable`, `dig`/`dscacheutil` resolve IPv4, **`curl -fsSLI https://example.com` → `HTTP/2 200`**. | [`validacion_red_auto.out`](tools/colab/logs/validacion_red_auto.out) |
 | **Introspection & Scripting** | `lsof` (files, PTYs, IPv4/IPv6 sockets, global `launchd` listing), `vmmap -summary` (self + inter-process on `bash` & `launchd` PID 1), `powermetrics -n 1 -i 100`, `JavaScriptCore` (`jsc` JIT + Wasm), `osascript` (AppleScript & JXA + Foundation), `ruby 2.6.10`, `sqlite3`, `zsh`. | [`validacion_vmmap.out`](tools/colab/logs/validacion_vmmap.out) |
@@ -108,50 +123,42 @@ flowchart TB
 - Rust (`cargo` / `rustc`), Clang, Python 3, `curl`, `cpio`
 - Sparse checkout of Apple's open-source XNU syscall tables (`bsd/kern/syscalls.master` and `osfmk/kern/syscall_sw.c`)
 
-### 1. Clone, Run Unit Tests & Build `tahoe-run`
+### 1. Clone, Run Unit Tests & Build `limac` + `tahoe-run`
 
 ```bash
-git clone https://github.com/ediwiuwj/tahoe-on-linux.git
-cd tahoe-on-linux
+git clone https://github.com/ediwiuwj/limac.git
+cd limac
 
 # Run the 178 Rust core unit tests standalone (no macOS image or XNU tree needed)
 cargo test --lib --locked --manifest-path tahoe-run/nucleo/Cargo.toml
+
+# Build the unified Neovim-style CLI/TUI (`limac`)
+cargo build --release --locked --manifest-path limac/Cargo.toml
+./limac/target/release/limac doctor
 
 # Fetch only the 2 XNU syscall table files and build the static Rust emulator
 git clone --depth 1 --no-checkout --filter=blob:none https://github.com/apple-oss-distributions/xnu.git /tmp/xnu
 git -C /tmp/xnu sparse-checkout set /bsd/kern/syscalls.master /osfmk/kern/syscall_sw.c
 git -C /tmp/xnu checkout
-tahoe-run/build.sh /tmp/xnu
+./limac/target/release/limac build /tmp/xnu
 ```
 
-### 2. Open a macOS 26 Shell on Linux
+### 2. Launch the TUI or Open a macOS 26 Shell on Linux
 
-Point `TAHOE_ROOT` to your extracted macOS 26 root (see [`README.es.md`](README.es.md#probarlo) for Recovery and full macOS 26 extraction instructions):
-
-```bash
-export TAHOE_ROOT=/path/to/macos26
-
-# Standalone command (no services)
-tools/macos-shell.sh -c 'sw_vers && uname -a'
-
-# Full shell joined to real Apple launchd (PID 1) with automatic network/DNS sync
-tools/macos-shell.sh --launchd -c 'launchctl list | head && curl -fsSLI https://example.com'
-
-# Access Linux host root at /Volumes/Linux (read-only by default; --linux-rw or --sin-linux)
-tools/macos-shell.sh -c 'cat /Volumes/Linux/etc/os-release'
-```
-
-### 3. Install Apple Command Line Tools & Run Full Validation
+Point `LIMAC_ROOT` (or `TAHOE_ROOT`) to your extracted macOS 26 root (see [`README.es.md`](README.es.md#probarlo) for extraction steps):
 
 ```bash
-# Download & install Apple CLT into TAHOE_ROOT (supports --listar, --estado, --desinstalar)
-python3 tools/instalar-clt.py "$TAHOE_ROOT"
+export LIMAC_ROOT=/path/to/macos26
 
-# Validate clang, clang++, swiftc, python3, git, make, binutils + 51 xcode-select shims
-TAHOE_ROOT="$TAHOE_ROOT" tools/diag/clt.sh --barrido
+# Launch the interactive Neovim-style TUI (press L to toggle EN/ES, ? for help)
+./limac/target/release/limac
 
-# Run the full regression battery (disks, IOKit, keychains, launchd survey, CLT, PTY, memory, /dev/shm)
-TAHOE_ROOT="$TAHOE_ROOT" TAHOE_COMPLETO="$TAHOE_ROOT" tools/diag/bateria.sh
+# Or invoke any workflow directly from the CLI:
+./limac/target/release/limac shell -c 'sw_vers && uname -a'
+./limac/target/release/limac shell --launchd -c 'launchctl list | head && curl -fsSLI https://example.com'
+./limac/target/release/limac clt install
+./limac/target/release/limac clt test --barrido
+./limac/target/release/limac battery
 ```
 
 ---
@@ -160,13 +167,14 @@ TAHOE_ROOT="$TAHOE_ROOT" TAHOE_COMPLETO="$TAHOE_ROOT" tools/diag/bateria.sh
 
 | Path | Description |
 |---|---|
+| [`limac/`](limac/) | Unified Neovim-style CLI/TUI in Rust (`ratatui` + `crossterm` + `clap`, EN/ES). |
 | [`tahoe-run/nucleo/`](tahoe-run/nucleo/) | 100% Rust userspace compatibility layer (`no_std` staticlib + 178 unit tests): BSD syscalls, Mach IPC/VM, IOKit, BPF/NECP, AMFI, CodeSign, APFS/firmlinks. |
 | [`tahoe-gpu/`](tahoe-gpu/) | Rust Vulkan GPU server and Apple Metal AIR → SPIR-V shader translator. |
 | [`tahoe-metal/`](tahoe-metal/) | Guest Metal 2 driver bundle (`TahoeMetal.bundle`) bridging macOS Metal calls to `tahoe-gpu`. |
-| [`tools/`](tools/) | 62 CLI utilities (all support `-h` / `--help`) for launching macOS, installing CLT, syncing network/DNS, inspecting `/dev/shm` & Mach IPC, and running batteries. |
+| [`tools/`](tools/) | 62 underlying CLI utilities (all support `-h` / `--help`) wrapped by `limac`. |
 | [`docs/`](docs/) | Detailed engineering documentation, validation reports, and raw Colab logs (`tools/colab/logs/`). |
 
-> **Documentation language note:** Inline code comments and detailed engineering notes under [`docs/`](docs/) are written in Spanish. See [`README.es.md`](README.es.md), the [62-tool reference (`docs/herramientas.md`)](docs/herramientas.md), and the [validation reports (`docs/inventario-recovery-colab.md`)](docs/inventario-recovery-colab.md).
+> **Documentation language note:** Inline code comments and detailed engineering notes under [`docs/`](docs/) are written in Spanish. See [`README.es.md`](README.es.md), the [tool reference (`docs/herramientas.md`)](docs/herramientas.md), and the [validation reports (`docs/inventario-recovery-colab.md`)](docs/inventario-recovery-colab.md).
 
 ---
 
@@ -176,7 +184,7 @@ The long-term goal is a full graphical macOS desktop inside a Linux window with 
 
 ![First image: macOS 26 cursor drawn by WindowServer on the emulated framebuffer](docs/capturas/2026-10-11-primer-cursor.png)
 
-*Current priority: stabilizing the full shell, developer toolchain, and Recovery/macOS regressions before completing `IOPresentment` Metal compositing and the graphical desktop. See open [GitHub Issues](https://github.com/ediwiuwj/tahoe-on-linux/issues) and [`docs/pendientes.md`](docs/pendientes.md).*
+*Current priority: stabilizing the full shell, developer toolchain, and Recovery/macOS regressions before completing `IOPresentment` Metal compositing and the graphical desktop. See open [GitHub Issues](https://github.com/ediwiuwj/limac/issues) and [`docs/pendientes.md`](docs/pendientes.md).*
 
 ---
 
@@ -190,7 +198,7 @@ License: **MIT** for all original code in this repository ([`LICENSE`](LICENSE))
 
 ## Author & Contact
 
-**Eduardo** — Developer and maintainer of `tahoe-on-linux`
+**Eduardo** — Developer and maintainer of **LiMac** (`tahoe-on-linux`)
 
 - **X:** [@EduardoMir43137](https://x.com/EduardoMir43137)
 - **GitHub:** [github.com/ediwiuwj](https://github.com/ediwiuwj)

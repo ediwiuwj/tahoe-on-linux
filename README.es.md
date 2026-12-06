@@ -1,6 +1,6 @@
-# tahoe-on-linux — macOS 26 (Tahoe) sobre el kernel de Linux, sin XNU
+# LiMac (`tahoe-on-linux`) — macOS 26 (Tahoe) sobre el kernel de Linux, sin XNU
 
-> **Idioma:** [English](README.md) | **Español**
+> **Idioma:** [English](README.md) | **Español** · *Antes `tahoe-on-linux` · CLI/TUI unificado en [`limac/`](limac/)*
 
 
 El propósito no es crear un sistema operativo propio ni una reimplementación de macOS: es ejecutar los binarios originales del userland de **macOS 26** sobre Linux. Linux conserva su kernel; `tahoe-run`, escrito **100 % en Rust** (`tahoe-run/nucleo/`), implementa en espacio de usuario las interfaces BSD, Mach e IOKit que esos binarios esperan y arranca el `launchd` original de Apple. El kernel XNU no se ejecuta.
@@ -779,7 +779,7 @@ Pendiente actual (28 de noviembre de 2026, tras validar Recovery 26.6.2 y macOS 
 
 ## Autor y contacto
 
-**Eduardo** — desarrollador y mantenedor de `tahoe-on-linux`
+**Eduardo** — desarrollador y mantenedor de **LiMac** (`tahoe-on-linux`)
 
 - **X:** [@EduardoMir43137](https://x.com/EduardoMir43137)
 - **GitHub:** [github.com/ediwiuwj](https://github.com/ediwiuwj)

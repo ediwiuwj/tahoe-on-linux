@@ -1,0 +1,44 @@
+name: LiMac CLI/TUI (Rust)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'limac/**'
+      - '.github/workflows/limac-cli.yml'
+  push:
+    branches: [main, work]
+    paths:
+      - 'limac/**'
+      - '.github/workflows/limac-cli.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  limac-cli:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+      - name: Run limac unit & TUI TestBackend tests
+        run: cargo test --locked --manifest-path limac/Cargo.toml
+      - name: Build limac release binary
+        run: cargo build --release --locked --manifest-path limac/Cargo.toml
+      - name: Smoke-test limac CLI (EN/ES)
+        run: |
+          ./limac/target/release/limac --version
+          ./limac/target/release/limac --help >/dev/null
+          ./limac/target/release/limac --lang en status
+          ./limac/target/release/limac --lang es status
+          ./limac/target/release/limac diag list
+          ./limac/target/release/limac tools --filter clt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: limac-linux-x86_64
+          path: limac/target/release/limac
+          if-no-files-found: error

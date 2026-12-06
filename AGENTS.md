@@ -1,11 +1,12 @@
 # AGENTS.md — Working Guidelines for Coding Agents
 
-Guidelines for AI coding agents and contributors working on `tahoe-on-linux`.
+Guidelines for AI coding agents and contributors working on **LiMac** (formerly `tahoe-on-linux`).
 
 ## Architecture & Conventions
+- **Unified CLI/TUI (`limac/`):** 100% Rust (`ratatui` + `crossterm` + `clap`), Neovim-style modal UX, bilingual EN/ES, supporting both `LIMAC_*` and legacy `TAHOE_*` environment variables. Test with `cargo test --locked --manifest-path limac/Cargo.toml`.
 - **Emulator (`tahoe-run/nucleo/`):** 100% Rust (`no_std` staticlib linked by Clang into a static non-PIE ELF via `tahoe-run/build.sh`). Keep pure logic separated from `*_ffi.rs` so it can be unit-tested with `cargo test --lib`.
-- **Tools (`tools/`):** Shell and Python utilities. Every CLI tool must support `-h` / `--help` without side effects. Keep Python tools in Python.
-- **Language:** Inline code comments and detailed notes under `docs/` are in Spanish; `README.md`, `CONTRIBUTING.md`, workflow names, and GitHub metadata are in English.
+- **Tools (`tools/`):** Shell and Python utilities wrapped by `limac`. Every CLI tool must support `-h` / `--help` without side effects. Keep Python tools in Python.
+- **Language:** Inline code comments and detailed notes under `docs/` are in Spanish; `README.md`, `CONTRIBUTING.md`, workflow names, and GitHub metadata are in English (`limac` UI is bilingual EN/ES).
 - **No Apple assets:** Never commit Apple binaries, macOS system files, SDKs, OSK keys, or personal credentials.
 
 ## Branches & Verification

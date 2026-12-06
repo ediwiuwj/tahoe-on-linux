@@ -1,9 +1,18 @@
-# Guía de herramientas de `tahoe-on-linux`
+# Guía de herramientas de LiMac (`tahoe-on-linux`)
 
-Todas las herramientas de terminal del repositorio aceptan **`-h` / `--help`** para mostrar su uso, argumentos y variables de entorno sin modificar archivos ni arrancar servicios.
+Todas las herramientas de terminal del repositorio aceptan **`-h` / `--help`** para mostrar su uso, argumentos y variables de entorno sin modificar archivos ni arrancar servicios. Además, el binario Rust **[`limac`](../limac/)** centraliza todos los flujos en un **CLI/TUI estilo Neovim bilingüe (EN/ES)**:
 
 ```sh
-# Ver ayuda de cualquier herramienta
+# Compilar y abrir el TUI estilo Neovim (pulsa L para cambiar EN/ES, ? para atajos)
+cargo build --release --locked --manifest-path limac/Cargo.toml
+./limac/target/release/limac
+
+# O usar cualquier subcomando CLI directamente
+./limac/target/release/limac doctor
+./limac/target/release/limac shell --launchd -c 'sw_vers'
+./limac/target/release/limac clt install
+
+# Ver ayuda de cualquier herramienta individual
 tools/macos-shell.sh --help
 tools/diag/bateria.sh --help
 tools/diag/shm_fugas.py --help
