@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/limac-logo.jpg" alt="Logo de LiMac" width="150" />
+  <img src="docs/assets/limac-banner.jpg" alt="LiMac — macOS 26 sobre el kernel de Linux, sin XNU" width="760" />
 </p>
 
 <h1 align="center">LiMac (<code>tahoe-on-linux</code>) — macOS 26 (Tahoe) sobre el kernel de Linux, sin XNU</h1>

@@ -1,8 +1,6 @@
 <p align="center">
-  <img src="docs/assets/limac-logo.jpg" alt="LiMac Logo" width="150" />
+  <img src="docs/assets/limac-banner.jpg" alt="LiMac — Real macOS 26 userland on Linux, without XNU" width="760" />
 </p>
-
-<h1 align="center">LiMac — Real macOS 26 (Tahoe) Userland on Linux, Without XNU</h1>
 
 <p align="center">
   <strong>Language:</strong> <strong>English</strong> | <a href="README.es.md">Español</a> · <em>Formerly <code>tahoe-on-linux</code></em>
