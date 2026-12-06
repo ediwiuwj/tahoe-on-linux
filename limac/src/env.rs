@@ -37,9 +37,92 @@ pub struct DoctorCheck {
     pub detail: String,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct SavedConfig {
+    pub macos_root: Option<PathBuf>,
+    pub emulator_bin: Option<PathBuf>,
+    pub lang: Option<String>,
+}
+
+fn config_path() -> Option<PathBuf> {
+    let home = env::var_os("HOME")?;
+    Some(PathBuf::from(home).join(".config/limac/config"))
+}
+
+#[must_use]
+pub fn load_saved_config() -> SavedConfig {
+    let Some(path) = config_path() else {
+        return SavedConfig::default();
+    };
+    let Ok(text) = fs::read_to_string(path) else {
+        return SavedConfig::default();
+    };
+    parse_config_text(&text)
+}
+
+#[must_use]
+pub fn parse_config_text(text: &str) -> SavedConfig {
+    let mut cfg = SavedConfig::default();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some((k, v)) = trimmed.split_once('=') {
+            let val = v.trim();
+            if val.is_empty() {
+                continue;
+            }
+            match k.trim() {
+                "root" => cfg.macos_root = Some(PathBuf::from(val)),
+                "run" => cfg.emulator_bin = Some(PathBuf::from(val)),
+                "lang" => cfg.lang = Some(val.to_string()),
+                _ => {}
+            }
+        }
+    }
+    cfg
+}
+
+pub fn save_config(cfg: &SavedConfig) -> Result<(), String> {
+    let Some(path) = config_path() else {
+        return Err("HOME not set".into());
+    };
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("mkdir config dir: {e}"))?;
+    }
+    let mut out = String::from("# LiMac saved configuration\n");
+    if let Some(ref r) = cfg.macos_root {
+        out.push_str(&format!("root={}\n", r.display()));
+    }
+    if let Some(ref b) = cfg.emulator_bin {
+        out.push_str(&format!("run={}\n", b.display()));
+    }
+    if let Some(ref l) = cfg.lang {
+        out.push_str(&format!("lang={l}\n"));
+    }
+    fs::write(&path, out).map_err(|e| format!("write config: {e}"))
+}
+
+#[must_use]
+pub fn expand_tilde(raw: &str) -> PathBuf {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix("~/") {
+        if let Some(home) = env::var_os("HOME") {
+            return PathBuf::from(home).join(rest);
+        }
+    } else if trimmed == "~" {
+        if let Some(home) = env::var_os("HOME") {
+            return PathBuf::from(home);
+        }
+    }
+    PathBuf::from(trimmed)
+}
+
 impl LimacEnv {
     #[must_use]
     pub fn discover(root_override: Option<&Path>, repo_override: Option<&Path>) -> Self {
+        let saved = load_saved_config();
         let repo_root = repo_override
             .map(PathBuf::from)
             .or_else(|| env::var_os("LIMAC_REPO").map(PathBuf::from))
@@ -54,11 +137,13 @@ impl LimacEnv {
             .map(PathBuf::from)
             .or_else(|| env::var_os("LIMAC_ROOT").map(PathBuf::from))
             .or_else(|| env::var_os("TAHOE_ROOT").map(PathBuf::from))
+            .or(saved.macos_root)
             .unwrap_or_else(|| home.join("macos26/base/macOS Base System"));
 
         let emulator_bin = env::var_os("LIMAC_RUN")
             .or_else(|| env::var_os("TAHOE_RUN"))
             .map(PathBuf::from)
+            .or(saved.emulator_bin)
             .unwrap_or_else(|| repo_root.join("tahoe-run/tahoe-run"));
 
         let cache_dir = env::var_os("LIMAC_CACHE_DIR")
@@ -72,6 +157,15 @@ impl LimacEnv {
             emulator_bin,
             cache_dir,
         }
+    }
+
+    pub fn persist(&self, lang_code: &str) {
+        let cfg = SavedConfig {
+            macos_root: Some(self.macos_root.clone()),
+            emulator_bin: Some(self.emulator_bin.clone()),
+            lang: Some(lang_code.to_ascii_lowercase()),
+        };
+        let _ = save_config(&cfg);
     }
 
     #[must_use]
@@ -345,5 +439,14 @@ mod tests {
         assert_eq!(extract_plist_string(xml, "ProductVersion").as_deref(), Some("26.7.3"));
         assert_eq!(extract_plist_string(xml, "ProductBuildVersion").as_deref(), Some("25G342"));
         assert_eq!(extract_plist_string(xml, "Missing"), None);
+    }
+
+    #[test]
+    fn saved_config_parsing() {
+        let raw = "# comment\nroot=/mnt/macos26\nrun=/opt/tahoe-run\nlang=es\n";
+        let cfg = parse_config_text(raw);
+        assert_eq!(cfg.macos_root, Some(PathBuf::from("/mnt/macos26")));
+        assert_eq!(cfg.emulator_bin, Some(PathBuf::from("/opt/tahoe-run")));
+        assert_eq!(cfg.lang.as_deref(), Some("es"));
     }
 }

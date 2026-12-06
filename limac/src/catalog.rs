@@ -13,15 +13,6 @@ pub enum Category {
 }
 
 impl Category {
-    pub const TABS: [Self; 6] = [
-        Self::All,
-        Self::Shell,
-        Self::Setup,
-        Self::Network,
-        Self::Validate,
-        Self::Diag,
-    ];
-
     #[must_use]
     pub const fn label(self, lang: Lang) -> &'static str {
         match (self, lang) {
@@ -39,30 +30,6 @@ impl Category {
             (Self::Diag, Lang::Es) => "Diag",
         }
     }
-
-    #[must_use]
-    pub const fn next(self) -> Self {
-        match self {
-            Self::All => Self::Shell,
-            Self::Shell => Self::Setup,
-            Self::Setup => Self::Network,
-            Self::Network => Self::Validate,
-            Self::Validate => Self::Diag,
-            Self::Diag => Self::All,
-        }
-    }
-
-    #[must_use]
-    pub const fn prev(self) -> Self {
-        match self {
-            Self::All => Self::Diag,
-            Self::Shell => Self::All,
-            Self::Setup => Self::Shell,
-            Self::Network => Self::Setup,
-            Self::Validate => Self::Network,
-            Self::Diag => Self::Validate,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +41,7 @@ pub enum ExecMode {
     /// Built-in internal command (no subprocess required).
     BuiltinStatus,
     BuiltinDoctor,
+    BuiltinWizard,
 }
 
 #[derive(Debug, Clone)]
@@ -175,6 +143,19 @@ pub fn all_actions() -> Vec<Action> {
             program: "",
             args: &[],
             mode: ExecMode::BuiltinDoctor,
+            uses_root_arg: false,
+        },
+        Action {
+            id: "setup",
+            category: Category::Setup,
+            title: Bi::new("Interactive Setup Wizard", "Asistente interactivo de configuración"),
+            desc: Bi::new(
+                "Step-by-step interactive prompts to configure tahoe-run, macOS 26 root, and Apple CLT.",
+                "Asistente interactivo que te pide los datos paso a paso para dejar lista la shell de macOS 26.",
+            ),
+            program: "",
+            args: &[],
+            mode: ExecMode::BuiltinWizard,
             uses_root_arg: false,
         },
         Action {

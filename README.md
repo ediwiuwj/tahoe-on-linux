@@ -93,9 +93,9 @@ flowchart TB
 
 [`limac/`](limac/) centralizes all 62 repository workflows into a single fast **Rust** binary (`ratatui` + `crossterm` + `clap`) with live **English / Spanish** support (`--lang en|es`, `$LIMAC_LANG`, or press `L` / `:lang es|en` inside the TUI):
 
-- **Neovim modal navigation:** `NORMAL` / `FILTER` (`/`) / `COMMAND` (`:`) / `HELP` (`?`), `j/k` cursor movement, `h/l` or `Ctrl-w` split pane focus, `gg`/`G` jump, `Ctrl-d`/`Ctrl-u` output scroll, `1..6`/`Tab` categories, live output streaming with `Ctrl-c`, and clean PTY handoff for interactive macOS shells.
-- **Neovim Ex-commands:** `:lang en|es`, `:root /path`, `:status`, `:doctor`, `:run <action-id>`, `:clear`, `:help`, `:q`.
-- **Scriptable CLI subcommands (every command supports `-h` / `--help`):** `limac` (TUI), `limac status`, `limac doctor`, `limac shell`, `limac clt`, `limac net`, `limac shm`, `limac battery`, `limac diag`, `limac build`, `limac tools`.
+- **LazyVim / Neovim modal ergonomics + full mouse support:** borderless centered ASCII Dashboard, multi-buffer `bufferline.nvim` tabs with close (`×`), collapsible tree-structured Neo-tree (`e`), floating Telescope fuzzy finder (`/` or `f`), `<Space>` Which-Key leader menu, Noice-style centered `:cmdline` (`:`), live EN/ES toggle (`L` / `:lang en|es`), hover + click + wheel navigation, and clean PTY handoff for interactive macOS shells.
+- **Interactive Setup Wizard (Automatic 1-click or Manual):** `limac setup` / `:setup` (backed by [`tools/auto_setup.py`](tools/auto_setup.py)) offers a 1-click automatic mode (fetches `macrecovery.py`, downloads Apple macOS 26 Recovery, compiles `tahoe-run` & `hfstar`, auto-detects HFS+ GPT/APM partitions, extracts Data, and persists `~/.config/limac/config`) or manual step-by-step path prompts.
+- **Scriptable CLI subcommands (every command supports `-h` / `--help`):** `limac` (TUI), `limac setup [--auto]`, `limac status`, `limac doctor`, `limac shell`, `limac clt`, `limac net`, `limac shm`, `limac battery`, `limac diag`, `limac build`, `limac tools`.
 
 ---
 

@@ -42,6 +42,7 @@ tools/diag/shm_fugas.py --help
 | `tools/xar.py` | Extrae `SharedSupport.dmg` desde `InstallAssistant.pkg` (macOS completo). | `python3 tools/xar.py --help` |
 | `tools/yaa.py` | Desempaqueta payloads `pbzx` + Apple Archive (`.zip` de actualización) para macOS completo. | `python3 tools/yaa.py --help` |
 | `tools/datos_macos.py` | Inicializa el volumen `Data` y firmlinks en una extracción de macOS completo. | `python3 tools/datos_macos.py --help` |
+| `tools/auto_setup.py` | Asistente automático completo: compila `tahoe-run` y `hfstar`, descarga `macrecovery.py` y Recovery macOS 26, detecta HFS+ (GPT/APM), extrae `Data` y guarda `~/.config/limac/config`. | `python3 tools/auto_setup.py --destino ~/macos26/recovery` |
 | `tools/instalar-clt.py` | Descarga e instala las **Command Line Tools oficiales de Apple** (`clang`, `clang++`, `swiftc`, `python3`, `git`, `make`, `lldb`, SDKs) en `TAHOE_ROOT` (`--listar`, `--estado`, `--producto`, `--desinstalar`). | `python3 tools/instalar-clt.py "$TAHOE_ROOT"` |
 | `tools/fix_symlinks.sh` | Lista o repara enlaces simbólicos absolutos rotos dentro de una raíz extraída. | `tools/fix_symlinks.sh "$TAHOE_ROOT"` |
 

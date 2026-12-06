@@ -262,6 +262,7 @@ pub fn preview_command(env: &LimacEnv, action: &Action) -> String {
     match action.mode {
         ExecMode::BuiltinStatus => "limac status".into(),
         ExecMode::BuiltinDoctor => "limac doctor".into(),
+        ExecMode::BuiltinWizard => "limac setup".into(),
         ExecMode::Capture | ExecMode::Interactive => {
             let args = action_args(env, action);
             if args.is_empty() {

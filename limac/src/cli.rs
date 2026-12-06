@@ -39,6 +39,17 @@ pub enum Cmd {
     /// Check host requirements (kernel >= 5.11, x86_64, namespaces, Rust, Clang, CLT, /dev/shm).
     Doctor,
 
+    /// Interactive setup wizard: Automatic 1-click full setup (`--auto`) or manual step-by-step.
+    #[command(alias = "guide")]
+    Setup {
+        /// Run full automatic mode directly (downloads macrecovery.py, Apple Recovery, builds tahoe-run & extracts).
+        #[arg(long)]
+        auto: bool,
+        /// Destination folder for macOS 26 in automatic mode (default ~/macos26/recovery).
+        #[arg(long, value_name = "DIR")]
+        destino: Option<PathBuf>,
+    },
+
     /// Open a macOS 26 shell (`tools/macos-shell.sh`) standalone or joined to launchd PID 1.
     Shell(ShellArgs),
 
