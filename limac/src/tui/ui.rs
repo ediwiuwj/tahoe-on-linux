@@ -22,14 +22,16 @@ use crate::tui::state::{
     AppState, Focus, Mode, TopIconBtn, TreeRow, View, WizardPrompt, WizardStep, DASHBOARD_ITEMS,
 };
 
-const ACCENT_BLUE: Color = Color::LightBlue;
-const ACCENT_CYAN: Color = Color::Cyan;
-const ACCENT_GREEN: Color = Color::Green;
-const ACCENT_MAGENTA: Color = Color::Magenta;
-const ACCENT_YELLOW: Color = Color::Yellow;
-const ACCENT_RED: Color = Color::Red;
+// LiMac signature brand palette derived from docs/assets/limac-logo.jpg:
+// Primary Gold (#FFB300), Warm Amber (#FFD166), Bronze (#9E6600), Warm Obsidian (#1A1711).
+const ACCENT_BLUE: Color = Color::Rgb(255, 179, 0);    // Primary LiMac Gold (#FFB300)
+const ACCENT_CYAN: Color = Color::Rgb(255, 209, 102);  // Warm Highlight Gold (#FFD166)
+const ACCENT_GREEN: Color = Color::Green;              // Semantic OK / running
+const ACCENT_MAGENTA: Color = Color::Rgb(217, 138, 0); // Deep Amber / Bronze (#D98A00)
+const ACCENT_YELLOW: Color = Color::Rgb(255, 179, 0);  // Gold warning / highlight
+const ACCENT_RED: Color = Color::Red;                  // Semantic error
 const MUTED: Color = Color::DarkGray;
-const SURFACE: Color = Color::Rgb(30, 32, 46);
+const SURFACE: Color = Color::Rgb(26, 23, 17);         // Warm obsidian surface
 
 const BRAND_GOLD: Color = Color::Rgb(255, 179, 0);
 const BRAND_BRONZE: Color = Color::Rgb(158, 102, 0);

@@ -8,6 +8,14 @@
   <strong>Idioma:</strong> <a href="README.md">English</a> | <strong>Español</strong> · <em>Antes <code>tahoe-on-linux</code> · CLI/TUI unificado en <a href="limac/"><code>limac/</code></a></em>
 </p>
 
+<p align="center">
+  <a href="https://github.com/ediwiuwj/limac/actions/workflows/nucleo-tests.yml"><img src="https://img.shields.io/github/actions/workflow/status/ediwiuwj/limac/nucleo-tests.yml?branch=main&label=Nucleo%20Rust%20Tests&color=FFB300&labelColor=111111" alt="Nucleo Rust Unit Tests" /></a>
+  <a href="https://github.com/ediwiuwj/limac/actions/workflows/limac-cli.yml"><img src="https://img.shields.io/github/actions/workflow/status/ediwiuwj/limac/limac-cli.yml?branch=main&label=LiMac%20CLI%2FTUI&color=FFB300&labelColor=111111" alt="LiMac CLI/TUI (Rust)" /></a>
+  <a href="https://github.com/ediwiuwj/limac/actions/workflows/metal2vulkan.yml"><img src="https://img.shields.io/github/actions/workflow/status/ediwiuwj/limac/metal2vulkan.yml?branch=main&label=Metal2Vulkan&color=FFB300&labelColor=111111" alt="Metal2Vulkan &amp; Emulator Integration" /></a>
+  <a href="tahoe-run/nucleo"><img src="https://img.shields.io/badge/Emulador-100%25%20Rust-FFB300?labelColor=111111" alt="Emulador: 100% Rust" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/Licencia-MIT-9E6600?labelColor=111111" alt="Licencia: MIT" /></a>
+</p>
+
 
 El propósito no es crear un sistema operativo propio ni una reimplementación de macOS: es ejecutar los binarios originales del userland de **macOS 26** sobre Linux. Linux conserva su kernel; `tahoe-run`, escrito **100 % en Rust** (`tahoe-run/nucleo/`), implementa en espacio de usuario las interfaces BSD, Mach e IOKit que esos binarios esperan y arranca el `launchd` original de Apple. El kernel XNU no se ejecuta.
 

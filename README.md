@@ -9,11 +9,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ediwiuwj/limac/actions/workflows/nucleo-tests.yml"><img src="https://github.com/ediwiuwj/limac/actions/workflows/nucleo-tests.yml/badge.svg?branch=main" alt="Nucleo Rust Unit Tests" /></a>
-  <a href="https://github.com/ediwiuwj/limac/actions/workflows/limac-cli.yml"><img src="https://github.com/ediwiuwj/limac/actions/workflows/limac-cli.yml/badge.svg?branch=main" alt="LiMac CLI/TUI (Rust)" /></a>
-  <a href="https://github.com/ediwiuwj/limac/actions/workflows/metal2vulkan.yml"><img src="https://github.com/ediwiuwj/limac/actions/workflows/metal2vulkan.yml/badge.svg?branch=main" alt="Metal2Vulkan &amp; Emulator Integration" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
-  <a href="tahoe-run/nucleo"><img src="https://img.shields.io/badge/Emulator-100%25%20Rust-orange.svg" alt="Emulator: 100% Rust" /></a>
+  <a href="https://github.com/ediwiuwj/limac/actions/workflows/nucleo-tests.yml"><img src="https://img.shields.io/github/actions/workflow/status/ediwiuwj/limac/nucleo-tests.yml?branch=main&label=Nucleo%20Rust%20Tests&color=FFB300&labelColor=111111" alt="Nucleo Rust Unit Tests" /></a>
+  <a href="https://github.com/ediwiuwj/limac/actions/workflows/limac-cli.yml"><img src="https://img.shields.io/github/actions/workflow/status/ediwiuwj/limac/limac-cli.yml?branch=main&label=LiMac%20CLI%2FTUI&color=FFB300&labelColor=111111" alt="LiMac CLI/TUI (Rust)" /></a>
+  <a href="https://github.com/ediwiuwj/limac/actions/workflows/metal2vulkan.yml"><img src="https://img.shields.io/github/actions/workflow/status/ediwiuwj/limac/metal2vulkan.yml?branch=main&label=Metal2Vulkan&color=FFB300&labelColor=111111" alt="Metal2Vulkan &amp; Emulator Integration" /></a>
+  <a href="tahoe-run/nucleo"><img src="https://img.shields.io/badge/Emulator-100%25%20Rust-FFB300?labelColor=111111" alt="Emulator: 100% Rust" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-9E6600?labelColor=111111" alt="License: MIT" /></a>
 </p>
 
 Run **real Apple macOS 26 (Tahoe) x86_64 binaries** natively on Linux — **no VM, no kernel module, no XNU kernel**.
@@ -93,6 +93,11 @@ flowchart TB
     Mach --> NS
     IOKit --> HostFS
     IOKit --> Vulkan
+
+    style CLI fill:#14120d,stroke:#FFB300,stroke-width:2px,color:#FFB300
+    style Emu fill:#14120d,stroke:#FFB300,stroke-width:2px,color:#FFD166
+    style Guest fill:#121212,stroke:#9E6600,stroke-width:1.5px
+    style Linux fill:#121212,stroke:#9E6600,stroke-width:1.5px
 ```
 
 ---
