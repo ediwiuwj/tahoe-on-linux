@@ -102,7 +102,7 @@ flowchart TB
 
 ## Unified Neovim-Style CLI & TUI (`limac`)
 
-[`limac/`](limac/) centralizes all 62 repository workflows into a single fast **Rust** binary (`ratatui` + `crossterm` + `clap`) with live **English / Spanish** support (`--lang en|es`, `$LIMAC_LANG`, or press `L` / `:lang es|en` inside the TUI):
+[`limac/`](limac/) centralizes all 63 repository workflows into a single fast **Rust** binary (`ratatui` + `crossterm` + `clap`) with live **English / Spanish** support (`--lang en|es`, `$LIMAC_LANG`, or press `L` / `:lang es|en` inside the TUI):
 
 - **LazyVim / Neovim modal ergonomics + full mouse support:** borderless centered ASCII Dashboard, multi-buffer `bufferline.nvim` tabs with close (`×`), collapsible tree-structured Neo-tree (`e`), floating Telescope fuzzy finder (`/` or `f`), `<Space>` Which-Key leader menu, Noice-style centered `:cmdline` (`:`), live EN/ES toggle (`L` / `:lang en|es`), hover + click + wheel navigation, and clean PTY handoff for interactive macOS shells.
 - **Interactive Setup Wizard (Automatic 1-click or Manual):** `limac setup` / `:setup` (backed by [`tools/auto_setup.py`](tools/auto_setup.py)) offers a 1-click automatic mode (fetches `macrecovery.py`, downloads Apple macOS 26 Recovery, compiles `tahoe-run` & `hfstar`, auto-detects HFS+ GPT/APM partitions, extracts Data, and persists `~/.config/limac/config`) or manual step-by-step path prompts.
@@ -156,7 +156,7 @@ git -C /tmp/xnu checkout
 
 ### 2. Launch the TUI or Open a macOS 26 Shell on Linux
 
-Point `LIMAC_ROOT` (or `TAHOE_ROOT`) to your extracted macOS 26 root (see [`README.es.md`](README.es.md#probarlo) for extraction steps):
+Point `LIMAC_ROOT` (or `TAHOE_ROOT`) to your extracted macOS 26 root, or use the automatic wizard (`limac setup --auto`; see [`docs/guia-completa.md`](docs/guia-completa.md#probarlo) for manual extraction steps):
 
 ```bash
 export LIMAC_ROOT=/path/to/macos26
@@ -182,10 +182,10 @@ export LIMAC_ROOT=/path/to/macos26
 | [`tahoe-run/nucleo/`](tahoe-run/nucleo/) | 100% Rust userspace compatibility layer (`no_std` staticlib + 178 unit tests): BSD syscalls, Mach IPC/VM, IOKit, BPF/NECP, AMFI, CodeSign, APFS/firmlinks. |
 | [`tahoe-gpu/`](tahoe-gpu/) | Rust Vulkan GPU server and Apple Metal AIR → SPIR-V shader translator. |
 | [`tahoe-metal/`](tahoe-metal/) | Guest Metal 2 driver bundle (`TahoeMetal.bundle`) bridging macOS Metal calls to `tahoe-gpu`. |
-| [`tools/`](tools/) | 62 underlying CLI utilities (all support `-h` / `--help`) wrapped by `limac`. |
-| [`docs/`](docs/) | Detailed engineering documentation, validation reports, and raw Colab logs (`tools/colab/logs/`). |
+| [`tools/`](tools/) | 63 underlying CLI utilities (all support `-h` / `--help`) wrapped by `limac`. |
+| [`docs/`](docs/) | Detailed engineering documentation, full historical guide ([`docs/guia-completa.md`](docs/guia-completa.md)), validation reports, and raw Colab logs (`tools/colab/logs/`). |
 
-> **Documentation language note:** Inline code comments and detailed engineering notes under [`docs/`](docs/) are written in Spanish. See [`README.es.md`](README.es.md), the [tool reference (`docs/herramientas.md`)](docs/herramientas.md), and the [validation reports (`docs/inventario-recovery-colab.md`)](docs/inventario-recovery-colab.md).
+> **Documentation language note:** Inline code comments and detailed engineering notes under [`docs/`](docs/) are written in Spanish. See [`README.es.md`](README.es.md) (Spanish mirror), [`docs/guia-completa.md`](docs/guia-completa.md), the [tool reference (`docs/herramientas.md`)](docs/herramientas.md), and the [validation reports (`docs/inventario-recovery-colab.md`)](docs/inventario-recovery-colab.md).
 
 ---
 
