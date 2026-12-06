@@ -297,6 +297,39 @@ pub fn codificar_task_dyld_info(addr: u64, size: u64, cap: i32, out: &mut [u8; 2
     }
 }
 
+pub const TASK_VM_INFO_MAX_WORDS: i32 = 93;
+
+/// Serializa `struct task_vm_info` (`TASK_VM_INFO = 22` y `TASK_VM_INFO_PURGEABLE = 23`) en
+/// hasta `cap.min(93)` palabras de 32 bits (`<= 372` bytes). Rellena `virtual_size`,
+/// `page_size`, `resident_size`, `resident_size_peak`, `internal`, `internal_peak` y
+/// `phys_footprint` según los desplazamientos de XNU x86_64.
+pub fn codificar_task_vm_info(vsz: u64, rss: u64, pg: u32, cap: i32, out: &mut [u8; 372]) -> Option<i32> {
+    if cap < 8 {
+        return None;
+    }
+    out.fill(0);
+    let words = cap.min(TASK_VM_INFO_MAX_WORDS);
+    let nb = (words as usize) * 4;
+    let put_u64 = |buf: &mut [u8], off: usize, v: u64| {
+        if off + 8 <= nb {
+            buf[off..off + 8].copy_from_slice(&v.to_le_bytes());
+        }
+    };
+    let put_u32 = |buf: &mut [u8], off: usize, v: u32| {
+        if off + 4 <= nb {
+            buf[off..off + 4].copy_from_slice(&v.to_le_bytes());
+        }
+    };
+    put_u64(out, 0, vsz);       // virtual_size
+    put_u32(out, 12, pg);       // page_size
+    put_u64(out, 16, rss);      // resident_size
+    put_u64(out, 24, rss);      // resident_size_peak
+    put_u64(out, 48, rss);      // internal
+    put_u64(out, 56, rss);      // internal_peak
+    put_u64(out, 136, rss);     // phys_footprint
+    Some(words)
+}
+
 pub const KERN_SUCCESS: i32 = 0;
 pub const KERN_INVALID_ADDRESS: i32 = 1;
 pub const KERN_PROTECTION_FAILURE: i32 = 2;
@@ -533,5 +566,15 @@ mod tests {
         assert_eq!(disposicion_desde_pagemap((1u64 << 63) | (1u64 << 61) | (1u64 << 55)), VM_PAGE_QUERY_PAGE_PRESENT | VM_PAGE_QUERY_PAGE_DIRTY);
         // En swap (bit 62, bit 63 = 0) -> PAGED_OUT
         assert_eq!(disposicion_desde_pagemap(1u64 << 62), VM_PAGE_QUERY_PAGE_PAGED_OUT);
+    }
+    #[test] fn task_vm_info_codifica_campos_xnu(){
+        let mut raw = [0u8; 372];
+        assert_eq!(codificar_task_vm_info(0x2000_0000, 0x40_0000, 4096, 7, &mut raw), None);
+        assert_eq!(codificar_task_vm_info(0x2000_0000, 0x40_0000, 4096, 93, &mut raw), Some(93));
+        assert_eq!(u64::from_le_bytes(raw[0..8].try_into().unwrap()), 0x2000_0000);
+        assert_eq!(u32::from_le_bytes(raw[12..16].try_into().unwrap()), 4096);
+        assert_eq!(u64::from_le_bytes(raw[16..24].try_into().unwrap()), 0x40_0000);
+        assert_eq!(u64::from_le_bytes(raw[48..56].try_into().unwrap()), 0x40_0000);
+        assert_eq!(u64::from_le_bytes(raw[136..144].try_into().unwrap()), 0x40_0000);
     }
 }

@@ -191,8 +191,14 @@ struct Shm {
     special: [u32; 8],
     hiwater: u32,
     sh_hw: u32,
+    port_free_head: i32,
+    sh_free_head: i32,
+    dn_hw: u32,
+    so_hw: u32,
     ports: [Sport; MAXPORTS],
     bucket: [i32; NBUCKET],
+    sh_bucket: [i32; NBUCKET],
+    sh_next: [i32; MAXSH],
     msgs: [Mslot; MAXMSG],
     so: [Sonce; MAXSO],
     dn: [Dnreq; MAXDN],
@@ -598,14 +604,169 @@ unsafe fn find_locked(s: *mut Shm, name: u32) -> Option<usize> {
     let mut i = unsafe { addr_of!((*s).bucket).cast::<i32>().add(b).read() };
     while i > 0 && (i as usize) <= MAXPORTS {
         let idx = (i - 1) as usize;
-        // SAFETY: `idx < MAXPORTS` y `shm->lk` está tomado.
-        let p = unsafe { sport_read(s, idx) };
-        if p.used != 0 && p.name == name {
-            return Some(idx);
+        // SAFETY: `idx < MAXPORTS` y `shm->lk` está tomado; lee solo 3 campos en vez de 208 B.
+        unsafe {
+            let sp = sport_ptr(s, idx);
+            if addr_of!((*sp).used).read() != 0 && addr_of!((*sp).name).read() == name {
+                return Some(idx);
+            }
+            i = addr_of!((*sp).hnext).read();
         }
-        i = p.hnext;
     }
     None
+}
+
+unsafe fn port_free_push_locked(s: *mut Shm, idx: usize) {
+    // SAFETY: `idx < MAXPORTS` y `shm->lk` está tomado; `used` ya es 0 y `idx` salió de `bucket`.
+    unsafe {
+        let fh_ptr = addr_of_mut!((*s).port_free_head);
+        let old = fh_ptr.read();
+        addr_of_mut!((*sport_ptr(s, idx)).hnext).write(old);
+        fh_ptr.write((idx as i32) + 1);
+    }
+}
+
+unsafe fn sh_find_locked(s: *mut Shm, port: u32, holder: i32) -> Option<usize> {
+    let b = bucket_of(port);
+    // SAFETY: `b < NBUCKET` y `shm->lk` está tomado.
+    let mut cur = unsafe { addr_of!((*s).sh_bucket).cast::<i32>().add(b).read() };
+    while cur > 0 && (cur as usize) <= MAXSH {
+        let idx = (cur - 1) as usize;
+        // SAFETY: `idx < MAXSH` y `shm->lk` está tomado.
+        let e = unsafe { addr_of!((*s).sh).cast::<Shold>().add(idx).read() };
+        if e.port == port && e.holder == holder {
+            return Some(idx);
+        }
+        cur = unsafe { addr_of!((*s).sh_next).cast::<i32>().add(idx).read() };
+    }
+    None
+}
+
+unsafe fn sh_has_holders_locked(s: *mut Shm, port: u32) -> bool {
+    let b = bucket_of(port);
+    // SAFETY: `b < NBUCKET` y `shm->lk` está tomado.
+    let mut cur = unsafe { addr_of!((*s).sh_bucket).cast::<i32>().add(b).read() };
+    while cur > 0 && (cur as usize) <= MAXSH {
+        let idx = (cur - 1) as usize;
+        // SAFETY: `idx < MAXSH` y `shm->lk` está tomado.
+        if unsafe { addr_of!((*s).sh).cast::<Shold>().add(idx).read().port } == port {
+            return true;
+        }
+        cur = unsafe { addr_of!((*s).sh_next).cast::<i32>().add(idx).read() };
+    }
+    false
+}
+
+unsafe fn sh_count_holders_locked(s: *mut Shm, port: u32) -> i32 {
+    let b = bucket_of(port);
+    let mut count = 0i32;
+    // SAFETY: `b < NBUCKET` y `shm->lk` está tomado.
+    let mut cur = unsafe { addr_of!((*s).sh_bucket).cast::<i32>().add(b).read() };
+    while cur > 0 && (cur as usize) <= MAXSH {
+        let idx = (cur - 1) as usize;
+        // SAFETY: `idx < MAXSH` y `shm->lk` está tomado.
+        if unsafe { addr_of!((*s).sh).cast::<Shold>().add(idx).read().port } == port {
+            count += 1;
+        }
+        cur = unsafe { addr_of!((*s).sh_next).cast::<i32>().add(idx).read() };
+    }
+    count
+}
+
+unsafe fn sh_alloc_and_link_locked(s: *mut Shm, entry: Shold) -> Option<usize> {
+    // SAFETY: `shm->lk` está tomado.
+    let slot = unsafe {
+        let fh_ptr = addr_of_mut!((*s).sh_free_head);
+        let mut found = None;
+        while fh_ptr.read() > 0 {
+            let head = fh_ptr.read();
+            let idx = (head - 1) as usize;
+            if idx >= MAXSH {
+                fh_ptr.write(0);
+                break;
+            }
+            let nxt = addr_of!((*s).sh_next).cast::<i32>().add(idx).read();
+            fh_ptr.write(nxt);
+            addr_of_mut!((*s).sh_next).cast::<i32>().add(idx).write(0);
+            if addr_of!((*s).sh).cast::<Shold>().add(idx).read().port == 0 {
+                found = Some(idx);
+                break;
+            }
+        }
+        if found.is_none() {
+            let hw = (addr_of!((*s).sh_hw).read() as usize).min(MAXSH);
+            if hw < MAXSH {
+                addr_of_mut!((*s).sh_hw).write((hw + 1) as u32);
+                found = Some(hw);
+            }
+        }
+        found
+    }?;
+    let b = bucket_of(entry.port);
+    // SAFETY: `slot < MAXSH`, `b < NBUCKET` y `shm->lk` está tomado.
+    unsafe {
+        addr_of_mut!((*s).sh).cast::<Shold>().add(slot).write(entry);
+        let head_ptr = addr_of_mut!((*s).sh_bucket).cast::<i32>().add(b);
+        let old = head_ptr.read();
+        addr_of_mut!((*s).sh_next).cast::<i32>().add(slot).write(old);
+        head_ptr.write((slot as i32) + 1);
+    }
+    Some(slot)
+}
+
+unsafe fn sh_unlink_and_free_locked(s: *mut Shm, slot: usize, port: u32) {
+    let me = (slot as i32) + 1;
+    let b = bucket_of(port);
+    // SAFETY: `slot < MAXSH`, `b < NBUCKET` y `shm->lk` está tomado.
+    unsafe {
+        let mut q = addr_of_mut!((*s).sh_bucket).cast::<i32>().add(b);
+        loop {
+            let cur = q.read();
+            if cur <= 0 || (cur as usize) > MAXSH {
+                break;
+            }
+            let cidx = (cur - 1) as usize;
+            let next_ptr = addr_of_mut!((*s).sh_next).cast::<i32>().add(cidx);
+            if cur == me {
+                let nxt = next_ptr.read();
+                q.write(nxt);
+                break;
+            }
+            q = next_ptr;
+        }
+        addr_of_mut!((*s).sh).cast::<Shold>().add(slot).write(Shold::default());
+        let fh_ptr = addr_of_mut!((*s).sh_free_head);
+        let old_fh = fh_ptr.read();
+        addr_of_mut!((*s).sh_next).cast::<i32>().add(slot).write(old_fh);
+        fh_ptr.write(me);
+    }
+}
+
+unsafe fn sh_clear_port_locked(s: *mut Shm, port: u32) {
+    let b = bucket_of(port);
+    // SAFETY: `b < NBUCKET` y `shm->lk` está tomado.
+    unsafe {
+        let mut q = addr_of_mut!((*s).sh_bucket).cast::<i32>().add(b);
+        loop {
+            let cur = q.read();
+            if cur <= 0 || (cur as usize) > MAXSH {
+                break;
+            }
+            let cidx = (cur - 1) as usize;
+            let next_ptr = addr_of_mut!((*s).sh_next).cast::<i32>().add(cidx);
+            let nxt = next_ptr.read();
+            if addr_of!((*s).sh).cast::<Shold>().add(cidx).read().port == port {
+                q.write(nxt);
+                addr_of_mut!((*s).sh).cast::<Shold>().add(cidx).write(Shold::default());
+                let fh_ptr = addr_of_mut!((*s).sh_free_head);
+                let old_fh = fh_ptr.read();
+                next_ptr.write(old_fh);
+                fh_ptr.write(cur);
+            } else {
+                q = next_ptr;
+            }
+        }
+    }
 }
 
 unsafe fn bucket_add_locked(s: *mut Shm, idx: usize, name: u32) {
@@ -1194,18 +1355,42 @@ fn puertos_de(pid: i32) {
 #[no_mangle]
 pub extern "C" fn port_create(is_set: c_int) -> u32 {
     let name = alloc_port();
+    let me = pid_actual();
+    // Crea el socket de aviso fuera del candado global `shm->lk` (4 syscalls menos en sección crítica).
+    let sock = make_wake_socket(name, me);
     let s = lock();
-    // SAFETY: `shm->lk` está tomado.
+    // SAFETY: `shm->lk` está tomado; asignación O(1) vía lista libre o `hiwater`.
     let slot_opt = unsafe {
         let mut found = None;
-        for i in 0..MAXPORTS {
-            if sport_read(s, i).used == 0 {
-                let hw_ptr = addr_of_mut!((*s).hiwater);
-                if (i as u32) >= hw_ptr.read() {
-                    hw_ptr.write((i + 1) as u32);
-                }
-                found = Some(i);
+        let fh_ptr = addr_of_mut!((*s).port_free_head);
+        while fh_ptr.read() > 0 {
+            let head = fh_ptr.read();
+            let idx = (head - 1) as usize;
+            if idx >= MAXPORTS {
+                fh_ptr.write(0);
                 break;
+            }
+            let nxt = addr_of!((*sport_ptr(s, idx)).hnext).read();
+            fh_ptr.write(nxt);
+            addr_of_mut!((*sport_ptr(s, idx)).hnext).write(0);
+            if addr_of!((*sport_ptr(s, idx)).used).read() == 0 {
+                found = Some(idx);
+                break;
+            }
+        }
+        if found.is_none() {
+            let hw_ptr = addr_of_mut!((*s).hiwater);
+            let hw = (hw_ptr.read() as usize).min(MAXPORTS);
+            if hw < MAXPORTS {
+                hw_ptr.write((hw + 1) as u32);
+                found = Some(hw);
+            } else {
+                for i in 0..MAXPORTS {
+                    if addr_of!((*sport_ptr(s, i)).used).read() == 0 {
+                        found = Some(i);
+                        break;
+                    }
+                }
             }
         }
         found
@@ -1269,19 +1454,21 @@ pub extern "C" fn port_create(is_set: c_int) -> u32 {
         } else {
             unlock(s);
         }
+        if sock >= 0 {
+            // SAFETY: descriptor propio del proceso.
+            unsafe { close(sock) };
+        }
         // SAFETY: formato literal.
         unsafe { logf_(c"    puertos: tabla llena\n".as_ptr()) };
         return 0;
     };
 
-    let me = pid_actual();
     // SAFETY: `shm->lk` está tomado y `idx < MAXPORTS`.
     unsafe {
         let prev = sport_read(s, idx);
         let created = mach_puerto::create(prev, name, me, is_set);
         sport_write(s, idx, created);
         bucket_add_locked(s, idx, name);
-        let sock = make_wake_socket(name, created.rpid);
         LOCAL_SOCK[idx].store(sock, Ordering::Release);
     }
     unlock(s);
@@ -1364,31 +1551,37 @@ fn sr_trace() -> bool {
     on
 }
 
-unsafe fn ns_check_locked(s: *mut Shm, port: u32, notas: &mut NotaCola) {
-    // SAFETY: `shm->lk` está tomado.
-    let mut held = 0u32;
-    let sh_hw = unsafe { (addr_of!((*s).sh_hw).read() as usize).min(MAXSH) };
-    for i in 0..sh_hw {
-        // SAFETY: `i < MAXSH`.
-        if unsafe { addr_of!((*s).sh).cast::<Shold>().add(i).read().port } == port {
-            held = 1;
-            break;
-        }
+static NS_TRACE_CACHE: AtomicI8 = AtomicI8::new(-1);
+
+fn ns_trace() -> bool {
+    let v = NS_TRACE_CACHE.load(Ordering::Relaxed);
+    if v >= 0 {
+        return v != 0;
     }
+    // SAFETY: cadenas literales NUL-terminadas.
+    let on = unsafe {
+        !getenv(c"TAHOE_NSLOG".as_ptr()).is_null()
+            || access(c"/dev/shm/tahoe-ns-trace".as_ptr(), 0) == 0
+    };
+    NS_TRACE_CACHE.store(i8::from(on), Ordering::Relaxed);
+    on
+}
+
+unsafe fn ns_check_locked(s: *mut Shm, port: u32, notas: &mut NotaCola) {
     // SAFETY: `shm->lk` está tomado.
     let q_idx = unsafe { find_locked(s, port) };
     let q_snap = match q_idx {
         Some(idx) => unsafe { sport_read(s, idx) },
-        None => Sport::default(),
+        None => return,
     };
+    if q_snap.used == 0 || q_snap.nsreq == 0 {
+        return;
+    }
+    // SAFETY: `shm->lk` está tomado; búsqueda O(1) en `sh_bucket`.
+    let held = u32::from(unsafe { sh_has_holders_locked(s, port) });
     let r = mach_notificacion::event(q_snap, Dnreq::default(), port, 0, 0, held);
     if r.note.dest != 0 {
-        // SAFETY: cadenas literales NUL-terminadas.
-        let log_ns = unsafe {
-            !getenv(c"TAHOE_NSLOG".as_ptr()).is_null()
-                || access(c"/dev/shm/tahoe-ns-trace".as_ptr(), 0) == 0
-        };
-        if log_ns {
+        if ns_trace() {
             // SAFETY: formato literal.
             unsafe {
                 logf_(
@@ -1419,21 +1612,8 @@ unsafe fn sr_transition_locked(
     why: *const c_char,
     notas: &mut NotaCola,
 ) {
-    let mut fr: Option<usize> = None;
-    let mut mine: Option<usize> = None;
-    // SAFETY: `shm->lk` está tomado.
-    let sh_hw = unsafe { (addr_of!((*s).sh_hw).read() as usize).min(MAXSH) };
-    for i in 0..sh_hw {
-        // SAFETY: `i < MAXSH`.
-        let cur = unsafe { addr_of!((*s).sh).cast::<Shold>().add(i).read() };
-        if cur.port == port && cur.holder == holder {
-            mine = Some(i);
-            break;
-        }
-        if fr.is_none() && cur.port == 0 {
-            fr = Some(i);
-        }
-    }
+    // SAFETY: `shm->lk` está tomado; búsqueda O(1) en `sh_bucket`.
+    let mine = unsafe { sh_find_locked(s, port, holder) };
     let e = match mine {
         Some(i) => {
             // SAFETY: `i < MAXSH`.
@@ -1452,30 +1632,37 @@ unsafe fn sr_transition_locked(
     if r.changed == 0 {
         return;
     }
-    let slot = match mine {
-        Some(i) => i,
-        None => {
-            let f = if let Some(i) = fr {
-                i
-            } else if sh_hw < MAXSH {
-                // SAFETY: `shm->lk` está tomado.
-                unsafe { addr_of_mut!((*s).sh_hw).write((sh_hw + 1) as u32) };
-                sh_hw
+    match mine {
+        Some(slot) => {
+            if r.entry.port == 0 {
+                // SAFETY: `slot < MAXSH` y `shm->lk` está tomado.
+                unsafe { sh_unlink_and_free_locked(s, slot, port) };
             } else {
-                // SAFETY: formato literal.
-                unsafe { logf_(c"    no-senders: tabla llena\n".as_ptr()) };
-                return;
-            };
-            f
+                // SAFETY: `slot < MAXSH` y `shm->lk` está tomado.
+                unsafe {
+                    addr_of_mut!((*s).sh).cast::<Shold>().add(slot).write(Shold {
+                        port: r.entry.port,
+                        holder: r.entry.holder,
+                        refs: r.entry.refs,
+                    });
+                }
+            }
         }
-    };
-    // SAFETY: `slot < MAXSH` y `shm->lk` está tomado.
-    unsafe {
-        addr_of_mut!((*s).sh).cast::<Shold>().add(slot).write(Shold {
-            port: r.entry.port,
-            holder: r.entry.holder,
-            refs: r.entry.refs,
-        });
+        None => {
+            if r.entry.port != 0 {
+                let entry = Shold {
+                    port: r.entry.port,
+                    holder: r.entry.holder,
+                    refs: r.entry.refs,
+                };
+                // SAFETY: `shm->lk` está tomado.
+                if unsafe { sh_alloc_and_link_locked(s, entry) }.is_none() {
+                    // SAFETY: formato literal.
+                    unsafe { logf_(c"    no-senders: tabla llena\n".as_ptr()) };
+                    return;
+                }
+            }
+        }
     }
     if sr_trace() {
         // SAFETY: `shm->lk` está tomado; `why` es cadena literal C.
@@ -1676,6 +1863,10 @@ unsafe fn so_add_locked(s: *mut Shm, port: u32, holder: i32) {
                     port: r.entry.port,
                     holder: r.entry.holder,
                 });
+                let so_hw_ptr = addr_of_mut!((*s).so_hw);
+                if (i as u32) >= so_hw_ptr.read() {
+                    so_hw_ptr.write((i + 1) as u32);
+                }
             }
             return;
         }
@@ -1685,7 +1876,9 @@ unsafe fn so_add_locked(s: *mut Shm, port: u32, holder: i32) {
 }
 
 unsafe fn so_take_locked(s: *mut Shm, port: u32, holder: i32) -> bool {
-    for i in 0..MAXSO {
+    // SAFETY: `shm->lk` está tomado.
+    let so_hw = unsafe { (addr_of!((*s).so_hw).read() as usize).min(MAXSO) };
+    for i in 0..so_hw {
         // SAFETY: `i < MAXSO` y `shm->lk` está tomado.
         let p = unsafe { addr_of_mut!((*s).so).cast::<Sonce>().add(i) };
         let cur = unsafe { p.read() };
@@ -1882,15 +2075,8 @@ unsafe fn destroy_locked(s: *mut Shm, idx: usize, notas: &mut NotaCola) {
     let p = unsafe { sport_read(s, idx) };
     let name = p.name;
 
-    // SAFETY: `shm->lk` está tomado.
-    let sh_hw = unsafe { (addr_of!((*s).sh_hw).read() as usize).min(MAXSH) };
-    for i in 0..sh_hw {
-        // SAFETY: `i < MAXSH`.
-        let entry_ptr = unsafe { addr_of_mut!((*s).sh).cast::<Shold>().add(i) };
-        if unsafe { addr_of!((*entry_ptr).port).read() } == name {
-            unsafe { addr_of_mut!((*entry_ptr).port).write(0) };
-        }
-    }
+    // SAFETY: `shm->lk` está tomado; limpieza O(1) en `sh_bucket`.
+    unsafe { sh_clear_port_locked(s, name) };
 
     let returned = mach_notificacion::event(p, Dnreq::default(), name, 0, 1, 0);
     if returned.note.dest != 0 {
@@ -1905,26 +2091,30 @@ unsafe fn destroy_locked(s: *mut Shm, idx: usize, notas: &mut NotaCola) {
         }
         notas.agregar(returned.note.dest, returned.note.id, returned.note.arg);
         // SAFETY: formato literal.
-        unsafe {
-            logf_(
-                c"    puerto 0x%x: derecho de recepción devuelto a 0x%x (PORT_DESTROYED, cola=%u)\n"
-                    .as_ptr(),
-                name,
-                returned.note.dest,
-                p.count,
-            );
+        if unsafe { msg_trace() != 0 } {
+            unsafe {
+                logf_(
+                    c"    puerto 0x%x: derecho de recepción devuelto a 0x%x (PORT_DESTROYED, cola=%u)\n"
+                        .as_ptr(),
+                    name,
+                    returned.note.dest,
+                    p.count,
+                );
+            }
         }
         return;
     }
 
-    // SAFETY: formato literal.
-    unsafe {
-        logf_(
-            c"    puerto 0x%x destruido por pid %d (cola=%u)\n".as_ptr(),
-            name,
-            pid_actual(),
-            p.count,
-        );
+    // SAFETY: formato literal; evita `vsnprintf` + `write` bajo `shm->lk` fuera de traza.
+    if unsafe { msg_trace() != 0 } {
+        unsafe {
+            logf_(
+                c"    puerto 0x%x destruido por pid %d (cola=%u)\n".as_ptr(),
+                name,
+                pid_actual(),
+                p.count,
+            );
+        }
     }
 
     if p.me != 0 {
@@ -1947,15 +2137,21 @@ unsafe fn destroy_locked(s: *mut Shm, idx: usize, notas: &mut NotaCola) {
         unsafe { addr_of_mut!((*sport_ptr(s, idx)).me).write(0) };
     }
 
-    // SAFETY: `shm->lk` está tomado.
-    let hw = unsafe { (addr_of!((*s).hiwater).read() as usize).min(MAXPORTS) };
-    for k in 0..hw {
-        // SAFETY: `k < MAXPORTS`.
-        let sp = unsafe { sport_read(s, k) };
-        if sp.used != 0 {
-            let upd = mach_puerto::set_remove(sp, name);
-            // SAFETY: actualiza `sets` bajo `shm->lk`.
-            unsafe { addr_of_mut!((*sport_ptr(s, k)).sets).write(upd.sets) };
+    // Solo los conjuntos de puertos (`is_set != 0`) pueden figurar en `sets[]` de otros puertos.
+    if p.is_set != 0 {
+        // SAFETY: `shm->lk` está tomado.
+        let hw = unsafe { (addr_of!((*s).hiwater).read() as usize).min(MAXPORTS) };
+        for k in 0..hw {
+            // SAFETY: `k < MAXPORTS`.
+            let sp_ptr = unsafe { sport_ptr(s, k) };
+            if unsafe { addr_of!((*sp_ptr).used).read() } != 0 {
+                let sp = unsafe { sp_ptr.read() };
+                let upd = mach_puerto::set_remove(sp, name);
+                if upd.sets != sp.sets {
+                    // SAFETY: actualiza `sets` bajo `shm->lk`.
+                    unsafe { addr_of_mut!((*sp_ptr).sets).write(upd.sets) };
+                }
+            }
         }
     }
     for &set_name in &p.sets {
@@ -1975,6 +2171,7 @@ unsafe fn destroy_locked(s: *mut Shm, idx: usize, notas: &mut NotaCola) {
     unsafe {
         bucket_del_locked(s, idx, name);
         addr_of_mut!((*sport_ptr(s, idx)).used).write(0);
+        port_free_push_locked(s, idx);
     }
 
     let mut head = p.head;
@@ -2029,9 +2226,13 @@ unsafe fn destroy_locked(s: *mut Shm, idx: usize, notas: &mut NotaCola) {
     }
     // SAFETY: `idx < MAXPORTS` y `shm->lk` está tomado.
     let p_dead = unsafe { sport_read(s, idx) };
-    for k in 0..MAXDN {
+    let dn_hw = unsafe { (addr_of!((*s).dn_hw).read() as usize).min(MAXDN) };
+    for k in 0..dn_hw {
         // SAFETY: `k < MAXDN` y `shm->lk` está tomado.
         let dp = unsafe { addr_of_mut!((*s).dn).cast::<Dnreq>().add(k) };
+        if unsafe { addr_of!((*dp).port).read() } != name {
+            continue;
+        }
         let cur = unsafe { dp.read() };
         let r = mach_notificacion::event(p_dead, cur, name, 0, 2, 0);
         notas.agregar(r.note.dest, r.note.id, r.note.arg);
@@ -2041,6 +2242,9 @@ unsafe fn destroy_locked(s: *mut Shm, idx: usize, notas: &mut NotaCola) {
         for k in 0..MAXSP {
             // SAFETY: `k < MAXSP` y `shm->lk` está tomado.
             let sp = unsafe { addr_of_mut!((*s).sp).cast::<Dnreq>().add(k) };
+            if unsafe { addr_of!((*sp).port).read() } != name {
+                continue;
+            }
             let cur = unsafe { sp.read() };
             let r = mach_notificacion::event(p_dead, cur, name, 0, 2, 0);
             notas.agregar(r.note.dest, r.note.id, r.note.arg);
@@ -2050,7 +2254,8 @@ unsafe fn destroy_locked(s: *mut Shm, idx: usize, notas: &mut NotaCola) {
     // SAFETY: `idx < MAXPORTS` y `shm->lk` está tomado.
     unsafe { addr_of_mut!((*sport_ptr(s, idx)).spn).write(0) };
 
-    for k in 0..MAXSO {
+    let so_hw = unsafe { (addr_of!((*s).so_hw).read() as usize).min(MAXSO) };
+    for k in 0..so_hw {
         // SAFETY: `k < MAXSO` y `shm->lk` está tomado.
         let sop = unsafe { addr_of_mut!((*s).so).cast::<Sonce>().add(k) };
         if unsafe { addr_of!((*sop).port).read() } == name {
@@ -2423,7 +2628,7 @@ unsafe extern "C" fn reaper_thread(_arg: *mut c_void) -> *mut c_void {
                     if cur.port == 0 || cur.holder != pid {
                         continue;
                     }
-                    addr_of_mut!((*shp).port).write(0);
+                    sh_unlink_and_free_locked(s, i, cur.port);
                     ns_check_locked(s, cur.port, &mut notas);
                 }
                 let hw = (addr_of!((*s).hiwater).read() as usize).min(MAXPORTS);
@@ -3738,6 +3943,12 @@ pub unsafe extern "C" fn port_request_notification(
                 let slot = tbl_base.add(i);
                 if addr_of!((*slot).port).read() == 0 {
                     slot.write(r.entry);
+                    if !is_sp {
+                        let dn_hw_ptr = addr_of_mut!((*s).dn_hw);
+                        if (i as u32) >= dn_hw_ptr.read() {
+                            dn_hw_ptr.write((i + 1) as u32);
+                        }
+                    }
                     break;
                 }
             }
@@ -3757,13 +3968,7 @@ pub unsafe extern "C" fn port_request_notification(
             );
         }
         if variant == 70 && p_idx_opt.is_some() && msg_trace() != 0 {
-            let sh_hw = (addr_of!((*s).sh_hw).read() as usize).min(MAXSH);
-            let mut h = 0i32;
-            for j in 0..sh_hw {
-                if addr_of!((*s).sh).cast::<Shold>().add(j).read().port == name {
-                    h += 1;
-                }
-            }
+            let h = sh_count_holders_locked(s, name);
             logf_(
                 c"    no-senders <%d>: pedido para 0x%x sync=%u aviso=0x%x usuarios anotados=%d dueño=%d\n"
                     .as_ptr(),

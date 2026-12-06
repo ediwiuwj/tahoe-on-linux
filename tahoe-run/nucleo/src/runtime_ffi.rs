@@ -236,6 +236,12 @@ impl<T> GuardiaCerrojo<'_, T> {
     pub fn esperar(&mut self, cv: &AtomicU32) {
         let _ = super::candado::esperar(cv, &self.cerrojo.candado, None);
     }
+
+    /// Suelta temporalmente el cerrojo y duerme sobre `cv` hasta un aviso o el plazo absoluto
+    /// `hasta` (`CLOCK_MONOTONIC`), devolviendo `0`, `candado::ETIMEDOUT` o `candado::EOWNERDEAD`.
+    pub fn esperar_hasta(&mut self, cv: &AtomicU32, hasta: &super::candado::Timespec) -> i32 {
+        super::candado::esperar(cv, &self.cerrojo.candado, Some(hasta))
+    }
 }
 
 impl<T> Deref for GuardiaCerrojo<'_, T> {

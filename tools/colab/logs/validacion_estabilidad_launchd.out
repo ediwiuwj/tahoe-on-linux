@@ -1,0 +1,145 @@
+=== 0. ENTORNO Y COMPILACION ===
+Linux 34ff980fde12 6.6.159+ #1 SMP Thu Oct 22 03:07:54 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+rustc 1.100.1 (20ddd0171 2026-11-25)
+Ubuntu clang version 18.1.3 (1ubuntu1)
+-rwxr-xr-x 1 root root 10186080 Dec  6 16:10 tahoe-run
+-rwxr-xr-x 1 root root 10186080 Dec  6 16:10 /content/work/tahoe-run/tahoe-run
+5cb4ac9a873a2fdf6bea0d437398de09cda6a1d1e303e1187237b4c0e06b6cbe  /content/work/tahoe-run/tahoe-run
+=== 1. CARGO TEST --LIB ===
+warning: suspicious definition of the runtime `read` symbol used by the standard library
+warning: suspicious definition of the runtime `read` symbol used by the standard library
+warning: suspicious definition of the runtime `read` symbol used by the standard library
+warning: suspicious definition of the runtime `write` symbol used by the standard library
+warning: suspicious definition of the runtime `read` symbol used by the standard library
+warning: suspicious definition of the runtime `read` symbol used by the standard library
+warning: suspicious definition of the runtime `write` symbol used by the standard library
+warning: suspicious definition of the runtime `read` symbol used by the standard library
+warning: suspicious definition of the runtime `read` symbol used by the standard library
+warning: suspicious definition of the runtime `read` symbol used by the standard library
+warning: suspicious definition of the runtime `write` symbol used by the standard library
+warning: suspicious definition of the runtime `read` symbol used by the standard library
+warning: suspicious definition of the runtime `read` symbol used by the standard library
+warning: suspicious definition of the runtime `read` symbol used by the standard library
+warning: suspicious definition of the runtime `read` symbol used by the standard library
+warning: suspicious definition of the runtime `read` symbol used by the standard library
+warning: suspicious definition of the runtime `write` symbol used by the standard library
+warning: `nucleo` (lib test) generated 17 warnings
+test result: ok. 181 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+AVISOS_CARGO=17
+AVISOS_TOTALES=18
+=== 2. ARRANQUE.SH 60s + REGISTRO LIMPIO ===
+total 259 cargas, 179 programas distintos
+  10  distnoted                        [126, 1227, 991, 1742, 1890, 2258, 2481, 3176, 4027, 4731]  carga_media=0.0ms
+   7  cloudd                           [3202, 5625, 5797, 6059, 6216, 6369, 6602]  carga_media=0.0ms
+   7  cryptexd                         [4912, 5651, 5946, 6104, 6266, 6393, 6765]  carga_media=0.0ms
+   7  loginwindow                      [519, 5420, 5675, 5963, 6131, 6287, 6413]  carga_media=0.1ms
+   7  mds                              [91, 5426, 5711, 5975, 6142, 6299, 6451]  carga_media=0.1ms
+   7  triald_system                    [1944, 5486, 5743, 6008, 6167, 6322, 6583]  carga_media=0.0ms
+   7  watchdogd                        [96, 5409, 5679, 5967, 6134, 6290, 6426]  carga_media=0.0ms
+   6  apfs.util                        [738, 837, 1081, 1102, 1184, 1199]  carga_media=0.0ms
+   5  bash                             [1088, 1088, 2272, 2587, 5261]  carga_media=0.1ms
+   4  ManagedClient                    [93, 4168, 5841, 6256]  carga_media=0.1ms
+   3  com.apple.MobileSoftwareUpdate.CleanupPreparePathService [2493, 5485, 5742]  carga_media=0.0ms
+   3  com.apple.audio.Core-Audio-Driver-Service [1799, 2661, 3363]  carga_media=0.1ms
+   3  fsck_apfs                        [888, 1106, 1207]  carga_media=0.0ms
+   3  mdmclient                        [4048, 5857, 6680]  carga_media=0.0ms
+   3  security                         [1562, 1791, 2116]  carga_media=0.0ms
+ARRANQUE_RC=0
+boot_log_bytes=909104
+boot_log_lines=11274
+wq_cap_count=0
+mac_syscall_spam=0
+fsctl_spam=0
+fcntl95_err=0
+task_info_23_25=0
+=== 3. 5 ARRANQUES EN FRIO CONSECUTIVOS (diskutil + apfs + llaveros + defaults + red HTTPS) ===
+launchd arrancado (pid 620080 en Linux); esperando 18 s a los servicios...
+COLD_BOOT_1 id=0 dk=0(0s) apfs=0(0s) sk=0(0s) defaults=1 zero_plists=0 curl=0 [HTTP/2 200 ] total=16s
+COLD_BOOT_1_WALL=35.27s rc=0
+launchd arrancado (pid 633357 en Linux); esperando 18 s a los servicios...
+COLD_BOOT_2 id=0 dk=0(0s) apfs=0(0s) sk=0(0s) defaults=2 zero_plists=0 curl=0 [HTTP/2 200 ] total=16s
+COLD_BOOT_2_WALL=35.44s rc=0
+launchd arrancado (pid 646427 en Linux); esperando 18 s a los servicios...
+COLD_BOOT_3 id=0 dk=0(0s) apfs=0(0s) sk=0(0s) defaults=3 zero_plists=0 curl=0 [HTTP/2 200 ] total=1s
+COLD_BOOT_3_WALL=20.03s rc=0
+launchd arrancado (pid 655968 en Linux); esperando 18 s a los servicios...
+COLD_BOOT_4 id=0 dk=0(0s) apfs=0(1s) sk=0(1s) defaults=4 zero_plists=0 curl=0 [HTTP/2 200 ] total=4s
+COLD_BOOT_4_WALL=22.75s rc=0
+launchd arrancado (pid 664572 en Linux); esperando 18 s a los servicios...
+COLD_BOOT_5 id=0 dk=0(1s) apfs=0(1s) sk=0(0s) defaults=5 zero_plists=0 curl=28 [curl: (28) Resolving timed out after 15001 milliseconds] total=33s
+COLD_BOOT_5_WALL=52.84s rc=1
+COLD_BOOT_5X_FAILS=1
+=== 4. BATERIA COMPLETA (tools/diag/bateria.sh, modo=completo) ===
+=== BATERÍA TAHOE (modo=completo, objetivo=/content/macos26-completo, reps=2) ===
+--- 1. Discos (discos.sh + diskutil_completo.sh) ---
+== diskutil list: salida 0
+VEREDICTO: correcto (discos anunciados y avisos idle enviados)
+=== DISKUTIL COMPLETO (completo=1, root=/content/macos26-completo) ===
+  [OK] diskutil list -> rc=0
+  [OK] diskutil list muestra disk0, disk1, disk1s1, disk2, disk2s1, disk1s2, disk1s3
+  [OK] diskutil apfs list -> rc=0
+  [OK] APFS Capacity Consumed sin ceros (3 volúmenes: 23536259072, 1112170496, 5790617600 B)
+  [OK] diskutil info / -> rc=0 (contiene disk1s1)
+  [OK] diskutil info /Volumes/Linux -> rc=0 (contiene /Volumes/Linux)
+  [OK] diskutil info /System/Volumes/Data -> rc=0 (contiene disk1s2)
+  [OK] diskutil info /System/Volumes/Preboot -> rc=0 (contiene disk1s3)
+  [OK] diskutil listFilesystems -> rc=0 (incluye APFS)
+  [OK] mount muestra /dev/disk2s1 en /Volumes/Linux (virtiofs)
+  [OK] df -h muestra /Volumes/Linux
+=== RESUMEN DISKUTIL COMPLETO: fallos=0 (salida: /content/diag/diskutil_completo.out) ===
+--- 2. Puente IOKit Linux y /Volumes/Linux (iokit_linux.sh) ---
+=== IOKIT LINUX + RAÍZ UNIFICADA (/Volumes/Linux) ===
+  [OK] ioreg TahoeLinuxHostBridge activo con datos en vivo de Linux (modo ro)
+  [OK] ioreg AppleSmartBattery expone fuente de energía Linux
+  [OK] IOKit expone disco puente disk2 / disk2s1
+  [OK] ls /Volumes muestra Linux
+  [OK] lectura de /Volumes/Linux/etc/os-release funciona
+  [OK] cd /Volumes/Linux/etc && pwd -> /Volumes/Linux/etc (F_GETPATH)
+  [OK] protección ro devuelve EROFS tanto en rutas absolutas como relativas
+  [OK] modo --linux-rw escribe y lee archivos reales del anfitrión Linux
+  [OK] modo --sin-linux desactiva /Volumes/Linux y disk2 limpiamente
+=== RESUMEN IOKIT LINUX: fallos=0 (salidas en /content/diag/iokit_linux_*.out) ===
+--- 3. Llaveros (llaveros.sh) ---
+create rc=0
+unlock_user rc=0
+add rc=0
+find rc=0 val=w
+Testing system unlock of /Library/Keychains/System.keychain
+(If you are prompted for a passphrase, cancel)
+System unlock is working
+systemkeychain rc=0
+unlock_sys rc=0
+add_sys rc=0
+find_sys rc=0 val=sysw
+Keychain "/Library/Keychains/System.keychain" lock-on-sleep timeout=300s
+info rc=0
+--- 4. Inventario con launchd (shell_survey.sh x2) ---
+recorrido 1: OK=77 NO_DISP=2 ERR=2 COLGADA=1 SEÑAL=0
+  [AVISO] recorrido 1 tuvo 1 orden(es) lentas bajo carga de arranque:
+COLGADA   say -v ?                                 
+recorrido 2: OK=78 NO_DISP=2 ERR=2 COLGADA=0 SEÑAL=0
+--- 4b. Command Line Tools / xcode-select (clt.sh) ---
+  [OMITIDO] Command Line Tools no instaladas en /content/macos26-completo (instala con tools/instalar-clt.py)
+--- 5. Shell, PTY y señales externas ---
+shell: 23/24 aprobados; fallos: ['trap_cruzado(139)']
+senales_externas: rc=0 (3/3)
+pty: 4/4 modos
+--- 6. Memoria (WindowServer, t=60..120 s) ---
+t=105 pid=749804 (macOS 268) Pss 65 MB  VmSize: 10127 MB  RssAnon: 35 MB  RssShmem: 9 MB  
+t=110 pid=749804 (macOS 268) Pss 65 MB  VmSize: 10127 MB  RssAnon: 35 MB  RssShmem: 9 MB  
+t=115 pid=749804 (macOS 268) Pss 66 MB  VmSize: 10127 MB  RssAnon: 35 MB  RssShmem: 9 MB  
+t=120 pid=749804 (macOS 268) Pss 66 MB  VmSize: 10127 MB  RssAnon: 35 MB  RssShmem: 9 MB  
+== smaps entre t=60 y t=120
+Anonymous: 35.0 MB -> 35.0 MB (0.0 MB más), regiones 515 -> 514
+--- 8. Limpieza y verificación de /dev/shm ---
+Procesos tahoe-run: 0  PSS_total=0.0 MB  VmRSS_suma=0.0 MB  sesiones_activas=0
+/dev/shm activos:      0 archivos | real=    0.0 MB | aparente=     0.0 MB
+/dev/shm huérfanos:    0 archivos | real=    0.0 MB | aparente=     0.0 MB
+=== RESUMEN BATERÍA: fallos=0 (salidas en /content/diag/bateria) ===
+BATERIA_RC=0
+=== 5. VERIFICACION FINAL /dev/shm ===
+Procesos tahoe-run: 0  PSS_total=0.0 MB  VmRSS_suma=0.0 MB  sesiones_activas=0
+/dev/shm activos:      0 archivos | real=    0.0 MB | aparente=     0.0 MB
+/dev/shm huérfanos:    0 archivos | real=    0.0 MB | aparente=     0.0 MB
+SHM_RC=0
+VALIDACION_ESTABILIDAD_LAUNCHD_FAIL cold_fail=1 BAT_RC=0 SHM_RC=0

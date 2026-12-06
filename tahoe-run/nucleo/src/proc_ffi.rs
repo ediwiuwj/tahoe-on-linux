@@ -161,7 +161,7 @@ const UC_RESET_ALT_STACK: u32 = 0x8000_0000;
 
 const WQ_STACK: usize = 1 << 20;
 const WQ_DATA_SIZE: usize = 32768;
-const WQ_MAX_HILOS: i32 = 48;
+const WQ_MAX_HILOS: i32 = 128;
 const WQ_IDLE_MS: u64 = 4000;
 
 const PSFA_OPEN: i32 = 0;
@@ -4389,21 +4389,31 @@ unsafe fn wl_find(head: *mut WlStateNode, kqid: u64) -> *mut WlStateNode {
     ptr::null_mut()
 }
 
-fn wl_req_deliver(kqid: u64, out_req: &mut [u8; 72]) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WlDeliver {
+    Ready,
+    Owned,
+    Withdrawn,
+}
+
+fn wl_req_deliver(kqid: u64, out_req: &mut [u8; 72]) -> WlDeliver {
     let g = WL_STATE.bloquear();
     // SAFETY: `WL_STATE` tomado.
     let w = unsafe { wl_find(g.head, kqid) };
     if w.is_null() {
-        return false;
+        return WlDeliver::Withdrawn;
     }
     // SAFETY: `w` válido bajo `WL_STATE`.
     let (has, req_copy) = unsafe { ((*w).has_req, (*w).req) };
     drop(g);
-    if !has {
-        return false;
+    if !has || !req_still_valid(&req_copy) {
+        return WlDeliver::Withdrawn;
+    }
+    if req_owner(&req_copy) != 0 {
+        return WlDeliver::Owned;
     }
     *out_req = req_copy;
-    req_still_valid(out_req)
+    WlDeliver::Ready
 }
 
 unsafe extern "C" fn wl_owner_poll(_p: *mut c_void) -> *mut c_void {
@@ -4445,17 +4455,8 @@ unsafe extern "C" fn wl_owner_poll(_p: *mut c_void) -> *mut c_void {
             continue;
         }
         if any {
-            let dl = candado::sumar_ns(candado::reloj(CLOCK_MONOTONIC), 10_000_000);
-            drop(g);
-            // Espera acotada de 10 ms o aviso de `WL_OWNER_CV`.
-            let ts = Timespec {
-                tv_sec: 0,
-                tv_nsec: 10_000_000,
-            };
-            let _ = dl;
-            // SAFETY: `nanosleep` acotado de 10 ms.
-            unsafe { nanosleep(&ts, ptr::null_mut()) };
-            g = WL_STATE.bloquear();
+            let dl = candado::sumar_ns(candado::reloj(CLOCK_MONOTONIC), 2_000_000);
+            let _ = g.esperar_hasta(&WL_OWNER_CV, &dl);
         } else {
             g.esperar(&WL_OWNER_CV);
         }
@@ -4558,17 +4559,30 @@ fn wq_run_job(jp: &WqJob, base: *mut u8, psize: usize, first: bool, exit_thread:
     }
     if workloop && has_req && kqid != u64::MAX {
         let mut live_req = [0u8; 72];
-        if wl_req_deliver(kqid, &mut live_req) {
-            // SAFETY: `events` dentro de `base`.
-            unsafe { ptr::copy_nonoverlapping(live_req.as_ptr(), events as usize as *mut u8, 72) };
-        } else {
-            wl_trace(
-                c"entrega: retirada o caducada, sin petición".as_ptr(),
-                kqid,
-                Some(&req),
-            );
-            if nev > 1 {
-                // SAFETY: desplaza los `nev - 1` eventos restantes sobre `events`.
+        match wl_req_deliver(kqid, &mut live_req) {
+            WlDeliver::Ready => {
+                // SAFETY: `events` dentro de `base`.
+                unsafe { ptr::copy_nonoverlapping(live_req.as_ptr(), events as usize as *mut u8, 72) };
+            }
+            WlDeliver::Owned => {
+                wl_trace(
+                    c"entrega: cola con propietario en vuelo, difiere".as_ptr(),
+                    kqid,
+                    Some(&req),
+                );
+                if nev <= 1 {
+                    let mut g = WL_STATE.bloquear();
+                    // SAFETY: `WL_STATE` tomado.
+                    let w = unsafe { wl_find(g.head, kqid) };
+                    if !w.is_null() {
+                        wl_defer_owned_locked(&mut g, w);
+                    }
+                    candado::avisar(&WL_CV);
+                    drop(g);
+                    ts.my_workloop = 0;
+                    return;
+                }
+                // SAFETY: desplaza los `nev - 1` eventos kqueue restantes y deja pendiente la petición.
                 unsafe {
                     ptr::copy(
                         (events + 72) as usize as *const u8,
@@ -4576,8 +4590,37 @@ fn wq_run_job(jp: &WqJob, base: *mut u8, psize: usize, first: bool, exit_thread:
                         ((nev - 1) as usize) * 72,
                     );
                 }
+                nev -= 1;
+                let g = WL_STATE.bloquear();
+                // SAFETY: `WL_STATE` tomado.
+                let w = unsafe { wl_find(g.head, kqid) };
+                if !w.is_null() {
+                    unsafe { (*w).pending = true };
+                }
             }
-            nev -= 1;
+            WlDeliver::Withdrawn => {
+                wl_trace(
+                    c"entrega: retirada o caducada, sin petición".as_ptr(),
+                    kqid,
+                    Some(&req),
+                );
+                if nev > 1 {
+                    // SAFETY: desplaza los `nev - 1` eventos restantes sobre `events`.
+                    unsafe {
+                        ptr::copy(
+                            (events + 72) as usize as *const u8,
+                            events as usize as *mut u8,
+                            ((nev - 1) as usize) * 72,
+                        );
+                    }
+                }
+                nev -= 1;
+                if nev == 0 {
+                    ts.my_workloop = 0;
+                    wl_finished(kqid);
+                    return;
+                }
+            }
         }
     }
     // SAFETY: `trace_all`.
@@ -4704,40 +4747,14 @@ unsafe extern "C" fn wq_main(p: *mut c_void) -> *mut c_void {
                     break Some(j);
                 }
                 g.idle += 1;
-                drop(g);
-                // Espera con plazo sobre `WQ_POOL_CV` (sin retener `WQ_POOL`).
-                let cur = WQ_POOL_CV.load(Ordering::Acquire);
-                let _ = candado::reloj(CLOCK_MONOTONIC);
-                // Re-tomamos el cerrojo y usamos `candado::esperar` directamente para evitar carrera.
-                let mut g2 = WQ_POOL.bloquear();
-                g2.idle -= 1;
-                if !g2.head.is_null() {
-                    g = g2;
+                let r = g.esperar_hasta(&WQ_POOL_CV, &dl);
+                g.idle -= 1;
+                if !g.head.is_null() {
                     continue;
                 }
-                let _ = cur;
-                let now = candado::reloj(CLOCK_MONOTONIC);
-                if (now.tv_sec, now.tv_nsec) >= (dl.tv_sec, dl.tv_nsec) {
-                    g2.live -= 1;
+                if r == candado::ETIMEDOUT {
+                    g.live -= 1;
                     break None;
-                }
-                g2.idle += 1;
-                // Espera de 50 ms acotada o despertar en `WQ_POOL_CV`.
-                drop(g2);
-                let slice_ts = Timespec {
-                    tv_sec: 0,
-                    tv_nsec: 20_000_000,
-                };
-                // SAFETY: espera breve si no llegó trabajo aún.
-                unsafe { nanosleep(&slice_ts, ptr::null_mut()) };
-                g = WQ_POOL.bloquear();
-                g.idle -= 1;
-                if g.head.is_null() {
-                    let now2 = candado::reloj(CLOCK_MONOTONIC);
-                    if (now2.tv_sec, now2.tv_nsec) >= (dl.tv_sec, dl.tv_nsec) {
-                        g.live -= 1;
-                        break None;
-                    }
                 }
             }
         };
@@ -4931,6 +4948,7 @@ pub extern "C" fn wq_cancel_workloop(kqid: u64) {
             if (*w).owned {
                 (*w).owned = false;
                 candado::avisar(&WL_CV);
+                candado::avisar(&WL_OWNER_CV);
             }
         }
     }
@@ -4965,6 +4983,7 @@ fn wl_finished(kqid: u64) {
         (*w).running = again;
     }
     candado::avisar(&WL_CV);
+    candado::avisar(&WL_OWNER_CV);
     drop(g);
     wl_trace(
         if again {
@@ -5092,7 +5111,7 @@ unsafe extern "C" fn wl_watch(p: *mut c_void) -> *mut c_void {
             let _g = WL_STATE.bloquear();
             // SAFETY: `w` válido bajo `WL_STATE`.
             unsafe {
-                if (*w).running {
+                if (*w).running || (*w).owned {
                     continue;
                 }
                 (*w).running = true;
@@ -5251,6 +5270,7 @@ fn wl_arm(kqid: u64) {
         }
     }
     candado::avisar(&WL_CV);
+    candado::avisar(&WL_OWNER_CV);
     drop(g);
     if !start {
         return;

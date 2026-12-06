@@ -79,7 +79,7 @@ WindowServer Anonymous: 35.2 MB -> 35.3 MB (0.0 MB más)
 | Subsystem | Verified Status | Evidence |
 |---|---|---|
 | **Apple Command Line Tools** | **Apple clang/clang++ 21.0.0**, **Apple Swift 6.3.3 (`swiftc`)**, **Python 3.9** (`ssl`/`sqlite3`/`json`), **Git 2.50.1**, `make`, `lldb`, `otool`/`nm`/`lipo`/`size`/`strings`/`ar`/`strip`, `m4`, `flex`, `bison` compile and execute real Mach-O binaries (`clt.sh --barrido`: **50/50 CLT shims OK**, `0 sig`, `0 shim_err`, `fallos=0`). | [`validacion_clt.out`](tools/colab/logs/validacion_clt.out) |
-| **Core Emulator (`tahoe-run/nucleo`)** | **100% Rust** (0 active `.c` files), static non-PIE ELF, **178/178 unit tests** (`cargo test --lib`, `0.30 s`), runs even inside standard Linux containers (including Google Colab). | [`nucleo-tests.yml`](.github/workflows/nucleo-tests.yml) |
+| **Core Emulator (`tahoe-run/nucleo`)** | **100% Rust** (0 active `.c` files), static non-PIE ELF, **181/181 unit tests** (`cargo test --lib`, `0.30 s`), O(1) Mach port/send-right tables & futex workqueues, runs even inside standard Linux containers (including Google Colab). | [`nucleo-tests.yml`](.github/workflows/nucleo-tests.yml) |
 | **Unified CLI/TUI (`limac`)** | Single 1.5 MB Rust binary (`ratatui` + `crossterm` + `clap`) with Neovim modal ergonomics, live EN/ES switching, host `doctor`, and full wrapping of `tools/`. | [`limac-cli.yml`](.github/workflows/limac-cli.yml) |
 | **`launchd` PID 1 & Full Shell** | Boots Apple's `launchd` PID 1 (**408 services registered, 120 active**). `shell_survey.sh` (82 commands × 2 passes): **79/80 available OK**, `0 COLGADA`, `0 SEÑAL` (only expected `ERR 1` is `open -h` without a header argument). Full 1,167-binary sweep in `tools/inventario_total.sh`. | [`validacion_clt.out`](tools/colab/logs/validacion_clt.out) |
 | **Automatic Boot Networking & DNS** | `configd` (`IPConfiguration` + `IPMonitor`) + virtual `/dev/bpf*` real ARP replies + XNU `SIOC*` + `PF_ROUTE` + NECP: clean boot reaches `IsPublished: TRUE`, `RouterARPVerified: TRUE`, `scutil --dns` `Reachable`, `dig`/`dscacheutil` resolve IPv4, **`curl -fsSLI https://example.com` → `HTTP/2 200`**. | [`validacion_red_auto.out`](tools/colab/logs/validacion_red_auto.out) |
@@ -104,7 +104,7 @@ WindowServer Anonymous: 35.2 MB -> 35.3 MB (0.0 MB más)
 git clone https://github.com/ediwiuwj/limac.git
 cd limac
 
-# Run the 178 Rust core unit tests standalone (no macOS image or XNU tree needed)
+# Run the 181 Rust core unit tests standalone (no macOS image or XNU tree needed)
 cargo test --lib --locked --manifest-path tahoe-run/nucleo/Cargo.toml
 
 # Build the unified Neovim-style CLI/TUI (`limac`)
@@ -143,7 +143,7 @@ export LIMAC_ROOT=/path/to/macos26
 | Path | Description |
 |---|---|
 | [`limac/`](limac/) | Unified Neovim-style CLI/TUI in Rust (`ratatui` + `crossterm` + `clap`, EN/ES). |
-| [`tahoe-run/nucleo/`](tahoe-run/nucleo/) | 100% Rust userspace compatibility layer (`no_std` staticlib + 178 unit tests): BSD syscalls, Mach IPC/VM, IOKit, BPF/NECP, AMFI, CodeSign, APFS/firmlinks. |
+| [`tahoe-run/nucleo/`](tahoe-run/nucleo/) | 100% Rust userspace compatibility layer (`no_std` staticlib + 181 unit tests): BSD syscalls, Mach IPC/VM, IOKit, BPF/NECP, AMFI, CodeSign, APFS/firmlinks. |
 | [`tahoe-gpu/`](tahoe-gpu/) | Rust Vulkan GPU server and Apple Metal AIR → SPIR-V shader translator. |
 | [`tahoe-metal/`](tahoe-metal/) | Guest Metal 2 driver bundle (`TahoeMetal.bundle`) bridging macOS Metal calls to `tahoe-gpu`. |
 | [`tools/`](tools/) | 63 underlying CLI utilities (all support `-h` / `--help`) wrapped by `limac`. |

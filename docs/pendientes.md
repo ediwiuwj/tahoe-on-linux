@@ -13,6 +13,10 @@ Lista de trabajo del macOS 26 completo sobre tahoe-run, en orden de prioridad. S
 
 
 ## Hecho recientemente
+- **Estabilidad y velocidad bajo `launchd` (Issue `#15` cerrado, validado en Colab en macOS 26.7.3 `25G342`):**
+  - `GuardiaCerrojo::esperar_hasta` sobre futex real en `wq_main` y `wl_owner_poll` (elimina el `nanosleep(20 ms)` en cada trabajo de cola), `WQ_MAX_HILOS` de `48` a `128`, cierre de la carrera de propietario en `wl_watch`/`wq_run_job` (`0` caídas `Invalid wlh state` en `opendirectoryd`).
+  - Puertos Mach y tabla `Shold` en O(1) (`port_free_head`, `sh_bucket`/`sh_next`/`sh_free_head`, barrido de conjuntos en `destroy_locked` solo cuando `is_set != 0`, `make_wake_socket` fuera de `shm->lk`, `dn_hw`/`so_hw` y registros de depuración fuera de la ruta caliente).
+  - `fcntl` `F_PREALLOCATE` (42), `F_SETSIZE` (43), `F_RDADVISE` (44), `F_SETCONFINED` (95) y `F_GETCONFINED` (96) + `task_info` sabores `22`/`23` (`TASK_VM_INFO[_PURGEABLE]`) y `25` (`TASK_WAIT_STATE_INFO`): **0** `.plist` de 0 bytes en `/Library/Preferences` y **5/5** arranques en frío con `diskutil list`/`apfs` en **0–1 s**, `systemkeychain` en **0–1 s** y `bateria.sh` `fallos=0` ([`validacion_estabilidad_launchd.out`](../tools/colab/logs/validacion_estabilidad_launchd.out)).
 - **Syscall indirecta (número 0)**, como `unix_syscall64` de XNU: se implementó el despacho por `rdi` con argumentos desde `rsi`. La prueba documentada desde Perl comprueba llamadas válidas, `ENOSYS` y un caso de seis argumentos; falta verificar el reboot completo de `launchd` y los argumentos 7–8.
 - **Carga del anfitrión**: se observaron arranques fallidos con espera de E/S muy alta; la presión de memoria/disco es una hipótesis, no una causa demostrada.
 - **Teclado y ratón.** En macOS el sistema de eventos HID vive en WindowServer, que busca en IOKit los servicios con
@@ -114,30 +118,9 @@ Lista de trabajo del macOS 26 completo sobre tahoe-run, en orden de prioridad. S
 
 ## Pendiente
 
-1. **Velocidad y esperas** (`diskutil` como primer caso):
-   - `diskutil` en sí va bien: con el sistema ya asentado, `diskutil list` tarda 3,4 s la primera vez y ~1 s después.
-     Era lento porque corría en pleno arranque, que tarda 2–3 minutos en calmarse. Lo que alarga el arranque, medido:
-     - 0–5 s: launchd se prepara (3,5 s en silencio, probablemente leyendo los plists de servicios).
-     - 5–16 s: tareas tempranas en serie (mount, apfs_boot_util, mount_apfs, cc_fips_test...); cada programa cuesta
-       0,3–0,5 s en arrancar en tahoe-run.
-     - Después, xpcproxy pregunta a **opendirectoryd** por el usuario de cada servicio antes de lanzarlo, y
-       opendirectoryd contesta tarde. Su caída («Invalid wlh state») ya casi no ocurre; queda una ventana menor
-       (la retirada llega justo después del punto de no retorno): 1 caída en 15 arranques.
-     - El registro inicial de cada proceso en logd (`firehose_send_register`) se queda segundos esperando.
-   - Descartado (medido): los servicios que se relanzan en bucle gastan poca CPU (~4 s en 2 min) y el límite de 48
-     hilos de cola por proceso no se llena.
-   - Servicios en bucle: locationd ya no se cae (su «key cannot be nil» venía de la función `CoreLocation/cl_pula`
-     apagada, porque init_featureflags no podía listar sus carpetas). apfs.util (lo lanza diskarbitrationd) falla al sondear disk1s2/disk1s3 (no hay datos detrás).
-     KernelEventAgent y xprotectd arreglados. watchdogd no es un bucle: con el vigilante inactivo su diseño es «dormir
-     2 s y salir», y solo vuelve cuando otro servicio le escribe. apfs.util/fsck_apfs tampoco: es el sondeo único de cada
-     volumen al arrancar. digest-service ya no: el Kerberos local se configura desde que se desbloquea el llavero del sistema. Otros que se relanzan: locationd, cryptexd, diskmanagementstartup, apsd, cloudd.
-   - `diskutil` con el sistema ya asentado: `list` 0,5–3 s, `info /` 2–6 s, siempre con salida.
-   - Esperas parecidas: `log show` tarda ~55 s la primera vez de cada arranque y ~9 s después (con `log erase` el
-     registro bajó de 574 MB a 31 MB; antes 90–300 s: el disco del PC es mecánico). `system_profiler` ya
-     termina (la primera vez tras arrancar espera a lsd). `say -v ?` tarda ~135 s la primera vez tras
-     arrancar (espera a que lsd rehaga su base de datos); después `say` tarda 4–5 s.
-   - General: apagar los registros de diagnóstico fuera de las pruebas; índices en las tablas en vez de recorrerlas;
-     mensajes Mach en Rust; arranque de procesos (servicios bajo demanda) más ligero.
+1. **Velocidad y esperas (resuelto en su mayor parte en macOS 26.7.3; quedan ajustes menores)**:
+   - Tras pasar `wq_main` a futex real, `port_create`/`destroy_locked`/`Shold` a O(1) y `F_PREALLOCATE`, en macOS 26.7.3 completo `diskutil list`, `diskutil apfs list`, `systemkeychain` e `id root` responden en **0–1 s** en 5/5 arranques en frío consecutivos y `zero_plists=0` en `/Library/Preferences`.
+   - Queda por optimizar, si hiciera falta en discos lentos: `say -v ?` en el primer minuto tras arrancar (espera a `coreaudiod`/`lsd`) y el tiempo de arranque inicial de `logd` (`firehose_send_register`) y servicios secundarios (`cryptexd`, `diskmanagementstartup`, `triald_system`, `cloudd`).
 2. **Caídas**:
    - `shortcuts`: ya no se cae; ahora dice «Couldn’t communicate with a helper application».
    - `screen` (sin terminal debería salir con «Must be connected to a terminal»).
@@ -193,10 +176,7 @@ Lista de trabajo del macOS 26 completo sobre tahoe-run, en orden de prioridad. S
    5. **Metal 2 completo**: lo que quede (argument buffers, samplers constantes de 64 bits, offsets de buffer sin
       alinear, cull mode dinámico, profundidad/estarcido, MSAA...), y pruebas con apps.
 6. **Sesión gráfica**: con ella, `screencapture`, `osascript` y `pbcopy` (hoy se caen por no haber sesión).
-7. **Servicios que fallan al arrancar**: mobileassetd, softwareupdate; apsd se cae en bucle («ProductType» nil);
-   relanzados en bucle: cryptexd, watchdogd, diskmanagementstartup, triald_system, cupsd. Muchas preferencias de
-   `/Library/Preferences` y de root se guardan vacías (0 bytes): loginwindow, dock, CoreGraphics... (¿cfprefsd?
-   `fcntl F_PREALLOCATE` no está implementado).
+7. **Servicios secundarios que aún se relanzan**: mobileassetd, softwareupdate, cryptexd, diskmanagementstartup, triald_system, cupsd (los `.plist` de `/Library/Preferences` ya se guardan completos tras implementar `fcntl F_PREALLOCATE`).
 8. **Sonido** dentro de macOS (teclado y ratón ya funcionan, ver «Hecho recientemente»). coreaudiod ya arranca y `say`
    termina, pero no hay tarjeta de sonido: hace falta un dispositivo de audio que macOS vea como propio y que mande el
    sonido a PipeWire/PulseAudio del PC (para oír un vídeo, `say`...).

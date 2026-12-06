@@ -401,4 +401,40 @@ mod pruebas {
         unsafe { waitpid(hijo, &mut st, 0) };
         assert_eq!(*n, 2 * vueltas);
     }
+
+    #[test]
+    fn cerrojo_esperar_hasta_despierta_inmediato_y_vence() {
+        let c = Arc::new(crate::runtime_ffi::Cerrojo::nuevo(0u32));
+        let cv = Arc::new(AtomicU32::new(0));
+        let (c2, cv2) = (c.clone(), cv.clone());
+        let h = thread::spawn(move || {
+            let mut g = c2.bloquear();
+            let dl = sumar_ns(reloj(CLOCK_MONOTONIC), 2_000_000_000);
+            let t0 = Instant::now();
+            while *g == 0 {
+                let r = g.esperar_hasta(&cv2, &dl);
+                assert_ne!(r, ETIMEDOUT);
+            }
+            t0.elapsed()
+        });
+        thread::sleep(Duration::from_millis(15));
+        {
+            let mut g = c.bloquear();
+            *g = 1;
+            avisar(&cv);
+        }
+        let waited = h.join().unwrap();
+        assert!(waited < Duration::from_millis(250));
+
+        // Sin aviso: vence en ~30 ms.
+        let mut g = c.bloquear();
+        let dl = sumar_ns(reloj(CLOCK_MONOTONIC), 30_000_000);
+        let t0 = Instant::now();
+        let mut r = 0;
+        while r == 0 {
+            r = g.esperar_hasta(&cv, &dl);
+        }
+        assert_eq!(r, ETIMEDOUT);
+        assert!(t0.elapsed() >= Duration::from_millis(25));
+    }
 }

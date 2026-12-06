@@ -23,7 +23,7 @@ use super::fs::{
     LINUX_MOUNT_GUEST, LinuxRootMode, METAL_GUEST, MNT_DONTBROWSE, MNT_DOVOLFS, MNT_JOURNALED,
     MNT_LOCAL, MNT_MULTILABEL, MNT_NODEV, MNT_NOSUID, MNT_RDONLY, MNT_ROOTFS, MNT_UPDATE,
     ROOT_VOLUME_MINOR, accessx_a_modo, amfi_dyld_policy_flags, codificar_dirent_darwin,
-    darwin_dev_calc, emu_disk_node, es_host_passthrough, fid_hash, filtrar_listxattr,
+    darwin_dev_calc, decodificar_fstore, emu_disk_node, es_host_passthrough, fid_hash, filtrar_listxattr,
     flock_tipo_a_darwin, flock_tipo_a_linux, indice_sysvol_en_host, linux_major, linux_makedev,
     linux_minor, lseek_whence_a_linux, mmap_flags_a_linux, mwl_resolver_entrada, pack_entry,
     pack_volumen, parsear_dev_ttys, parsear_linea_mountinfo_tmpfs, parsear_linux_root_mode,
@@ -2624,7 +2624,44 @@ unsafe extern "C" fn bsd_fcntl(c: *mut Ctx) -> c_long {
             let r = unsafe { fcntl(fd, F_SETFL, estado_fd_a_linux(a[2] as c_int)) };
             if r < 0 { err_darwin() } else { c_long::from(r) }
         }
-        45 | 48 | 51 | 61 | 62 | 63 | 64 | 73 | 74 | 76 | 77 | 83 | 98 | 100 | 101 | 103 | 104 | 113 => 0,
+        42 => {
+            // F_PREALLOCATE (struct fstore de 32 bytes en Darwin x86_64).
+            let mut raw = [0u8; 32];
+            if leer_invitado(a[2], &mut raw).is_err() {
+                return -D_EFAULT;
+            }
+            let mut st = linux_stat_zero();
+            if sys_fstat(fd, &mut st) != 0 {
+                return err_darwin();
+            }
+            let Some((start, len)) = decodificar_fstore(&raw, st.st_size) else {
+                return -D_EINVAL;
+            };
+            if len > 0 {
+                // SAFETY: `fallocate` no dereferencia punteros; `FALLOC_FL_KEEP_SIZE` preserva EOF.
+                let r = unsafe { fallocate(fd, FALLOC_FL_KEEP_SIZE, start, len) };
+                if r < 0 {
+                    let e = errno_linux();
+                    // En tmpfs/overlayfs/FUSE sin soporte de preasignación, aceptar sin fallo como en VFS no-APFS.
+                    if e != 95 && e != 38 && e != 22 {
+                        return -a_darwin(e) as c_long;
+                    }
+                }
+            }
+            raw[24..32].copy_from_slice(&len.to_ne_bytes());
+            if escribir_invitado(a[2], &raw).is_err() { -D_EFAULT } else { 0 }
+        }
+        43 => {
+            // F_SETSIZE: trunca/ajusta tamaño del archivo.
+            let sz = a[2] as i64;
+            if sz < 0 {
+                return -D_EINVAL;
+            }
+            // SAFETY: `ftruncate` no dereferencia punteros.
+            let r = unsafe { ftruncate(fd, sz) };
+            if r < 0 { err_darwin() } else { 0 }
+        }
+        44 | 45 | 48 | 51 | 61 | 62 | 63 | 64 | 73 | 74 | 76 | 77 | 83 | 95 | 96 | 98 | 100 | 101 | 103 | 104 | 113 => 0,
         50 | 102 => {
             let mut link = [0u8; 64];
             let mut nb = [0u8; 16];
@@ -3784,8 +3821,10 @@ unsafe extern "C" fn bsd_fsctl(c: *mut Ctx) -> c_long {
         0x4004_6812 => if escribir_invitado(data, &0u32.to_ne_bytes()).is_err() { -D_EFAULT } else { 0 },
         0xc010_4a0b => -D_ENOENT,
         _ => {
-            // SAFETY: formato literal con `c_ulong`.
-            unsafe { logf_(c"    fsctl: comando 0x%lx sin implementar\n".as_ptr(), cmd as c_ulong) };
+            // SAFETY: `trace_all` de solo lectura; evita saturar el registro con APFS `fsctl` no soportados.
+            if unsafe { trace_all != 0 } {
+                unsafe { logf_(c"    fsctl: comando 0x%lx sin implementar\n".as_ptr(), cmd as c_ulong) };
+            }
             -D_ENOTSUP
         }
     }
@@ -3963,20 +4002,24 @@ unsafe extern "C" fn bsd_mac_syscall(c: *mut Ctx) -> c_long {
         if escribir_u64(out_ptr, out_flags).is_err() {
             return -D_EFAULT;
         }
-        // SAFETY: `pol` termina en NUL.
-        unsafe {
-            logf_(
-                c"    __mac_syscall(\"%s\", llamada=%d, in=0x%lx) -> out=0x%lx\n".as_ptr(),
-                pol.as_ptr().cast::<c_char>(),
-                a1,
-                in_flags,
-                out_flags,
-            )
-        };
+        // SAFETY: `trace_all` de solo lectura; `pol` termina en NUL.
+        if unsafe { trace_all != 0 } {
+            unsafe {
+                logf_(
+                    c"    __mac_syscall(\"%s\", llamada=%d, in=0x%lx) -> out=0x%lx\n".as_ptr(),
+                    pol.as_ptr().cast::<c_char>(),
+                    a1,
+                    in_flags,
+                    out_flags,
+                )
+            };
+        }
         return 0;
     }
-    // SAFETY: `pol` termina en NUL.
-    unsafe { logf_(c"    __mac_syscall(\"%s\", llamada=%d) -> aceptada\n".as_ptr(), pol.as_ptr().cast::<c_char>(), a1) };
+    // SAFETY: `trace_all` de solo lectura; `pol` termina en NUL.
+    if unsafe { trace_all != 0 } {
+        unsafe { logf_(c"    __mac_syscall(\"%s\", llamada=%d) -> aceptada\n".as_ptr(), pol.as_ptr().cast::<c_char>(), a1) };
+    }
     0
 }
 

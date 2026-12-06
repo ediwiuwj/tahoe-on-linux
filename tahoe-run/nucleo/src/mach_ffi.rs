@@ -1745,6 +1745,48 @@ fn mig_task_info(req: &MachHdr, m: &[u8], r: &mut [u8]) -> usize {
         r[n + 4..n + 8].copy_from_slice(&mach_mig::TASK_FLAGS_LP64_64B_DATA.to_le_bytes());
         return n + 8;
     }
+    if flavor == 25 {
+        // TASK_WAIT_STATE_INFO (8 palabras de 32 bits = 32 bytes; obsoleto en XNU).
+        if cap < 8 {
+            return reply_begin(r, req, KERN_INVALID_ARG);
+        }
+        let n = reply_begin(r, req, KERN_SUCCESS);
+        r[n..n + 4].copy_from_slice(&8i32.to_le_bytes());
+        r[n + 4..n + 36].fill(0);
+        return n + 36;
+    }
+    if flavor == 22 || flavor == 23 {
+        // TASK_VM_INFO (22) y TASK_VM_INFO_PURGEABLE (23).
+        if cap < 8 {
+            return reply_begin(r, req, KERN_INVALID_ARG);
+        }
+        let mut d = [0u8; 128];
+        // SAFETY: `proc_dir` escribe en `d`.
+        if unsafe { proc_dir(kpid, d.as_mut_ptr().cast(), d.len()) } != 0 {
+            return reply_begin(r, req, KERN_FAILURE);
+        }
+        let mut p = [0u8; 160];
+        copiar_cstr(&mut p, &[cstr_bytes(&d), b"/stat"]);
+        let Some((_, g, gc)) = stat_fields_path(p.as_ptr().cast()) else {
+            return reply_begin(r, req, KERN_FAILURE);
+        };
+        if gc < 22 {
+            return reply_begin(r, req, KERN_FAILURE);
+        }
+        // SAFETY: `sysconf` válido.
+        let pg = unsafe { sysconf(SC_PAGESIZE) }.max(4096) as u64;
+        let vsz = g[20] as u64;
+        let rss = (g[21] as u64).saturating_mul(pg);
+        let mut o = [0u8; 372];
+        let Some(words) = mach_mig::codificar_task_vm_info(vsz, rss, pg as u32, cap, &mut o) else {
+            return reply_begin(r, req, KERN_INVALID_ARG);
+        };
+        let n = reply_begin(r, req, KERN_SUCCESS);
+        r[n..n + 4].copy_from_slice(&words.to_le_bytes());
+        let nb = (words as usize) * 4;
+        r[n + 4..n + 4 + nb].copy_from_slice(&o[..nb]);
+        return n + 4 + nb;
+    }
     let need = match flavor {
         5 => 10,
         20 => 12,

@@ -1219,6 +1219,27 @@ pub const fn amfi_dyld_policy_flags(in_flags: u64) -> u64 {
     }
 }
 
+/// Decodifica `struct fstore` de Darwin (`F_PREALLOCATE = 42`, 32 bytes en x86_64):
+/// `{ fst_flags: u32, fst_posmode: i32, fst_offset: i64, fst_length: i64, fst_bytesalloc: i64 }`.
+/// Devuelve `Some((inicio, longitud))` para `fallocate(FALLOC_FL_KEEP_SIZE)` o `None` si los
+/// parámetros son inválidos (`fst_length < 0` o desplazamiento negativo).
+#[must_use]
+pub fn decodificar_fstore(raw: &[u8; 32], eof: i64) -> Option<(i64, i64)> {
+    const F_PEOFPOSMODE: i32 = 3;
+    let posmode = i32::from_ne_bytes([raw[4], raw[5], raw[6], raw[7]]);
+    let offset = i64::from_ne_bytes([raw[8], raw[9], raw[10], raw[11], raw[12], raw[13], raw[14], raw[15]]);
+    let length = i64::from_ne_bytes([raw[16], raw[17], raw[18], raw[19], raw[20], raw[21], raw[22], raw[23]]);
+    if length < 0 {
+        return None;
+    }
+    let base = if posmode == F_PEOFPOSMODE { eof.max(0) } else { 0 };
+    let start = base.checked_add(offset)?;
+    if start < 0 {
+        return None;
+    }
+    Some((start, length))
+}
+
 /// Devuelve el índice de volumen del sistema (`0 = Data`, `1 = Preboot`) si la ruta del anfitrión
 /// `hp` pertenece a `<root>/System/Volumes/{Data,Preboot}`.
 #[must_use]
@@ -1432,5 +1453,26 @@ mod tests {
         assert_eq!(indice_sysvol_en_host(b"/content/macos26/System/Volumes/DataExtra", r), None);
         assert_eq!(indice_sysvol_en_host(b"/content/macos26/usr/bin/clang", r), None);
         assert_eq!(indice_sysvol_en_host(b"/etc/hosts", r), None);
+    }
+
+    #[test]
+    fn fstore_preallocate_decodifica_peof_y_vol() {
+        let mut raw = [0u8; 32];
+        // F_PEOFPOSMODE = 3, offset = 0, length = 4096
+        raw[0..4].copy_from_slice(&4u32.to_ne_bytes());
+        raw[4..8].copy_from_slice(&3i32.to_ne_bytes());
+        raw[8..16].copy_from_slice(&0i64.to_ne_bytes());
+        raw[16..24].copy_from_slice(&4096i64.to_ne_bytes());
+        assert_eq!(decodificar_fstore(&raw, 1024), Some((1024, 4096)));
+
+        // F_VOLPOSMODE = 4, offset = 512, length = 8192
+        raw[4..8].copy_from_slice(&4i32.to_ne_bytes());
+        raw[8..16].copy_from_slice(&512i64.to_ne_bytes());
+        raw[16..24].copy_from_slice(&8192i64.to_ne_bytes());
+        assert_eq!(decodificar_fstore(&raw, 9999), Some((512, 8192)));
+
+        // Longitud negativa o inicio negativo => None
+        raw[16..24].copy_from_slice(&(-1i64).to_ne_bytes());
+        assert_eq!(decodificar_fstore(&raw, 0), None);
     }
 }

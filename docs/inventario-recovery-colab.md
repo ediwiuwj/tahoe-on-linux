@@ -252,6 +252,34 @@ Colab CPU x86_64 con RAM ampliada (~50 GiB), Linux `6.6.159+`, `rustc 1.100.1`, 
 
 El registro está en [validacion_clt.out](../tools/colab/logs/validacion_clt.out).
 
+## Estabilidad y velocidad bajo `launchd` (puertos O(1), futex workqueues y `F_PREALLOCATE`) en macOS 26.7.3 (`25G342`)
+
+Colab CPU x86_64 con RAM ampliada (~50 GiB), Linux `6.6.159+`, `rustc 1.100.1`, Clang 18.1.3, sobre macOS 26.7.3 (`25G342`) completo en overlay nativo `/content/macos26-completo`. Binario medido de 10 186 080 bytes con SHA-256 `5cb4ac9a873a2fdf6bea0d437398de09cda6a1d1e303e1187237b4c0e06b6cbe`.
+
+`cargo test --lib` terminó con **181/181** pruebas en 0,30 s, con los mismos 17 avisos `suspicious definition` de `read`/`write` y ningún aviso nuevo.
+
+### Cambios incluidos
+
+- **Workqueues sin `nanosleep(20 ms)` (`runtime_ffi.rs`, `candado.rs`, `proc_ffi.rs`):** `GuardiaCerrojo::esperar_hasta` sobre futex `CLOCK_MONOTONIC` en `wq_main` y `wl_owner_poll` (reemplazando esperas ciegas de 20 ms / 10 ms por despertares inmediatos), subida de `WQ_MAX_HILOS` de `48` a `128`, verificación de `(*w).owned` en `wl_watch`, entrega de 3 estados (`Ready` / `Owned` / `Withdrawn`) en `wq_run_job` y aviso a `WL_OWNER_CV` desde `wl_finished`/`wq_cancel_workloop`.
+- **Puertos Mach y derechos `Shold` en O(1) (`port_ffi.rs`):** lista libre O(1) (`port_free_head`) en `port_create`/`destroy_locked`, `find_locked` sin copiar los 208 B de `Sport`, `make_wake_socket` movido fuera de `shm->lk`, índice hash O(1) (`sh_bucket`/`sh_next`/`sh_free_head`) para `Shold`, barrido de conjuntos en `destroy_locked` restringido a `is_set != 0`, marcas `dn_hw`/`so_hw`, `NS_TRACE_CACHE` y `logf_` de destrucción bajo `msg_trace()`.
+- **Preferencias, `fcntl` y `task_info` (`fs.rs`, `fs_ffi.rs`, `mach_mig.rs`, `mach_ffi.rs`):** `fcntl` `F_PREALLOCATE` (42), `F_SETSIZE` (43), `F_RDADVISE` (44), `F_SETCONFINED` (95) y `F_GETCONFINED` (96); `task_info` sabores `22` (`TASK_VM_INFO`), `23` (`TASK_VM_INFO_PURGEABLE`) y `25` (`TASK_WAIT_STATE_INFO`); trazas de `bsd_fsctl` y `bsd_mac_syscall` condicionadas a `trace_all != 0`.
+
+### Resultados medidos
+
+- **`tools/diag/arranque.sh 60`:** `ARRANQUE_RC=0`, `boot_log_bytes=909104` (`11274` líneas), `wq_cap_count=0`, `mac_syscall_spam=0`, `fsctl_spam=0`, `fcntl95_err=0`, `task_info_23_25=0`.
+- **5 arranques en frío consecutivos (`TAHOE_BOOT_WAIT=18`):**
+  - **5/5 (`100 %`)** `id root = 0`, **`diskutil list = 0` (`0–1 s`)**, **`diskutil apfs list = 0` (`0–1 s`)**, **`systemkeychain -v -t = 0` (`0–1 s`)**, `defaults write/read` OK y **`zero_plists=0`** (cero `.plist` vacíos en `/Library/Preferences` y `/var/root/Library/Preferences`).
+  - **4/5** `curl -fsSLI https://example.com` -> `HTTP/2 200` (el 5.º agotó plazo DNS en el reenviador de Colab tras 15 s).
+- **`bateria.sh` completo (`modo=completo`, `OMITIR_CARGO=1`, `REPETICIONES=2`, `MEM_T1=60`, `MEM_T2=120`):** **`fallos=0`** (`BATERIA_RC=0`):
+  - `discos.sh`: `salida 0`, `VEREDICTO: correcto`; `diskutil_completo.sh`: **11/11** (`fallos=0`).
+  - `iokit_linux.sh`: **9/9** (`fallos=0`); `llaveros.sh`: OK (`System unlock is working`).
+  - `shell_survey.sh` (82 órdenes x2): `recorrido 1: OK=77 NO_DISP=2 ERR=2 COLGADA=1 (say -v ?) SEÑAL=0`, `recorrido 2: OK=78 NO_DISP=2 ERR=2 COLGADA=0 SEÑAL=0`.
+  - Shell 23/24 (`trap_cruzado(139)`), señales externas 3/3, PTY 4/4.
+  - `WindowServer`: `Anonymous 35.0 → 35.0 MB` (`0.0 MB más`, regiones `515 → 514`, `Pss 66 MB`).
+  - `/dev/shm`: **0 procesos, 0 archivos activos, 0 huérfanos** (`SHM_RC=0`).
+
+El registro está en [validacion_estabilidad_launchd.out](../tools/colab/logs/validacion_estabilidad_launchd.out).
+
 ## Pendiente
 
 Determinar por qué el estado de los discos anunciado a `diskutil` varía entre arranques consecutivos y diagnosticar el bloqueo intermitente de llaveros. La comparación A/B no reproduce una regresión exclusiva del commit de JXA, pero tampoco permite dar la batería de Recovery por estable.
