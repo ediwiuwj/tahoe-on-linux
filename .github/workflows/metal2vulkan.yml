@@ -1,4 +1,4 @@
-name: Integración Metal2Vulkan
+name: Metal2Vulkan & Emulator Integration
 
 on:
   workflow_dispatch:

@@ -1,16 +1,11 @@
 # Trabajo en Tahoe on Linux
 
-## Migración e integración
+Ver también [`AGENTS.md`](AGENTS.md) para la guía general del repositorio (arquitectura 100 % Rust, convenciones de herramientas y CI).
 
-- Migrar a Rust el código activo, excepto los archivos Python existentes: se mantienen en Python.
-- Trabajar en `work/migracion-rust`, que parte de `work/integrate-metal2vulkan`. Conservar la edición y los commits en la copia local.
-- Revisar y validar cada subsistema antes de pasar al siguiente. Dejar los cambios en la rama de trabajo para revisión antes de integrar en `main`. Integrar únicamente los cambios útiles, estabilizados y validados; no fusionar en bloque ramas o parches experimentales.
+## Flujo local y validación en Colab
 
-## Compilación y pruebas del emulador
-
-- Usar un runtime CPU de Google Colab con RAM ampliada (`colab new --high-mem`) mediante Colab CLI. Primero comprobar que la CLI esté configurada y verificar la arquitectura `x86_64` y la memoria asignada.
-- Transferir la revisión exacta del código, incluidos los cambios locales pendientes y archivos nuevos de la migración. Registrar el commit base y los cambios probados. No incluir credenciales, archivos de configuración privados ni binarios de Apple provenientes del equipo.
-- Si falta Recovery en Colab, intentar obtenerla directamente de Apple con `macrecovery.py` de Dortania/OpenCorePkg. Verificar versión y arquitectura antes de probar; no asumir que la imagen de Recovery contiene el instalador completo.
-- Compilar `tahoe-run` completo y ejecutar las pruebas de `tahoe-run/nucleo`. Si el runtime ya tiene las dependencias y archivos de Recovery necesarios, probar el arranque y comprobar que `sw_vers` e `id` respondan.
-- Si algo falla, conservar la salida completa, investigar el error y continuar con las comprobaciones independientes que sí se puedan realizar.
-- Informar en español sencillo qué cambió, qué compiló, qué pruebas pasaron y qué queda por comprobar en el equipo local. Distinguir pruebas de Colab y pruebas locales.
+- El emulador `tahoe-run/nucleo/` es 100 % Rust; las herramientas existentes en Python se mantienen en Python y todas las herramientas de `tools/` deben admitir `-h` / `--help`.
+- Trabajar en `work` y validar cada subsistema antes de integrar en `main`; conservar cambios útiles, estabilizados y validados (sin fusionar ramas experimentales en bloque).
+- Para compilar y validar `tahoe-run` con macOS 26 completo o Recovery, usar un runtime CPU `x86_64` de Google Colab con RAM ampliada (`colab new --high-mem`) sobre almacenamiento nativo (`/content`, sin `fuse2fs`), comprobando arquitectura y memoria antes de empezar.
+- Transferir la revisión exacta (sin credenciales, claves OSK ni binarios de Apple), compilar con `tahoe-run/build.sh`, correr `cargo test --lib`, validar con `tools/diag/bateria.sh` y `tools/diag/shm_fugas.py --verificar-limpio`, guardar el log en `tools/colab/logs/` y detener la sesión de Colab al terminar.
+- Informar en español sencillo qué cambió, qué compiló, qué pruebas pasaron y qué queda pendiente, distinguiendo pruebas en Colab y comprobaciones locales.

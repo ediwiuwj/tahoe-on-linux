@@ -1,0 +1,29 @@
+name: Nucleo Rust Unit Tests
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'tahoe-run/nucleo/**'
+      - '.github/workflows/nucleo-tests.yml'
+  push:
+    branches: [main, work]
+    paths:
+      - 'tahoe-run/nucleo/**'
+      - '.github/workflows/nucleo-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  nucleo-unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install 1.98.0 --profile minimal
+          rustup default 1.98.0
+      - name: Run tahoe-run/nucleo unit tests
+        run: cargo test --lib --locked --manifest-path tahoe-run/nucleo/Cargo.toml
