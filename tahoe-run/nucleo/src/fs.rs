@@ -1186,6 +1186,61 @@ pub fn mwl_resolver_entrada(
     Some((nv, next))
 }
 
+/// Selector `AMFI_SYSCALL_CHECK_DYLD_POLICY_SELF` de `__mac_syscall("AMFI", 90, arg)`.
+pub const AMFI_SYSCALL_CHECK_DYLD_POLICY_SELF: i32 = 90;
+
+/// Bits de salida de `amfi_check_dyld_policy_self` (`dyld4::SyscallDelegate::amfiFlags`).
+pub const AMFI_DYLD_OUTPUT_ALLOW_AT_PATH: u64 = 1 << 0;
+pub const AMFI_DYLD_OUTPUT_ALLOW_PATH_VARS: u64 = 1 << 1;
+pub const AMFI_DYLD_OUTPUT_ALLOW_CUSTOM_SHARED_CACHE: u64 = 1 << 2;
+pub const AMFI_DYLD_OUTPUT_ALLOW_FALLBACK_PATHS: u64 = 1 << 3;
+pub const AMFI_DYLD_OUTPUT_ALLOW_PRINT_VARS: u64 = 1 << 4;
+pub const AMFI_DYLD_OUTPUT_ALLOW_FAILED_LIBRARY_INSERTION: u64 = 1 << 5;
+pub const AMFI_DYLD_OUTPUT_ALLOW_LIBRARY_INTERPOSING: u64 = 1 << 6;
+pub const AMFI_DYLD_OUTPUT_ALLOW_EMBEDDED_VARS: u64 = 1 << 7;
+pub const AMFI_DYLD_INPUT_PROC_HAS_RESTRICT_SEG: u64 = 1 << 1;
+
+/// Calcula la máscara de salida de `AMFI_SYSCALL_CHECK_DYLD_POLICY_SELF` (90).
+/// Sin esto, `dyld` conserva su centinela `0xAAAAAAAAAAAAAAAA` (bit 0 = 0) y rechaza
+/// `@executable_path`/`@loader_path`/`@rpath` en herramientas como `python3`, `ld` y `libtool`.
+#[must_use]
+pub const fn amfi_dyld_policy_flags(in_flags: u64) -> u64 {
+    if (in_flags & AMFI_DYLD_INPUT_PROC_HAS_RESTRICT_SEG) != 0 {
+        AMFI_DYLD_OUTPUT_ALLOW_AT_PATH | AMFI_DYLD_OUTPUT_ALLOW_FALLBACK_PATHS
+    } else {
+        AMFI_DYLD_OUTPUT_ALLOW_AT_PATH
+            | AMFI_DYLD_OUTPUT_ALLOW_PATH_VARS
+            | AMFI_DYLD_OUTPUT_ALLOW_CUSTOM_SHARED_CACHE
+            | AMFI_DYLD_OUTPUT_ALLOW_FALLBACK_PATHS
+            | AMFI_DYLD_OUTPUT_ALLOW_PRINT_VARS
+            | AMFI_DYLD_OUTPUT_ALLOW_FAILED_LIBRARY_INSERTION
+            | AMFI_DYLD_OUTPUT_ALLOW_LIBRARY_INTERPOSING
+            | AMFI_DYLD_OUTPUT_ALLOW_EMBEDDED_VARS
+    }
+}
+
+/// Devuelve el índice de volumen del sistema (`0 = Data`, `1 = Preboot`) si la ruta del anfitrión
+/// `hp` pertenece a `<root>/System/Volumes/{Data,Preboot}`.
+#[must_use]
+pub fn indice_sysvol_en_host(hp: &[u8], root: &[u8]) -> Option<usize> {
+    if root.is_empty() || !hp.starts_with(root) {
+        return None;
+    }
+    let rel = &hp[root.len()..];
+    if !rel.is_empty() && !rel.starts_with(b"/") {
+        return None;
+    }
+    for (k, pref) in [b"/System/Volumes/Data".as_slice(), b"/System/Volumes/Preboot".as_slice()]
+        .into_iter()
+        .enumerate()
+    {
+        if rel == pref || (rel.starts_with(pref) && rel.get(pref.len()) == Some(&b'/')) {
+            return Some(k);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1357,5 +1412,25 @@ mod tests {
             mwl_resolver_entrada(raw_rebase, 6, &binds, 0x100, 0x5000_0000),
             Some(((0xabu64 << 56) | 0x5000_1234, 2))
         );
+    }
+
+    #[test]
+    fn amfi_dyld_policy_permite_at_path() {
+        let normal = amfi_dyld_policy_flags(0);
+        assert_eq!(normal, 0x00ff);
+        assert_ne!(normal & AMFI_DYLD_OUTPUT_ALLOW_AT_PATH, 0);
+        assert_ne!(normal & AMFI_DYLD_OUTPUT_ALLOW_PATH_VARS, 0);
+
+        let restricted = amfi_dyld_policy_flags(AMFI_DYLD_INPUT_PROC_HAS_RESTRICT_SEG);
+        assert_ne!(restricted & AMFI_DYLD_OUTPUT_ALLOW_AT_PATH, 0);
+        assert_eq!(restricted & AMFI_DYLD_OUTPUT_ALLOW_PATH_VARS, 0);
+
+        let r = b"/content/macos26";
+        assert_eq!(indice_sysvol_en_host(b"/content/macos26/System/Volumes/Data", r), Some(0));
+        assert_eq!(indice_sysvol_en_host(b"/content/macos26/System/Volumes/Data/Library/foo", r), Some(0));
+        assert_eq!(indice_sysvol_en_host(b"/content/macos26/System/Volumes/Preboot/Cryptexes", r), Some(1));
+        assert_eq!(indice_sysvol_en_host(b"/content/macos26/System/Volumes/DataExtra", r), None);
+        assert_eq!(indice_sysvol_en_host(b"/content/macos26/usr/bin/clang", r), None);
+        assert_eq!(indice_sysvol_en_host(b"/etc/hosts", r), None);
     }
 }

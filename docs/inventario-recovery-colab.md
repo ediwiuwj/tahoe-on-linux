@@ -223,6 +223,35 @@ Colab CPU x86_64 con RAM ampliada (~50 GiB), Linux `6.6.159+`, `rustc 1.100.1`, 
 
 El registro está en [validacion_red_auto.out](../tools/colab/logs/validacion_red_auto.out).
 
+## Command Line Tools de Apple (Xcode 26.6), AMFI `dyld` y Swift 6.3.3 en macOS 26.7.3 (`25G342`)
+
+Colab CPU x86_64 con RAM ampliada (~50 GiB), Linux `6.6.159+`, `rustc 1.100.1`, Clang 18.1.3, sobre macOS 26.7.3 (`25G342`) completo en overlay nativo `/content/macos26-completo` (sin `fuse2fs`) con **Command Line Tools for Xcode 26.6** (`140-17812`, 845,5 MB, 137 binarios, `MacOSX26.5.sdk`) instaladas mediante `tools/instalar-clt.py`. Binario medido de 10 153 304 bytes con SHA-256 `efa865f5934774a727983eedb79e869bdbc0dc14c65c9546a8e7f8c42dcc377e`.
+
+`cargo test --lib` terminó con **178/178** pruebas en 0,30 s, con los mismos 17 avisos `suspicious definition` de `read`/`write` y ningún aviso nuevo.
+
+### Bloqueadores reales del emulador descubiertos y corregidos
+
+- **Política AMFI de `dyld` (`fs.rs`, `fs_ffi.rs`):** `bsd_mac_syscall` devolvía `0` sin rellenar la salida de `__mac_syscall("AMFI", 90, arg)` (`AMFI_SYSCALL_CHECK_DYLD_POLICY_SELF`). Al no escribir `*out_ptr`, `dyld` conservaba su centinela `0xAAAAAAAAAAAAAAAA` (cuyo bit 0 `AMFI_DYLD_OUTPUT_ALLOW_AT_PATH` es `0`) y rechazaba `@executable_path`/`@rpath` con `(security policy does not allow @ path expansion)` en `python3`, `ld` y `libtool`. Se implementó `amfi_dyld_policy_flags` con su prueba unitaria y escritura de `out_flags` (`0x00ff` normal, `0x0009` si el binario declara restricción).
+- **Detección virtual de `Data`/`Preboot` sin `--launchd` (`fs.rs`, `fs_ffi.rs`):** sin `mount --bind` de PID 1, `System/Volumes/{Data,Preboot}` compartían `st_dev = 0x1000003` con `/`, haciendo que CarbonCore abortara en `swift-driver` con `FileIDTree: volume for device id 0x1000003 already exists`. `sysvol_mnt`/`vol_fix`/`vol_fix_host` detectan ahora ambos volúmenes también sin `launchd` (con el mismo camino rápido por `mnt_id` bajo `launchd`).
+- **Herramientas nuevas y batería (`tools/instalar-clt.py`, `tools/diag/clt.sh`, `tools/diag/bateria.sh`, `tools/sync_red_macos.py`, `tools/mem_guard.sh`):** instalador automático de Apple CLT desde el catálogo oficial `swscan.apple.com`, suite `clt.sh` integrada automáticamente en `bateria.sh` (sección `4b`), `--estado`/`--dns IP` en `sync_red_macos.py` y `TAHOE_GUARD_PROC_MB` opcional en `mem_guard.sh` (700 MB por omisión).
+
+### Resultados medidos
+
+- **`tools/diag/clt.sh --barrido` (sin `--launchd`):** **`fallos=0`** (`CLT_BARRIDO_RC=0`):
+  - **9/9 pruebas funcionales `[OK]`:** `xcode-select -p` (`/Library/Developer/CommandLineTools`), `xcrun --show-sdk-path` (`MacOSX.sdk`), `python3` (`PY3_OK (3, 9) 3.51.0` con `ssl`/`sqlite3`/`json`), `clang` (Apple clang 21.0.0 compilando, enlazando con `ld` y ejecutando Mach-O C `CLT_C_OK 42 9`), `clang++` (C++17 `CLT_CXX_OK 6`), `git` (`2.50.1`, `init`/`add`/`commit`/`log`), binutils (`otool -L`, `nm`, `lipo -info`, `size`, `strings`, `ar`, `strip` todos `rc=0`), `make` (`Makefile` real `CLT_C_OK 42 9`) y utilidades (`m4`, `flex`, `bison`, `swift --version`, `open -h`).
+  - **Barrido de 51 shims `xcode-select` en `/usr/bin`:** **`ok=50`, `solo_xcode=1` (`yacc`, que en Apple CLT pide Xcode completo para invocar `$XCODE/bison`), `shim_err=0`, `sig=0`**.
+- **Compilación y ejecución real de Swift 6.3.3 (sin `--launchd`):** `swift-driver version: 1.148.6 Apple Swift version 6.3.3` compiló y ejecutó `SWIFT_OK 4` (`SWIFTC_RC=0`).
+- **`bateria.sh` completo (`modo=completo`, `OMITIR_CARGO=1`, `REPETICIONES=2`, `MEM_T1=60`, `MEM_T2=120`, CLT activo):** **`fallos=0`** (`BATERIA_RC=0`):
+  - `discos.sh`: `VEREDICTO: correcto`; `diskutil_completo.sh`: **11/11** (`fallos=0`).
+  - `iokit_linux.sh`: **9/9** (`fallos=0`); `llaveros.sh`: OK (`System unlock is working`).
+  - `shell_survey.sh` (82 órdenes x2): **`recorrido 1: OK=79 NO_DISP=2 ERR=1 COLGADA=0 SEÑAL=0`** y **`recorrido 2: OK=79 NO_DISP=2 ERR=1 COLGADA=0 SEÑAL=0`** (`python3` ahora `OK`; el único `ERR 1` es `open -h` sin nombre de cabecera).
+  - `clt.sh` (sección `4b`): **9/9 OK** (`fallos=0`).
+  - Shell 23/24 (`trap_cruzado(139)`), señales externas 3/3, PTY 4/4.
+  - `WindowServer`: `Anonymous 35.2 → 35.3 MB` (`0.0 MB más`, regiones `513 → 512`, `Pss 66 MB`).
+  - `/dev/shm`: **0 procesos, 0 archivos activos, 0 huérfanos** (`SHM_RC=0`).
+
+El registro está en [validacion_clt.out](../tools/colab/logs/validacion_clt.out).
+
 ## Pendiente
 
 Determinar por qué el estado de los discos anunciado a `diskutil` varía entre arranques consecutivos y diagnosticar el bloqueo intermitente de llaveros. La comparación A/B no reproduce una regresión exclusiva del commit de JXA, pero tampoco permite dar la batería de Recovery por estable.

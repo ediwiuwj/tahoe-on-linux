@@ -1,20 +1,25 @@
 #!/usr/bin/env python3
-"""Sincroniza la red y DNS del anfitrión Linux hacia una raíz de macOS (`TAHOE_ROOT`).
+"""Sincroniza o inspecciona la red y DNS del anfitrión Linux hacia una raíz de macOS (`TAHOE_ROOT`).
 
 Uso:
-  tools/sync_red_macos.py [--solo-resolv] <TAHOE_ROOT>
+  tools/sync_red_macos.py [opciones] [TAHOE_ROOT]
+
+Opciones:
+  --estado          Muestra la red/DNS detectada en Linux y la guardada en TAHOE_ROOT (sin modificar archivos).
+  --solo-resolv     Solo actualiza `<TAHOE_ROOT>/private/var/run/resolv.conf` (sin tocar `preferences.plist`).
+  --dns IP          Usa ese servidor DNS en lugar de `/etc/resolv.conf` (puede repetirse varias veces).
+  -h, --help        Muestra esta ayuda.
+
+Variables de entorno:
+  TAHOE_ROOT        Raíz de macOS si no se pasa por argumento.
 """
+import argparse
 import os
 import plistlib
 import re
 import shutil
 import subprocess
-import sys
 import uuid
-
-
-def mostrar_ayuda():
-    print(__doc__.strip())
 
 
 def detectar_ipv4_linux():
@@ -77,6 +82,62 @@ def detectar_dns_linux():
     except OSError:
         pass
     return servers, search
+
+
+def mostrar_estado(root, dns_override=None):
+    ip_str, mask_str, gw_str = detectar_ipv4_linux()
+    servers, search = detectar_dns_linux()
+    if dns_override:
+        servers = list(dns_override)
+    print("=== Red detectada en Linux ===")
+    print(f"  IPv4   : {ip_str or '(sin IPv4 global)'}  máscara: {mask_str or '-'}  puerta: {gw_str or '-'}")
+    print(f"  DNS    : {', '.join(servers) if servers else '(ninguno)'}")
+    if search:
+        print(f"  Search : {', '.join(search)}")
+
+    if not root:
+        return 0
+    print(f"=== Estado en macOS ({root}) ===")
+    resolv = os.path.join(root, "private/var/run/resolv.conf")
+    if os.path.isfile(resolv):
+        try:
+            g_ns = [
+                ln.split()[1]
+                for ln in open(resolv, encoding="utf-8", errors="replace")
+                if ln.strip().startswith("nameserver ") and len(ln.split()) >= 2
+            ]
+            print(f"  resolv.conf : presente ({', '.join(g_ns) if g_ns else 'sin nameserver'})")
+        except OSError:
+            print("  resolv.conf : no legible")
+    else:
+        print("  resolv.conf : ausente")
+
+    pp = os.path.join(root, "Library/Preferences/SystemConfiguration/preferences.plist")
+    if os.path.isfile(pp):
+        try:
+            with open(pp, "rb") as f:
+                pl = plistlib.load(f)
+            en0 = next(
+                (s for s in pl.get("NetworkServices", {}).values()
+                 if isinstance(s, dict) and s.get("Interface", {}).get("DeviceName") == "en0"),
+                None,
+            )
+            if en0:
+                ipv4 = en0.get("IPv4", {})
+                dns = en0.get("DNS", {})
+                print(
+                    f"  en0 IPv4    : método={ipv4.get('ConfigMethod', '-')} "
+                    f"ip={ipv4.get('Addresses', [])} mask={ipv4.get('SubnetMasks', [])} "
+                    f"router={ipv4.get('Router', '-')}"
+                )
+                print(f"  en0 DNS     : {dns.get('ServerAddresses', [])} search={dns.get('SearchDomains', [])}")
+            else:
+                print("  preferences : existe, pero sin servicio en0")
+        except Exception as e:
+            print(f"  preferences : error al leer ({e})")
+    else:
+        print("  preferences : ausente")
+    return 0
 
 
 def escribir_si_cambia(path, data):
@@ -210,28 +271,37 @@ def actualizar_preferences_plist(root, ip_str, mask_str, gw_str, servers, search
 
 
 def main():
-    args = sys.argv[1:]
-    if any(a in ("-h", "--help") for a in args):
-        mostrar_ayuda()
-        return 0
-    solo_resolv = False
-    pos = []
-    for a in args:
-        if a == "--solo-resolv":
-            solo_resolv = True
-        else:
-            pos.append(a)
-    if len(pos) != 1:
-        mostrar_ayuda()
-        return 1
-    root = os.path.abspath(pos[0])
+    p = argparse.ArgumentParser(
+        description="Sincroniza o inspecciona la red/DNS de Linux hacia TAHOE_ROOT.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Ejemplos:\n"
+            "  tools/sync_red_macos.py --estado /ruta/a/macos26\n"
+            "  tools/sync_red_macos.py /ruta/a/macos26\n"
+            "  tools/sync_red_macos.py --dns 1.1.1.1 --dns 8.8.8.8 /ruta/a/macos26\n"
+        ),
+    )
+    p.add_argument("root", nargs="?", help="Raíz de macOS 26 (por omisión $TAHOE_ROOT)")
+    p.add_argument("--estado", action="store_true", help="Muestra el estado de red/DNS en Linux y en TAHOE_ROOT")
+    p.add_argument("--solo-resolv", action="store_true", help="Solo actualiza private/var/run/resolv.conf")
+    p.add_argument("--dns", action="append", metavar="IP", help="Fuerza servidor(es) DNS en lugar de /etc/resolv.conf")
+    args = p.parse_args()
+
+    root_arg = args.root or os.environ.get("TAHOE_ROOT")
+    if args.estado:
+        return mostrar_estado(os.path.abspath(root_arg) if root_arg else None, dns_override=args.dns)
+    if not root_arg:
+        p.error("falta TAHOE_ROOT (pásalo como argumento o define $TAHOE_ROOT)")
+    root = os.path.abspath(root_arg)
     if not os.path.isdir(root):
         return 0
 
     servers, search = detectar_dns_linux()
+    if args.dns:
+        servers = list(args.dns)
     try:
         actualizar_resolv(root, servers, search)
-        if not solo_resolv:
+        if not args.solo_resolv:
             ip_str, mask_str, gw_str = detectar_ipv4_linux()
             actualizar_preferences_plist(root, ip_str, mask_str, gw_str, servers, search)
     except OSError:

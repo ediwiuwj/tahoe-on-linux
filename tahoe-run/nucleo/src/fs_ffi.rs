@@ -17,23 +17,25 @@ use super::archivos::{
 use super::candado::{Timespec, soltar, tomar};
 use super::errno::a_darwin;
 use super::fs::{
-    A_CMN_FULLPATH, A_CMN_PARENTID, A_CMN_PAROBJID, AttrObjetoMeta, AttrVolumenMeta, EMU_DISK_MAJOR, EMU_DISKS,
-    FID_N, FirmlinkTabla, KNOWN_BULK_COMMON, KNOWN_BULK_FILE, KNOWN_VOL_ATTRS, KNOWN_VOL_COMMON,
-    LINUX_DISK_MINOR, LINUX_MOUNT_GUEST, LinuxRootMode, METAL_GUEST, MNT_DONTBROWSE, MNT_DOVOLFS,
-    MNT_JOURNALED, MNT_LOCAL, MNT_MULTILABEL, MNT_NODEV, MNT_NOSUID, MNT_RDONLY, MNT_ROOTFS,
-    MNT_UPDATE, ROOT_VOLUME_MINOR, accessx_a_modo, codificar_dirent_darwin, darwin_dev_calc,
-    emu_disk_node, es_host_passthrough, fid_hash, filtrar_listxattr, flock_tipo_a_darwin,
-    flock_tipo_a_linux, linux_major, linux_makedev, linux_minor, lseek_whence_a_linux,
-    mmap_flags_a_linux, mwl_resolver_entrada, pack_entry, pack_volumen, parsear_dev_ttys,
-    parsear_linea_mountinfo_tmpfs, parsear_linux_root_mode, sufijo_linux_invitado,
-    sufijo_metal_anfitrion, sufijo_metal_invitado,
+    A_CMN_FULLPATH, A_CMN_PARENTID, A_CMN_PAROBJID, AMFI_SYSCALL_CHECK_DYLD_POLICY_SELF,
+    AttrObjetoMeta, AttrVolumenMeta, EMU_DISK_MAJOR, EMU_DISKS, FID_N, FirmlinkTabla,
+    KNOWN_BULK_COMMON, KNOWN_BULK_FILE, KNOWN_VOL_ATTRS, KNOWN_VOL_COMMON, LINUX_DISK_MINOR,
+    LINUX_MOUNT_GUEST, LinuxRootMode, METAL_GUEST, MNT_DONTBROWSE, MNT_DOVOLFS, MNT_JOURNALED,
+    MNT_LOCAL, MNT_MULTILABEL, MNT_NODEV, MNT_NOSUID, MNT_RDONLY, MNT_ROOTFS, MNT_UPDATE,
+    ROOT_VOLUME_MINOR, accessx_a_modo, amfi_dyld_policy_flags, codificar_dirent_darwin,
+    darwin_dev_calc, emu_disk_node, es_host_passthrough, fid_hash, filtrar_listxattr,
+    flock_tipo_a_darwin, flock_tipo_a_linux, indice_sysvol_en_host, linux_major, linux_makedev,
+    linux_minor, lseek_whence_a_linux, mmap_flags_a_linux, mwl_resolver_entrada, pack_entry,
+    pack_volumen, parsear_dev_ttys, parsear_linea_mountinfo_tmpfs, parsear_linux_root_mode,
+    sufijo_linux_invitado, sufijo_metal_anfitrion, sufijo_metal_invitado,
 };
 use super::fs2::tahoe_resolve_skip as resolve_skip;
 use super::iokit_linux::{parsear_volsize_texto, repartir_espacio_apfs};
 use super::runtime_ffi::{
     Cerrojo, Ctx, D_EACCES, D_EBADF, D_EFAULT, D_EINVAL, D_ENOATTR, D_ENOENT, D_ENOMEM, D_ENOSYS,
     D_ENOTSUP, D_ERANGE, D_EROFS, FD_INTERNAL_BASE, __errno_location, access, err_darwin,
-    escribir_invitado, escribir_u64, getpid, leer_invitado, logf_, reg_bsd, safe_string, trace_all,
+    escribir_invitado, escribir_u64, getpid, leer_invitado, leer_u64, logf_, reg_bsd, safe_string,
+    trace_all,
 };
 use super::stat_darwin::{StatDatos, StatfsDatos, codificar as codificar_stat, codificar_statfs};
 
@@ -965,6 +967,8 @@ fn root_dev() -> u64 {
     root_dev_y_mnt().0
 }
 
+const SYSVOL_VIRT_MNT: u64 = u64::MAX;
+
 fn sysvol_mnt(i: usize) -> u64 {
     let mut st = VOLS.bloquear();
     if !st.sysvol_known {
@@ -978,8 +982,22 @@ fn sysvol_mnt(i: usize) -> u64 {
                 escribir_cstr(&mut h, &[rb, sv.on]);
                 let d = mnt_id_of(AT_FDCWD, h.as_ptr().cast(), 0);
                 let mut sf = linux_statfs_zero();
-                if d != 0 && r != 0 && d != r && sys_statfs(h.as_ptr().cast(), &mut sf) == 0 && sf.f_type != LINUX_TMPFS_MAGIC {
-                    st.sysvol_id[k] = d;
+                if sys_statfs(h.as_ptr().cast(), &mut sf) == 0 && sf.f_type != LINUX_TMPFS_MAGIC {
+                    if d != 0 && r != 0 && d != r {
+                        st.sysvol_id[k] = d;
+                    } else {
+                        // Sin `mount --bind` (ejecución sin `--launchd` / PID != 1): detectar
+                        // Data/Preboot por su directorio centinela para evitar colisión de
+                        // `device id 0x1000003` en CarbonCore (`FileIDTree`).
+                        let mut need = [0u8; 4300];
+                        escribir_cstr(&mut need, &[rb, sv.on, sv.need]);
+                        let mut lst = linux_stat_zero();
+                        if sys_lstat(need.as_ptr().cast(), &mut lst) == 0
+                            && (lst.st_mode & S_IFMT) == S_IFDIR
+                        {
+                            st.sysvol_id[k] = SYSVOL_VIRT_MNT;
+                        }
+                    }
                 }
             }
         }
@@ -1130,6 +1148,66 @@ pub unsafe extern "C" fn tahoe_metal_guest(host: *const c_char, out: *mut c_char
     1
 }
 
+fn vol_fix_sysvol_virt(s: &mut LinuxStat, dfd: c_int, p: *const c_char) -> bool {
+    let rb = root_bytes();
+    if rb.is_empty() {
+        return false;
+    }
+    if !p.is_null() {
+        // SAFETY: `p` es cadena C válida cuando no es nulo.
+        let pb = unsafe { CStr::from_ptr(p) }.to_bytes();
+        if pb.starts_with(b"/") {
+            if let Some(k) = indice_sysvol_en_host(pb, rb) {
+                if sysvol_mnt(k) == SYSVOL_VIRT_MNT {
+                    s.st_dev = SYS_VOLUMES[k].mark;
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+    let mut base = [0u8; 4096];
+    let blen = if dfd == AT_FDCWD {
+        // SAFETY: `base` tiene 4.096 bytes escribibles.
+        if unsafe { getcwd(base.as_mut_ptr().cast(), base.len()) }.is_null() {
+            return false;
+        }
+        cstr_bytes(&base).len()
+    } else if dfd >= 0 {
+        let mut link = [0u8; 64];
+        let mut nb = [0u8; 16];
+        escribir_cstr(&mut link, &[b"/proc/thread-self/fd/", fmt_i32(dfd, &mut nb)]);
+        // SAFETY: `link` termina en NUL y `base` es escribible.
+        let n = unsafe { readlink(link.as_ptr().cast(), base.as_mut_ptr().cast(), base.len() - 1) };
+        if n <= 0 {
+            return false;
+        }
+        base[n as usize] = 0;
+        n as usize
+    } else {
+        return false;
+    };
+    let mut full = [0u8; 4300];
+    let flen = if !p.is_null() {
+        // SAFETY: `p` es cadena C válida.
+        let pb = unsafe { CStr::from_ptr(p) }.to_bytes();
+        if pb.is_empty() {
+            escribir_cstr(&mut full, &[&base[..blen]])
+        } else {
+            escribir_cstr(&mut full, &[&base[..blen], b"/", pb])
+        }
+    } else {
+        escribir_cstr(&mut full, &[&base[..blen]])
+    };
+    if let Some(k) = indice_sysvol_en_host(&full[..flen], rb) {
+        if sysvol_mnt(k) == SYSVOL_VIRT_MNT {
+            s.st_dev = SYS_VOLUMES[k].mark;
+            return true;
+        }
+    }
+    false
+}
+
 fn vol_fix(s: &mut LinuxStat, dfd: c_int, p: *const c_char, fl: c_int) {
     if root_bytes().is_empty() || s.st_dev == LINUX_VOL_MARK {
         return;
@@ -1139,14 +1217,20 @@ fn vol_fix(s: &mut LinuxStat, dfd: c_int, p: *const c_char, fl: c_int) {
     // un `st_dev` distinto al directorio raíz, pero comparten `stx_mnt_id`.
     let m = mnt_id_of(dfd, p, fl);
     if m != 0 {
+        let mut tiene_virt = false;
         for (k, sv) in SYS_VOLUMES.iter().enumerate() {
             let id = sysvol_mnt(k);
-            if id != 0 && m == id {
+            if id == SYSVOL_VIRT_MNT {
+                tiene_virt = true;
+            } else if id != 0 && m == id {
                 s.st_dev = sv.mark;
                 return;
             }
         }
         if rmnt != 0 && m == rmnt {
+            if tiene_virt && vol_fix_sysvol_virt(s, dfd, p) {
+                return;
+            }
             s.st_dev = rdev;
             return;
         }
@@ -1157,6 +1241,12 @@ fn vol_fix_host(s: &mut LinuxStat, hp: &[u8]) -> bool {
     if host_es_raiz_linux(hp) {
         s.st_dev = LINUX_VOL_MARK;
         return true;
+    }
+    if let Some(k) = indice_sysvol_en_host(hp, root_bytes()) {
+        if sysvol_mnt(k) != 0 {
+            s.st_dev = SYS_VOLUMES[k].mark;
+            return true;
+        }
     }
     false
 }
@@ -3850,10 +3940,40 @@ unsafe extern "C" fn bsd_getegid(_c: *mut Ctx) -> c_long {
 /// `c` es un puntero válido a `struct ctx`.
 unsafe extern "C" fn bsd_mac_syscall(c: *mut Ctx) -> c_long {
     // SAFETY: `c` es válido.
-    let (a0, a1) = unsafe { ((*c).a[0], (*c).a[1] as c_int) };
+    let (a0, a1, a2) = unsafe { ((*c).a[0], (*c).a[1] as c_int, (*c).a[2]) };
     let mut pol = [0u8; 64];
     if leer_cadena_invitado(a0, &mut pol).is_err() {
         escribir_cstr(&mut pol, &[b"?"]);
+    }
+    let pol_len = pol.iter().position(|&b| b == 0).unwrap_or(pol.len());
+    if &pol[..pol_len] == b"AMFI" && a1 == AMFI_SYSCALL_CHECK_DYLD_POLICY_SELF {
+        if a2 == 0 {
+            return -D_EINVAL;
+        }
+        let Ok(in_flags) = leer_u64(a2) else {
+            return -D_EFAULT;
+        };
+        let Ok(out_ptr) = leer_u64(a2.wrapping_add(8)) else {
+            return -D_EFAULT;
+        };
+        if out_ptr == 0 {
+            return -D_EINVAL;
+        }
+        let out_flags = amfi_dyld_policy_flags(in_flags);
+        if escribir_u64(out_ptr, out_flags).is_err() {
+            return -D_EFAULT;
+        }
+        // SAFETY: `pol` termina en NUL.
+        unsafe {
+            logf_(
+                c"    __mac_syscall(\"%s\", llamada=%d, in=0x%lx) -> out=0x%lx\n".as_ptr(),
+                pol.as_ptr().cast::<c_char>(),
+                a1,
+                in_flags,
+                out_flags,
+            )
+        };
+        return 0;
     }
     // SAFETY: `pol` termina en NUL.
     unsafe { logf_(c"    __mac_syscall(\"%s\", llamada=%d) -> aceptada\n".as_ptr(), pol.as_ptr().cast::<c_char>(), a1) };

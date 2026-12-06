@@ -8,6 +8,7 @@
 #   3. Llaveros (`llaveros.sh`): llavero de usuario + `systemkeychain -v -t` + `System.keychain`.
 #   4. Inventario con launchd (`tools/shell_survey.sh`, `REPETICIONES` corridas, por omisión 2):
 #      exige `0 ERR` y `0 COLGADA` sobre las órdenes disponibles.
+#   4b. Command Line Tools / `xcode-select` (`clt.sh`, cuando están instaladas en el objetivo).
 #   5. Suite de shell (`probar-shell.py`), PTY (`probar-shell-pty.py`, 4 modos) y señales externas
 #      (`probar-senales-externas.py`).
 #   6. Memoria estable (`memoria.sh`, por omisión `WindowServer` entre `MEM_T1` y `MEM_T2`).
@@ -52,6 +53,8 @@ MEM_PROG="${MEM_PROG:-WindowServer}"
 MEM_T1="${MEM_T1:-$DEF_T1}"
 MEM_T2="${MEM_T2:-$DEF_T2}"
 RUN="${TAHOE_RUN:-$REPO/tahoe-run/tahoe-run}"
+TIENE_CLT=0
+[ -x "$OBJETIVO/Library/Developer/CommandLineTools/usr/bin/clang" ] && TIENE_CLT=1
 
 cd "$REPO" || exit 1
 FALLOS=0
@@ -115,9 +118,16 @@ for i in $(seq 1 "$REPS"); do
 	n_sig=$(grep -c '^SEÑAL' "$O/recorrido$i.txt" || true)
 	echo "recorrido $i: OK=$n_ok NO_DISP=$n_nd ERR=$n_err COLGADA=$n_col SEÑAL=$n_sig"
 	if [ "$MODO" = "completo" ]; then
-		# En macOS completo sin Xcode CLT, solo python3 y open -h (búsqueda de cabeceras SDK) devuelven ERR 1 esperado.
-		err_inesp=$(grep '^ERR ' "$O/recorrido$i.txt" | grep -Ev 'python3 -c|open -h' | wc -l || true)
-		if [ "$n_ok" -lt 76 ] || [ "$err_inesp" -gt 0 ] || [ "$n_col" -gt 1 ] || [ "$n_sig" -gt 0 ]; then
+		if [ "$TIENE_CLT" -eq 1 ]; then
+			# Con Command Line Tools instaladas, python3 debe devolver OK; solo open -h (sin nombre de cabecera) devuelve ERR 1 en macOS.
+			err_inesp=$(grep '^ERR ' "$O/recorrido$i.txt" | grep -Ev 'open -h' | wc -l || true)
+			min_ok=78
+		else
+			# En macOS completo sin Xcode CLT, solo python3 y open -h (búsqueda de cabeceras SDK) devuelven ERR 1 esperado.
+			err_inesp=$(grep '^ERR ' "$O/recorrido$i.txt" | grep -Ev 'python3 -c|open -h' | wc -l || true)
+			min_ok=76
+		fi
+		if [ "$n_ok" -lt "$min_ok" ] || [ "$err_inesp" -gt 0 ] || [ "$n_col" -gt 1 ] || [ "$n_sig" -gt 0 ]; then
 			echo "  [FALLO] recorrido $i fuera de umbral (err_inesperados=$err_inesp)"
 			grep -E '^(ERR |COLGADA|SEÑAL)' "$O/recorrido$i.txt" | head -n 10
 			FALLOS=$((FALLOS + 1))
@@ -133,6 +143,19 @@ for i in $(seq 1 "$REPS"); do
 		fi
 	fi
 done
+
+echo "--- 4b. Command Line Tools / xcode-select (clt.sh) ---"
+if [ "$TIENE_CLT" -eq 1 ]; then
+	TAHOE_ROOT="$OBJETIVO" TAHOE_DIAG_DIR="$D" "$DIAG/clt.sh" > "$O/clt.txt" 2>&1
+	CLT_RC=$?
+	cat "$O/clt.txt"
+	if [ "$CLT_RC" -ne 0 ]; then
+		echo "  [FALLO] clt.sh (rc=$CLT_RC)"
+		FALLOS=$((FALLOS + 1))
+	fi
+else
+	echo "  [OMITIDO] Command Line Tools no instaladas en $OBJETIVO (instala con tools/instalar-clt.py)"
+fi
 
 echo "--- 5. Shell, PTY y señales externas ---"
 mkdir -p "$O/shell" "$O/pty" "$O/ext"
