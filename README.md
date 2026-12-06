@@ -58,45 +58,9 @@ WindowServer Anonymous: 35.2 MB -> 35.3 MB (0.0 MB más)
 
 ## Architecture
 
-```mermaid
-flowchart TB
-    CLI["limac (Rust Neovim-style CLI/TUI, EN/ES)\nShell · Apple CLT · Net · Doctor · Batteries · /dev/shm"]
-
-    subgraph Guest["macOS 26 (Tahoe) Real x86_64 Userland"]
-        Launchd["launchd (PID 1)\n408 registered services"]
-        Tools["Apple CLT & Shell\nclang 21 · swiftc 6.3 · python3 · git · bash · zsh"]
-        Daemons["System Daemons\nconfigd · securityd · diskarbitrationd · WindowServer"]
-    end
-
-    subgraph Emu["tahoe-run (100% Rust Static ELF, no-PIE)"]
-        SUD["PR_SET_SYSCALL_USER_DISPATCH\nSIGSYS Trap Dispatcher"]
-        BSD["BSD / VFS / APFS / Firmlinks\nAMFI dyld Policy · POSIX Signals"]
-        Mach["Mach IPC & VM\nPorts · Shared Memory · proc_info · vmmap"]
-        IOKit["IOKit & Networking\nTahoeLinuxHostBridge · /dev/bpf* ARP · NECP"]
-    end
-
-    subgraph Linux["Linux Host Kernel (>= 5.11, Unmodified)"]
-        NS["PID & Mount Namespaces\n/proc · /dev/shm"]
-        HostFS["Host Filesystem\n/Volumes/Linux (ro / rw / off)"]
-        Vulkan["Vulkan GPU Server\ntahoe-gpu + tahoe-metal (AIR -> SPIR-V)"]
-    end
-
-    CLI --> Guest
-    Guest -->|"Darwin BSD / Mach syscalls"| SUD
-    SUD --> BSD
-    SUD --> Mach
-    SUD --> IOKit
-    BSD --> NS
-    BSD --> HostFS
-    Mach --> NS
-    IOKit --> HostFS
-    IOKit --> Vulkan
-
-    style CLI fill:#14120d,stroke:#FFB300,stroke-width:2px,color:#FFB300
-    style Emu fill:#14120d,stroke:#FFB300,stroke-width:2px,color:#FFD166
-    style Guest fill:#121212,stroke:#9E6600,stroke-width:1.5px
-    style Linux fill:#121212,stroke:#9E6600,stroke-width:1.5px
-```
+<p align="center">
+  <img src="docs/assets/architecture-en.svg" alt="LiMac Architecture — limac CLI/TUI, macOS 26 userland, tahoe-run 100% Rust layer, and unmodified Linux kernel" width="100%" />
+</p>
 
 ---
 
