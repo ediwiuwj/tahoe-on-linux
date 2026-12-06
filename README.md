@@ -1,12 +1,20 @@
-# LiMac — Real macOS 26 (Tahoe) Userland on Linux, Without XNU
+<p align="center">
+  <img src="docs/assets/limac-logo.jpg" alt="LiMac Logo" width="150" />
+</p>
 
-> **Language:** **English** | [Español](README.es.md) · *Formerly `tahoe-on-linux`*
+<h1 align="center">LiMac — Real macOS 26 (Tahoe) Userland on Linux, Without XNU</h1>
 
-[![Nucleo Rust Unit Tests](https://github.com/ediwiuwj/limac/actions/workflows/nucleo-tests.yml/badge.svg?branch=main)](https://github.com/ediwiuwj/limac/actions/workflows/nucleo-tests.yml)
-[![LiMac CLI/TUI (Rust)](https://github.com/ediwiuwj/limac/actions/workflows/limac-cli.yml/badge.svg?branch=main)](https://github.com/ediwiuwj/limac/actions/workflows/limac-cli.yml)
-[![Metal2Vulkan & Emulator Integration](https://github.com/ediwiuwj/limac/actions/workflows/metal2vulkan.yml/badge.svg?branch=main)](https://github.com/ediwiuwj/limac/actions/workflows/metal2vulkan.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Emulator: 100% Rust](https://img.shields.io/badge/Emulator-100%25%20Rust-orange.svg)](tahoe-run/nucleo)
+<p align="center">
+  <strong>Language:</strong> <strong>English</strong> | <a href="README.es.md">Español</a> · <em>Formerly <code>tahoe-on-linux</code></em>
+</p>
+
+<p align="center">
+  <a href="https://github.com/ediwiuwj/limac/actions/workflows/nucleo-tests.yml"><img src="https://github.com/ediwiuwj/limac/actions/workflows/nucleo-tests.yml/badge.svg?branch=main" alt="Nucleo Rust Unit Tests" /></a>
+  <a href="https://github.com/ediwiuwj/limac/actions/workflows/limac-cli.yml"><img src="https://github.com/ediwiuwj/limac/actions/workflows/limac-cli.yml/badge.svg?branch=main" alt="LiMac CLI/TUI (Rust)" /></a>
+  <a href="https://github.com/ediwiuwj/limac/actions/workflows/metal2vulkan.yml"><img src="https://github.com/ediwiuwj/limac/actions/workflows/metal2vulkan.yml/badge.svg?branch=main" alt="Metal2Vulkan &amp; Emulator Integration" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
+  <a href="tahoe-run/nucleo"><img src="https://img.shields.io/badge/Emulator-100%25%20Rust-orange.svg" alt="Emulator: 100% Rust" /></a>
+</p>
 
 Run **real Apple macOS 26 (Tahoe) x86_64 binaries** natively on Linux — **no VM, no kernel module, no XNU kernel**.
 

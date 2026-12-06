@@ -31,13 +31,28 @@ const ACCENT_RED: Color = Color::Red;
 const MUTED: Color = Color::DarkGray;
 const SURFACE: Color = Color::Rgb(30, 32, 46);
 
-const LIMAC_LOGO: &[&str] = &[
+const BRAND_GOLD: Color = Color::Rgb(255, 179, 0);
+const BRAND_BRONZE: Color = Color::Rgb(158, 102, 0);
+
+// Geometric LM monogram matching docs/assets/limac-logo.jpg (gold L+M + bronze inner chevron)
+const LIMAC_MONOGRAM: &[(&str, &str, &str)] = &[
+    ("██ ███╗   ███╗", "", ""),
+    ("██ ████╗ ████║", "", ""),
+    ("██ ██╔████╔██║", "", ""),
+    ("██ ██║", "╚██╔╝", "██║"),
+    ("██ ██║", " ╚═╝ ", "██║"),
+    ("███████╗   ██║", "", ""),
+    ("╚══════╝   ╚═╝", "", ""),
+];
+
+const LIMAC_WORDMARK: &[&str] = &[
     " ██╗     ██╗███╗   ███╗ █████╗  ██████╗ ",
     " ██║     ██║████╗ ████║██╔══██╗██╔════╝ ",
     " ██║     ██║██╔████╔██║███████║██║      ",
     " ██║     ██║██║╚██╔╝██║██╔══██║██║      ",
     " ███████╗██║██║ ╚═╝ ██║██║  ██║╚██████╗ ",
     " ╚══════╝╚═╝╚═╝     ╚═╝╚═╝  ╚═╝ ╚═════╝ ",
+    "                                        ",
 ];
 
 pub fn render(frame: &mut Frame<'_>, app: &mut AppState) {
@@ -105,36 +120,39 @@ fn render_main_pane(frame: &mut Frame<'_>, app: &mut AppState, area: Rect) {
 }
 
 fn render_dashboard(frame: &mut Frame<'_>, app: &mut AppState, area: Rect) {
-    let content_h = (LIMAC_LOGO.len() + 4 + DASHBOARD_ITEMS.len() + 3) as u16;
+    let logo_h = LIMAC_MONOGRAM.len();
+    let content_h = (logo_h + 4 + DASHBOARD_ITEMS.len() + 3) as u16;
     let top_pad = area.height.saturating_sub(content_h) / 2;
 
     let v = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(top_pad),
-            Constraint::Length(LIMAC_LOGO.len() as u16 + 2),
+            Constraint::Length(logo_h as u16 + 2),
             Constraint::Length(2),
             Constraint::Length(DASHBOARD_ITEMS.len() as u16 + 1),
             Constraint::Min(2),
         ])
         .split(area);
 
-    // 1. Centered ASCII Logo + subtitle
-    let mut logo_lines: Vec<Line<'_>> = LIMAC_LOGO
+    // 1. Centered Gold LM Monogram + LiMac wordmark + subtitle
+    let mut logo_lines: Vec<Line<'_>> = LIMAC_MONOGRAM
         .iter()
-        .map(|l| {
-            Line::from(Span::styled(
-                *l,
-                Style::default()
-                    .fg(ACCENT_BLUE)
-                    .add_modifier(Modifier::BOLD),
-            ))
+        .zip(LIMAC_WORDMARK.iter())
+        .map(|(&(l, mid, r), &word)| {
+            Line::from(vec![
+                Span::styled(l, Style::default().fg(BRAND_GOLD).add_modifier(Modifier::BOLD)),
+                Span::styled(mid, Style::default().fg(BRAND_BRONZE).add_modifier(Modifier::BOLD)),
+                Span::styled(r, Style::default().fg(BRAND_GOLD).add_modifier(Modifier::BOLD)),
+                Span::raw("   "),
+                Span::styled(word, Style::default().fg(ACCENT_BLUE).add_modifier(Modifier::BOLD)),
+            ])
         })
         .collect();
     logo_lines.push(Line::from(vec![
         Span::styled(
             "macOS 26 (Tahoe) on Linux",
-            Style::default().fg(ACCENT_CYAN).add_modifier(Modifier::BOLD),
+            Style::default().fg(BRAND_GOLD).add_modifier(Modifier::BOLD),
         ),
         Span::styled("  ·  100% Rust  ·  v0.1.0-alpha", Style::default().fg(MUTED)),
     ]));
